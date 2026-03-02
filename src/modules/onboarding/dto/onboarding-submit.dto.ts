@@ -1,0 +1,118 @@
+// src/modules/onboarding/dto/onboarding-submit.dto.ts
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import {
+  ArrayNotEmpty,
+  IsArray,
+  IsEmail,
+  IsEnum,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Min,
+  ValidateNested,
+} from 'class-validator';
+import { UpdateBusinessHoursDto } from 'src/modules/business-hours/dto/update-business-hours.dto';
+
+import { OnboardingAction } from '../types/onboarding.types';
+
+export class AddressPayloadDto {
+  @ApiProperty({ example: 'CA' })
+  @IsString()
+  countryCode!: string;
+
+  @ApiProperty()
+  @IsString()
+  city!: string;
+
+  @ApiProperty()
+  @IsString()
+  addressLine1!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  addressLine2?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  zip?: string;
+
+  @ApiPropertyOptional({
+    example: 50.4452,
+    description: 'Latitude (required for BUSINESS_ADDRESS)',
+  })
+  @IsOptional()
+  @IsNumber()
+  lat?: number;
+
+  @ApiPropertyOptional({
+    example: -104.6189,
+    description: 'Longitude (required for BUSINESS_ADDRESS)',
+  })
+  @IsOptional()
+  @IsNumber()
+  lng?: number;
+}
+
+export class CategoriesPayloadDto {
+  @ApiProperty({ type: [String] })
+  @IsArray()
+  @ArrayNotEmpty()
+  @IsString({ each: true })
+  categoryIds!: string[];
+}
+
+export class BusinessProfilePayloadDto {
+  @ApiProperty()
+  @IsString()
+  name!: string;
+
+  @ApiProperty()
+  @IsString()
+  description!: string;
+
+  @ApiProperty()
+  @IsString()
+  phone!: string;
+
+  @ApiProperty()
+  @IsEmail()
+  email!: string;
+
+  @ApiProperty({
+    example: 50,
+  })
+  @IsInt()
+  @Min(0)
+  price!: number;
+
+  @ApiProperty()
+  @IsString()
+  categoryId!: string;
+
+  @ApiPropertyOptional({ type: [UpdateBusinessHoursDto] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => UpdateBusinessHoursDto)
+  businessHours?: UpdateBusinessHoursDto[];
+}
+
+export class BusinessVerificationSubmitPayloadDto {
+  @ApiProperty({ description: 'File id returned from POST /onboarding/verification-file' })
+  @IsString()
+  verificationFileId!: string;
+}
+
+export class OnboardingSubmitDto {
+  @ApiProperty({ enum: OnboardingAction })
+  @IsEnum(OnboardingAction)
+  action!: OnboardingAction;
+
+  @ApiPropertyOptional({ description: 'JSON payload for the action' })
+  @IsOptional()
+  payload?: any;
+}

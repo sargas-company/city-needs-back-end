@@ -1,0 +1,93 @@
+import { ExpressAdapter } from '@bull-board/express';
+import { BullBoardModule } from '@bull-board/nestjs';
+import { BullModule } from '@nestjs/bullmq';
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { APP_GUARD } from '@nestjs/core';
+import { ScheduleModule } from '@nestjs/schedule';
+import basicAuth from 'express-basic-auth';
+
+import { BusinessVerificationGuard } from './common/guards/business-verification.guard';
+import { LogRetentionService } from './common/services/logger/log-retention.service';
+import { FirebaseModule } from './firebase/firebase.module';
+import { AdminModule } from './modules/admin/admin.module';
+import { AnalyticsModule } from './modules/analytics/analytics.module';
+import { AuthModule } from './modules/auth/auth.module';
+import { AvailabilityModule } from './modules/availability/availability.module';
+import { BillingModule } from './modules/billing/billing.module';
+import { BookingModule } from './modules/booking/booking.module';
+import { BusinessModule } from './modules/business/business.module';
+import { BusinessHoursModule } from './modules/business-hours/business-hours.module';
+import { CategoriesModule } from './modules/categories/categories.module';
+import { HealthModule } from './modules/health/health.module';
+import { LocationsModule } from './modules/locations/locations.module';
+import { OnboardingModule } from './modules/onboarding/onboarding.module';
+import { QueueModule } from './modules/queue/queue.module';
+import { ReelsPublicModule } from './modules/reels/public/reels-public.module';
+import { ReelsModule } from './modules/reels/reels.module';
+import { ReviewModule } from './modules/review/review.module';
+import { SavedBusinessesModule } from './modules/saved-businesses/saved-businesses.module';
+import { StatusModule } from './modules/status/status.module';
+import { UploadSessionsModule } from './modules/upload-sessions/upload-sessions.module';
+import { UsersModule } from './modules/users/users.module';
+import { VerificationFilesModule } from './modules/verification-files/verification-files.module';
+import { PrismaModule } from './prisma/prisma.module';
+import { StorageModule } from './storage/storage.module';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true }),
+    ScheduleModule.forRoot(),
+    BullModule.forRoot({
+      connection: {
+        host: process.env.REDIS_HOST || 'localhost',
+        port: Number(process.env.REDIS_PORT) || 6379,
+      },
+      defaultJobOptions: {
+        attempts: 3,
+        removeOnComplete: true,
+        removeOnFail: false,
+      },
+    }),
+    BullBoardModule.forRoot({
+      route: '/queues',
+      adapter: ExpressAdapter,
+      middleware: basicAuth({
+        challenge: true,
+        users: { admin: process.env.BULL_BOARD_PASSWORD || 'Hhghgs2w878!!hsdggQQ' },
+      }),
+    }),
+    PrismaModule,
+    UsersModule,
+    StatusModule,
+    FirebaseModule,
+    AuthModule,
+    BusinessHoursModule,
+    CategoriesModule,
+    OnboardingModule,
+    StorageModule,
+    UploadSessionsModule,
+    VerificationFilesModule,
+    SavedBusinessesModule,
+    BusinessModule,
+    AvailabilityModule,
+    BookingModule,
+    ReviewModule,
+    LocationsModule,
+    BillingModule,
+    ReelsModule,
+    ReelsPublicModule,
+    AnalyticsModule,
+    AdminModule,
+    QueueModule,
+    HealthModule,
+  ],
+  providers: [
+    LogRetentionService,
+    {
+      provide: APP_GUARD,
+      useClass: BusinessVerificationGuard,
+    },
+  ],
+})
+export class AppModule {}
