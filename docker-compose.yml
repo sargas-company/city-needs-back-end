@@ -14,7 +14,7 @@ services:
     ports:
       - "127.0.0.1:${POSTGRES_BIND_PORT}:5432"
     volumes:
-      - ${POSTGRES_VOLUME_NAME}:/var/lib/postgresql/data
+      - cityneeds_postgres_dev:/var/lib/postgresql/data
 
   redis:
     image: redis:7-alpine
@@ -28,8 +28,8 @@ services:
       --maxmemory 256mb
       --maxmemory-policy allkeys-lru
     volumes:
-      - ${REDIS_VOLUME_NAME}:/data
+      - cityneeds_redis_dev:/data
 
 volumes:
-  ${POSTGRES_VOLUME_NAME}:
-  ${REDIS_VOLUME_NAME}:
+  cityneeds_postgres_dev:
+  cityneeds_redis_dev:
