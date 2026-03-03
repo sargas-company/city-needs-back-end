@@ -143,16 +143,37 @@ export class BusinessServicesService {
   async deleteService(user: User, serviceId: string) {
     const business = await this.businessService.getBusinessOrThrow(user);
 
-    const service = await this.prisma.businessService.findFirst({
-      where: { id: serviceId, businessId: business.id },
-    });
+    return this.prisma.$transaction(async (tx) => {
+      const service = await tx.businessService.findFirst({
+        where: { id: serviceId, businessId: business.id },
+      });
 
-    if (!service) {
-      throw new NotFoundException('Service not found');
-    }
+      if (!service) {
+        throw new NotFoundException('Service not found');
+      }
 
-    await this.prisma.businessService.delete({
-      where: { id: service.id },
+      const bookingsCount = await tx.bookingService.count({
+        where: { serviceId: service.id },
+      });
+
+      if (bookingsCount > 0) {
+        await tx.businessService.update({
+          where: { id: service.id },
+          data: { status: BusinessServiceStatus.DISABLED },
+        });
+
+        return {
+          action: 'disabled',
+        };
+      }
+
+      await tx.businessService.delete({
+        where: { id: service.id },
+      });
+
+      return {
+        action: 'deleted',
+      };
     });
   }
 
