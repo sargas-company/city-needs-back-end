@@ -16,7 +16,7 @@ export function buildBaseBusinessFiltersSql(
       AND EXISTS (
         SELECT 1
         FROM addresses a
-        WHERE a.id = ${Prisma.raw(alias)}."addressId"
+        WHERE a."businessId" = ${Prisma.raw(alias)}."id"
           AND a.city = ${city}
       )
     `

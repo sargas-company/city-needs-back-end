@@ -1,6 +1,9 @@
 import {
   Body,
   Controller,
+  Delete,
+  HttpCode,
+  HttpStatus,
   Patch,
   Put,
   UploadedFile,
@@ -18,6 +21,7 @@ import { successResponse } from 'src/common/utils/response.util';
 
 import { UpdateMeDto } from './dto/update-me.dto';
 import { UsersService } from './users.service';
+import { SwaggerDeleteMe } from './users.swagger';
 
 import type { auth } from 'firebase-admin';
 
@@ -46,6 +50,16 @@ export class UsersController {
       data: result,
       message: 'Avatar updated successfully',
     });
+  }
+
+  @Delete('me')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @SwaggerDeleteMe()
+  async deleteMe(
+    @CurrentUser() user: User,
+    @CurrentFirebaseUser() firebaseUser: auth.DecodedIdToken,
+  ) {
+    await this.usersService.deleteMe(user.id, firebaseUser);
   }
 
   @Patch('me')

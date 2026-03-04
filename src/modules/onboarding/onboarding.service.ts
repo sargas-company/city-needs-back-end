@@ -33,10 +33,11 @@ import { UploadSessionsService } from '../upload-sessions/upload-sessions.servic
 
 type LoadedUser = Prisma.UserGetPayload<{
   include: {
+    address: { select: { id: true } };
     business: {
       select: {
         id: true;
-        addressId: true;
+        address: { select: { id: true } };
         logoId: true;
         status: true;
         verificationGraceDeadlineAt: true;
@@ -121,7 +122,7 @@ export class OnboardingService {
         id: reloaded.id,
         role: reloaded.role,
         onboardingStep: reloaded.onboardingStep,
-        addressId: reloaded.addressId,
+        addressId: reloaded.address?.id ?? null,
         businessId: reloaded.business?.id ?? null,
       },
       onboarding: nextStatus,
@@ -166,7 +167,7 @@ export class OnboardingService {
       }
 
       if (user.onboardingStep === 2) {
-        if (!user.addressId) {
+        if (!user.address) {
           return {
             isCompleted: false,
             role: user.role,
@@ -309,12 +310,12 @@ export class OnboardingService {
     const city = dto.city as City;
     const { state } = CITIES[city];
 
-    if (user.addressId) {
+    if (user.address) {
       await tx.user.update({ where: { id: user.id }, data: { onboardingStep: 2 } });
       return;
     }
 
-    const address = await tx.address.create({
+    await tx.address.create({
       data: {
         countryCode: dto.countryCode,
         city: dto.city,
@@ -322,12 +323,13 @@ export class OnboardingService {
         addressLine1: dto.addressLine1,
         addressLine2: dto.addressLine2 ?? null,
         zip: dto.zip ?? null,
+        userId: user.id,
       },
     });
 
     await tx.user.update({
       where: { id: user.id },
-      data: { addressId: address.id, onboardingStep: 2 },
+      data: { onboardingStep: 2 },
     });
   }
 
@@ -338,7 +340,7 @@ export class OnboardingService {
   ) {
     const dto = await this.validatePayload(CategoriesPayloadDto, payload);
 
-    if (!user.addressId) throw new ConflictException('Address is required before categories');
+    if (!user.address) throw new ConflictException('Address is required before categories');
 
     const found = await tx.category.count({ where: { id: { in: dto.categoryIds } } });
     if (found !== dto.categoryIds.length)
@@ -425,14 +427,14 @@ export class OnboardingService {
 
     const business = await tx.business.findUnique({
       where: { ownerUserId: user.id },
-      select: { id: true, addressId: true },
+      select: { id: true, address: { select: { id: true } } },
     });
 
     if (!business) {
       throw new ConflictException('Business must exist before business address');
     }
 
-    if (business.addressId) {
+    if (business.address) {
       await tx.user.update({
         where: { id: user.id },
         data: { onboardingStep: 3 },
@@ -440,7 +442,7 @@ export class OnboardingService {
       return;
     }
 
-    const address = await tx.address.create({
+    await tx.address.create({
       data: {
         countryCode: dto.countryCode,
         city,
@@ -448,6 +450,7 @@ export class OnboardingService {
         addressLine1: dto.addressLine1,
         addressLine2: dto.addressLine2 ?? null,
         zip: dto.zip ?? null,
+        businessId: business.id,
       },
     });
 
@@ -463,7 +466,6 @@ export class OnboardingService {
     await tx.business.update({
       where: { id: business.id },
       data: {
-        addressId: address.id,
         timeZone,
       },
     });
@@ -610,10 +612,11 @@ export class OnboardingService {
     const user = await this.prisma.user.findUnique({
       where: { authExternalId: firebaseUid },
       include: {
+        address: { select: { id: true } },
         business: {
           select: {
             id: true,
-            addressId: true,
+            address: { select: { id: true } },
             logoId: true,
             status: true,
             verificationGraceDeadlineAt: true,

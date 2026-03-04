@@ -12,13 +12,11 @@ model User {
   email                       String?          @unique
   phone                       String?          @unique
   username                    String?
-  avatarId                    String?          @unique @map("avatar")
   role                        UserRole?
   status                      UserStatus       @default(ACTIVE)
   emailVerified               Boolean          @default(false)
   lastVerificationEmailSentAt DateTime?
   onboardingStep              Int?
-  addressId                   String?          @unique
   createdAt                   DateTime         @default(now())
   updatedAt                   DateTime         @updatedAt
   analyticsEvents             AnalyticsEvent[]
@@ -28,8 +26,8 @@ model User {
   reviews                     Review[]
   savedBusinesses             SavedBusiness[]
   categories                  UserCategory[]
-  address                     Address?         @relation("UserAddress", fields: [addressId], references: [id])
-  avatar                      File?            @relation("UserAvatar", fields: [avatarId], references: [id])
+  address                     Address?         @relation("UserAddress")
+  avatar                      File?            @relation("UserAvatar")
 
   @@map("users")
 }
@@ -64,7 +62,6 @@ model Business {
   price                       Int
   serviceOnSite               Boolean                @default(true)
   serviceInStudio             Boolean                @default(true)
-  addressId                   String?                @unique
   logoId                      String?                @unique @map("logo")
   status                      BusinessStatus         @default(PENDING)
   ratingAvg                   Float                  @default(0)
@@ -81,10 +78,10 @@ model Business {
   businessHours               BusinessHour[]
   services                    BusinessService[]
   verifications               BusinessVerification[]
-  address                     Address?               @relation("BusinessAddress", fields: [addressId], references: [id])
+  address                     Address?               @relation("BusinessAddress")
   category                    Category               @relation("BusinessCategory", fields: [categoryId], references: [id])
-  logo                        File?                  @relation("BusinessLogo", fields: [logoId], references: [id])
-  owner                       User                   @relation("UserBusiness", fields: [ownerUserId], references: [id])
+  logo                        File?                  @relation("BusinessLogo", fields: [logoId], references: [id], onDelete: SetNull)
+  owner                       User                   @relation("UserBusiness", fields: [ownerUserId], references: [id], onDelete: Cascade)
   files                       File[]                 @relation("BusinessFiles")
   location                    Location?
   reels                       Reel[]
@@ -204,7 +201,7 @@ model BookingService {
   duration  Int
   createdAt DateTime        @default(now())
   booking   Booking         @relation(fields: [bookingId], references: [id], onDelete: Cascade)
-  service   BusinessService @relation(fields: [serviceId], references: [id])
+  service   BusinessService @relation(fields: [serviceId], references: [id], onDelete: Cascade)
 
   @@index([bookingId])
   @@map("booking_services")
@@ -223,7 +220,7 @@ model BusinessVerification {
   createdAt           DateTime                   @default(now())
   updatedAt           DateTime                   @updatedAt
   business            Business                   @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  verificationFile    File                       @relation("VerificationFile", fields: [verificationFileId], references: [id])
+  verificationFile    File                       @relation("VerificationFile", fields: [verificationFileId], references: [id], onDelete: Cascade)
 
   @@index([businessId, status])
   @@map("business_verifications")
@@ -237,8 +234,10 @@ model Address {
   addressLine1 String
   addressLine2 String?
   zip          String?
-  business     Business? @relation("BusinessAddress")
-  user         User?     @relation("UserAddress")
+  userId       String?   @unique
+  businessId   String?   @unique
+  business     Business? @relation("BusinessAddress", fields: [businessId], references: [id], onDelete: Cascade)
+  user         User?     @relation("UserAddress", fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([city])
   @@map("addresses")
@@ -280,12 +279,13 @@ model File {
   businessId   String?
   createdAt    DateTime              @default(now())
   updatedAt    DateTime              @updatedAt
+  userId       String?               @unique
   verification BusinessVerification? @relation("VerificationFile")
   logoBusiness Business?             @relation("BusinessLogo")
   business     Business?             @relation("BusinessFiles", fields: [businessId], references: [id], onDelete: Cascade)
   reel         Reel?                 @relation("ReelVideo")
   sessionItems UploadSessionItem[]
-  userAvatar   User?                 @relation("UserAvatar")
+  userAvatar   User?                 @relation("UserAvatar", fields: [userId], references: [id], onDelete: Cascade)
   businessVideo BusinessVideo? @relation("BusinessVideoFile")
 
   @@map("files")
@@ -399,7 +399,7 @@ model BillingInvoice {
   issuedAt         DateTime
   paidAt           DateTime?
   createdAt        DateTime             @default(now())
-  subscription     BillingSubscription? @relation(fields: [subscriptionId], references: [id])
+  subscription     BillingSubscription? @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
 
   @@index([status])
   @@map("billing_invoices")
@@ -423,7 +423,7 @@ model Reel {
   businessId  String
   business    Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
   videoFileId String   @unique
-  video       File     @relation("ReelVideo", fields: [videoFileId], references: [id])
+  video       File     @relation("ReelVideo", fields: [videoFileId], references: [id], onDelete: Cascade)
   processingStatus VideoProcessingStatus @default(UPLOADED)
   processedUrl     String?
   thumbnailUrl     String?
@@ -449,7 +449,7 @@ model BusinessVideo {
   businessId    String   @unique
   business      Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
   videoFileId   String   @unique
-  videoFile     File     @relation("BusinessVideoFile", fields: [videoFileId], references: [id], onDelete: Restrict)
+  videoFile     File     @relation("BusinessVideoFile", fields: [videoFileId], references: [id], onDelete: Cascade)
   processingStatus VideoProcessingStatus @default(UPLOADED)
   processedUrl   String?
   thumbnailUrl   String?

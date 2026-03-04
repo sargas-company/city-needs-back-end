@@ -22,5 +22,6 @@ export abstract class StorageService {
   abstract uploadPrivate(input: StorageUploadInput): Promise<{ storageKey: string }>;
   abstract getSignedDownloadUrl(storageKey: string, expiresInSeconds: number): Promise<string>;
   abstract deleteObject(storageKey: string): Promise<void>;
+  abstract deleteByPrefix(prefix: string): Promise<number>;
   abstract downloadToFile(storageKey: string, destPath: string): Promise<void>;
 }

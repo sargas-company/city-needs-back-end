@@ -13,6 +13,7 @@ import convert from 'heic-convert';
 import sharp from 'sharp';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { StorageService } from 'src/storage/storage.service';
+import Stripe from 'stripe';
 
 import { UpdateMeDto } from './dto/update-me.dto';
 
@@ -27,6 +28,7 @@ export class UsersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
+    private readonly stripe: Stripe,
   ) {}
 
   async updateAvatar(user: User, file: Express.Multer.File) {
@@ -99,6 +101,12 @@ export class UsersService {
     try {
       // Replace avatar in DB (transaction)
       const newFile = await this.prisma.$transaction(async (tx) => {
+        if (oldAvatarId) {
+          await tx.file.delete({
+            where: { id: oldAvatarId },
+          });
+        }
+
         const createdFile = await tx.file.create({
           data: {
             url: uploaded.publicUrl,
@@ -107,19 +115,9 @@ export class UsersService {
             mimeType: 'image/webp',
             sizeBytes: webpBuffer.length,
             originalName: file.originalname,
+            userId: user.id,
           },
         });
-
-        await tx.user.update({
-          where: { id: user.id },
-          data: { avatarId: createdFile.id },
-        });
-
-        if (oldAvatarId) {
-          await tx.file.delete({
-            where: { id: oldAvatarId },
-          });
-        }
 
         return createdFile;
       });
@@ -222,6 +220,103 @@ export class UsersService {
     });
 
     return updated;
+  }
+
+  async deleteMe(userId: string, firebaseUser: auth.DecodedIdToken): Promise<void> {
+    // ── 0. Require recent authentication ──
+    const authTime = firebaseUser.auth_time;
+    const now = Math.floor(Date.now() / 1000);
+
+    if (!authTime || now - authTime > AUTH_TIME_WINDOW_SECONDS) {
+      throw new ForbiddenException('Recent authentication required to delete account');
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: {
+        business: {
+          include: {
+            billingCustomer: true,
+            billingSubscriptions: {
+              where: {
+                status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE', 'UNPAID'] },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    // ── 1. Cancel active Stripe subscriptions ──
+    const business = user.business;
+    if (business) {
+      for (const sub of business.billingSubscriptions) {
+        try {
+          await this.stripe.subscriptions.cancel(sub.stripeSubscriptionId, { prorate: true });
+          this.logger.log(`Cancelled Stripe subscription ${sub.stripeSubscriptionId}`);
+        } catch (e) {
+          this.logger.error(
+            `Failed to cancel Stripe subscription ${sub.stripeSubscriptionId}: ${String(e)}`,
+          );
+          throw new BadRequestException(
+            'Failed to cancel active subscription. Please try again later.',
+          );
+        }
+      }
+
+      // ── 2. Delete Stripe customer ──
+      if (business.billingCustomer) {
+        try {
+          await this.stripe.customers.del(business.billingCustomer.stripeCustomerId);
+          this.logger.log(`Deleted Stripe customer ${business.billingCustomer.stripeCustomerId}`);
+        } catch (e) {
+          this.logger.error(
+            `Failed to delete Stripe customer ${business.billingCustomer.stripeCustomerId}: ${String(e)}`,
+          );
+          throw new BadRequestException(
+            'Failed to delete billing account. Please try again later.',
+          );
+        }
+      }
+    }
+
+    // ── 3. Delete Firebase user ──
+    try {
+      await this.firebaseDeleteUser(user.authExternalId);
+      this.logger.log(`Deleted Firebase user ${user.authExternalId}`);
+    } catch (e) {
+      this.logger.error(`Failed to delete Firebase user ${user.authExternalId}: ${String(e)}`);
+      throw new BadRequestException(
+        'Failed to delete authentication account. Please try again later.',
+      );
+    }
+
+    // ── 4. Delete user from DB (cascade handles all relations) ──
+    await this.prisma.user.delete({ where: { id: userId } });
+
+    this.logger.log(`Deleted user ${userId} from database`);
+
+    // ── 5. Clean up S3 directories (fire-and-forget) ──
+    const prefixes = [`public/users/${userId}/`];
+    if (business) {
+      prefixes.push(`public/business/${business.id}/`);
+      prefixes.push(`private/business/${business.id}/`);
+    }
+
+    for (const prefix of prefixes) {
+      this.storage
+        .deleteByPrefix(prefix)
+        .catch((e) => this.logger.warn(`Failed to delete S3 prefix: ${prefix} ${String(e)}`));
+    }
+  }
+
+  private async firebaseDeleteUser(uid: string) {
+    const admin = await import('firebase-admin');
+    await admin.auth().deleteUser(uid);
   }
 
   private async firebaseUpdateEmail(uid: string, email: string) {

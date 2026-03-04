@@ -1,111 +1,37 @@
-// import { applyDecorators } from '@nestjs/common';
-// import {
-//   ApiBadRequestResponse,
-//   ApiBearerAuth,
-//   ApiBody,
-//   ApiExtraModels,
-//   ApiOkResponse,
-//   ApiUnauthorizedResponse,
-//   getSchemaPath,
-// } from '@nestjs/swagger';
-// import { ResponseWrapperDto } from 'src/common/dto/response-wrapper.dto';
+import { applyDecorators } from '@nestjs/common';
+import {
+  ApiNoContentResponse,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
+  ApiBadRequestResponse,
+  ApiUnauthorizedResponse,
+  ApiOperation,
+} from '@nestjs/swagger';
 
-// import { ClaimReferralDto, ClaimReferralDtoResponse } from './dto/claim-referral.dto';
-// import { GetUserLimitResponseDto } from './dto/get-user-limit.dto';
-// import { GetUserDto } from './dto/get-user.dto';
-// import { ReferralCodeResponseDto } from './dto/referral-code.dto';
-
-// export function SwaggerGetCurrentUser() {
-//   return applyDecorators(
-//     ApiExtraModels(ResponseWrapperDto, GetUserDto),
-//     ApiOkResponse({
-//       description: 'Get the current authenticated user profile!.',
-//       schema: {
-//         allOf: [
-//           { $ref: getSchemaPath(ResponseWrapperDto) },
-//           {
-//             properties: {
-//               data: { $ref: getSchemaPath(GetUserDto) },
-//             },
-//           },
-//         ],
-//       },
-//     }),
-//   );
-// }
-
-// export function SwaggerGetUserLimits() {
-//   return applyDecorators(
-//     ApiExtraModels(ResponseWrapperDto, GetUserLimitResponseDto),
-//     ApiOkResponse({
-//       description: 'Get the current authenticated user limits.',
-//       schema: {
-//         allOf: [
-//           { $ref: getSchemaPath(ResponseWrapperDto) },
-//           {
-//             properties: {
-//               data: { $ref: getSchemaPath(GetUserLimitResponseDto) },
-//             },
-//           },
-//         ],
-//       },
-//     }),
-//   );
-// }
-
-// export const SwaggerGetReferralCode = () =>
-//   applyDecorators(
-//     ApiBearerAuth(),
-//     ApiExtraModels(ResponseWrapperDto, ReferralCodeResponseDto),
-//     ApiOkResponse({
-//       description: 'Returns the referral code of the current user.',
-//       schema: {
-//         allOf: [
-//           { $ref: getSchemaPath(ResponseWrapperDto) },
-//           {
-//             properties: {
-//               data: { $ref: getSchemaPath(ReferralCodeResponseDto) },
-//             },
-//           },
-//         ],
-//       },
-//     }),
-//     ApiUnauthorizedResponse({ description: 'No or invalid Bearer token (Clerk)' }),
-//   );
-
-// export const SwaggerClaimReferral = () =>
-//   applyDecorators(
-//     ApiBearerAuth(),
-//     ApiExtraModels(ResponseWrapperDto, ClaimReferralDtoResponse, ClaimReferralDto),
-//     ApiBody({ type: ClaimReferralDto }),
-//     ApiOkResponse({
-//       description: 'Link a referral code and award bonuses to both users',
-//       schema: {
-//         allOf: [
-//           { $ref: getSchemaPath(ResponseWrapperDto) },
-//           {
-//             properties: {
-//               data: { $ref: getSchemaPath(ClaimReferralDtoResponse) },
-//             },
-//           },
-//         ],
-//       },
-//     }),
-//     ApiBadRequestResponse({ description: 'Invalid code / self-referral / validation error' }),
-//     ApiUnauthorizedResponse({ description: 'No or invalid Clerk token' }),
-//   );
-
-// //route for testing mails
-// // export const SwaggerSendMessage = () =>
-// //   applyDecorators(
-// //     ApiBearerAuth(),
-// //     ApiExtraModels(ResponseWrapperDto, ClaimReferralDtoResponse),
-// //     ApiOkResponse({
-// //       description: 'Link a referral code and award bonuses to both users',
-// //       schema: {
-// //         allOf: [{ $ref: getSchemaPath(ResponseWrapperDto) }],
-// //       },
-// //     }),
-// //     ApiBadRequestResponse({ description: 'Invalid code / self-referral / validation error' }),
-// //     ApiUnauthorizedResponse({ description: 'No or invalid Clerk token' }),
-// //   );
+export function SwaggerDeleteMe() {
+  return applyDecorators(
+    ApiOperation({
+      summary: 'Delete current user account',
+      description:
+        'Permanently deletes the authenticated user and all associated data ' +
+        '(business, subscriptions, files, bookings, etc.). ' +
+        'Requires recent authentication — the Firebase ID token must have auth_time within the last 5 minutes. ' +
+        'Client should call reauthenticateWithCredential before this request.',
+    }),
+    ApiNoContentResponse({
+      description: 'Account deleted successfully',
+    }),
+    ApiUnauthorizedResponse({
+      description: 'Invalid or missing Firebase ID token',
+    }),
+    ApiForbiddenResponse({
+      description: 'Token is older than 5 minutes — recent authentication required',
+    }),
+    ApiNotFoundResponse({
+      description: 'User not found',
+    }),
+    ApiBadRequestResponse({
+      description: 'Failed to cancel subscription, delete billing account, or delete Firebase user',
+    }),
+  );
+}

@@ -6,7 +6,9 @@ import { pipeline } from 'stream/promises';
 
 import {
   DeleteObjectCommand,
+  DeleteObjectsCommand,
   GetObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
@@ -151,6 +153,47 @@ export class S3StorageService extends StorageService {
       );
       throw new InternalServerErrorException('Failed to delete file');
     }
+  }
+
+  async deleteByPrefix(prefix: string): Promise<number> {
+    if (!prefix || typeof prefix !== 'string') {
+      throw new InternalServerErrorException('Invalid prefix');
+    }
+    if (!prefix.endsWith('/')) {
+      throw new InternalServerErrorException('Prefix must end with "/"');
+    }
+
+    let deleted = 0;
+    let continuationToken: string | undefined;
+
+    do {
+      const list = await this.s3.send(
+        new ListObjectsV2Command({
+          Bucket: this.bucket,
+          Prefix: prefix,
+          ContinuationToken: continuationToken,
+        }),
+      );
+
+      const objects = list.Contents;
+      if (!objects || objects.length === 0) break;
+
+      await this.s3.send(
+        new DeleteObjectsCommand({
+          Bucket: this.bucket,
+          Delete: {
+            Objects: objects.map((o) => ({ Key: o.Key })),
+            Quiet: true,
+          },
+        }),
+      );
+
+      deleted += objects.length;
+      continuationToken = list.IsTruncated ? list.NextContinuationToken : undefined;
+    } while (continuationToken);
+
+    this.logger.log(`Deleted ${deleted} objects by prefix: bucket=${this.bucket} prefix=${prefix}`);
+    return deleted;
   }
 
   async downloadToFile(storageKey: string, destPath: string): Promise<void> {

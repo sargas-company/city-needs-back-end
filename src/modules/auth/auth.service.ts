@@ -97,7 +97,7 @@ export class AuthService {
           status: user.business.status,
           categoryId: user.business.categoryId,
           verificationGraceDeadlineAt: user.business.verificationGraceDeadlineAt,
-          addressId: user.business.addressId ?? null,
+          addressId: user.business.address?.id ?? null,
           address: user.business.address
             ? {
                 id: user.business.address.id,
