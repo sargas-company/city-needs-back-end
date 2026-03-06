@@ -177,7 +177,10 @@ export class BusinessServicesService {
     });
   }
 
-  async listServices(user: User, params: { cursor?: string; limit?: number }) {
+  async listServices(
+    user: User,
+    params: { cursor?: string; limit?: number; status?: BusinessServiceStatus },
+  ) {
     const business = await this.businessService.getBusinessOrThrow(user);
     return this.listByBusinessId(business.id, params);
   }
@@ -194,7 +197,7 @@ export class BusinessServicesService {
 
     return this.listByBusinessId(businessId, {
       ...params,
-      onlyActive: true,
+      status: BusinessServiceStatus.ACTIVE,
     });
   }
 
@@ -203,14 +206,14 @@ export class BusinessServicesService {
     params: {
       cursor?: string;
       limit?: number;
-      onlyActive?: boolean;
+      status?: BusinessServiceStatus;
     },
   ) {
     const limit = Math.min(params.limit ?? 10, 50);
 
     const baseWhere: Prisma.BusinessServiceWhereInput = {
       businessId,
-      ...(params.onlyActive && { status: BusinessServiceStatus.ACTIVE }),
+      ...(params.status && { status: params.status }),
     };
 
     const where: Prisma.BusinessServiceWhereInput = { ...baseWhere };
