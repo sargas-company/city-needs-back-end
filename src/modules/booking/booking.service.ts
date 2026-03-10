@@ -5,7 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { BookingStatus, BusinessStatus, User, UserRole } from '@prisma/client';
+import { BookingStatus, BusinessStatus, NotificationType, User, UserRole } from '@prisma/client';
 import { DateTime } from 'luxon';
 import { bookingConfig } from 'src/common/config/booking.config';
 import {
@@ -19,6 +19,7 @@ import {
   parseLocalDate,
   parseLocalDateTime,
 } from 'src/common/utils/business-time.util';
+import { NotificationsService } from 'src/modules/notifications/notifications.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 import { BookingResponseDto } from './dto/booking-response.dto';
@@ -31,7 +32,10 @@ import { UpdateBookingStatusDto } from './dto/update-booking-status.dto';
 export class BookingService {
   private readonly logger = new Logger(BookingService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notificationsService: NotificationsService,
+  ) {}
 
   async createBooking(user: User, dto: CreateBookingDto): Promise<BookingResponseDto> {
     const { businessId, serviceIds, startAt } = dto;
@@ -135,6 +139,12 @@ export class BookingService {
       return created;
     });
 
+    this.notificationsService.sendToUser({
+      userId: business.ownerUserId,
+      type: NotificationType.BOOKING_CREATED,
+      data: { bookingId: booking.id },
+    });
+
     return {
       id: booking.id,
       businessId: booking.businessId,
@@ -202,6 +212,14 @@ export class BookingService {
       },
     });
 
+    const notifyUserId = isUserOwner ? booking.business.ownerUserId : booking.userId;
+
+    this.notificationsService.sendToUser({
+      userId: notifyUserId,
+      type: NotificationType.BOOKING_CANCELLED,
+      data: { bookingId: booking.id },
+    });
+
     return {
       id: updated.id,
       businessId: updated.businessId,
@@ -260,6 +278,14 @@ export class BookingService {
         status: dto.status,
       },
     });
+
+    if (dto.status === BookingStatus.CONFIRMED) {
+      this.notificationsService.sendToUser({
+        userId: booking.userId,
+        type: NotificationType.BOOKING_CONFIRMED,
+        data: { bookingId: booking.id },
+      });
+    }
 
     const totalDurationMinutes = booking.services.reduce((sum, s) => sum + s.duration, 0);
 

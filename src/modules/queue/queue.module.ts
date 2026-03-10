@@ -6,6 +6,9 @@ import { Module } from '@nestjs/common';
     BullModule.registerQueue({
       name: 'video-processing',
     }),
+    BullModule.registerQueue({
+      name: 'notifications',
+    }),
   ],
   providers: [],
   exports: [BullModule],

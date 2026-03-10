@@ -19,8 +19,10 @@ import { BookingModule } from './modules/booking/booking.module';
 import { BusinessModule } from './modules/business/business.module';
 import { BusinessHoursModule } from './modules/business-hours/business-hours.module';
 import { CategoriesModule } from './modules/categories/categories.module';
+import { DevicesModule } from './modules/devices/devices.module';
 import { HealthModule } from './modules/health/health.module';
 import { LocationsModule } from './modules/locations/locations.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
 import { OnboardingModule } from './modules/onboarding/onboarding.module';
 import { QueueModule } from './modules/queue/queue.module';
 import { ReelsPublicModule } from './modules/reels/public/reels-public.module';
@@ -80,6 +82,8 @@ import { StorageModule } from './storage/storage.module';
     AnalyticsModule,
     AdminModule,
     QueueModule,
+    DevicesModule,
+    NotificationsModule,
     HealthModule,
   ],
   providers: [
