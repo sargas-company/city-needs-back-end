@@ -28,6 +28,8 @@ model User {
   categories                  UserCategory[]
   address                     Address?         @relation("UserAddress")
   avatar                      File?            @relation("UserAvatar")
+  devices                     Device[]
+  notifications               Notification[]
 
   @@map("users")
 }
@@ -495,6 +497,40 @@ model AnalyticsEvent {
   @@map("analytics_events")
 }
 
+model Device {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String   @unique
+  platform  DevicePlatform
+  deviceId  String?
+  lastSeenAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("devices")
+}
+
+model Notification {
+  id        String           @id @default(uuid())
+  userId    String
+  type      NotificationType
+  title     String
+  body      String
+  data      Json?
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([userId, createdAt])
+  @@index([userId, readAt])
+  @@map("notifications")
+}
+
 enum UserRole {
   END_USER
   BUSINESS_OWNER
@@ -614,6 +650,17 @@ enum AnalyticsSource {
   SEARCH
   CATEGORIES
   REELS
+}
+
+enum DevicePlatform {
+  IOS
+  ANDROID
+}
+
+enum NotificationType {
+  BOOKING_CREATED
+  BOOKING_CONFIRMED
+  BOOKING_CANCELLED
 }
 
 enum workflow_execution_status {

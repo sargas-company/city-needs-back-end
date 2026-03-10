@@ -42,4 +42,20 @@ export class FirebaseService {
   getProjectId(): string | undefined {
     return this.app.options.projectId;
   }
+
+  getMessaging(): admin.messaging.Messaging {
+    return this.app.messaging();
+  }
+
+  async sendPush(
+    token: string,
+    notification: { title: string; body: string },
+    data?: Record<string, string>,
+  ): Promise<string> {
+    return this.app.messaging().send({
+      token,
+      notification,
+      data,
+    });
+  }
 }
