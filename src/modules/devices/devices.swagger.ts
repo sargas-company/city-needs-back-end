@@ -35,14 +35,32 @@ export function SwaggerDeleteDevice() {
     ApiBearerAuth(),
     ApiOperation({
       summary: 'Remove device token',
-      description: 'Removes an FCM device token for the authenticated user (e.g. on logout).',
+      description: 'Removes a device token for the authenticated user.',
     }),
     ApiParam({
       name: 'token',
-      description: 'FCM device token to remove',
+      description: 'Device token to remove',
     }),
     ApiOkResponse({
       description: 'Device removed or not found',
+    }),
+    ApiUnauthorizedResponse({
+      description: 'Unauthorized',
+    }),
+  );
+}
+
+export function SwaggerDeleteAllDevices() {
+  return applyDecorators(
+    ApiTags('Devices'),
+    ApiBearerAuth(),
+    ApiOperation({
+      summary: 'Remove all user devices (logout)',
+      description:
+        'Removes all device tokens for the authenticated user. Call this on logout to stop receiving push notifications.',
+    }),
+    ApiOkResponse({
+      description: 'All devices removed',
     }),
     ApiUnauthorizedResponse({
       description: 'Unauthorized',
