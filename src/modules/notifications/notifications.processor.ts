@@ -1,7 +1,8 @@
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger, OnModuleDestroy } from '@nestjs/common';
-import { NotificationType } from '@prisma/client';
+import { DevicePlatform, NotificationType } from '@prisma/client';
 import { Job } from 'bullmq';
+import { ApnsService } from 'src/apns/apns.service';
 import { FirebaseService } from 'src/firebase/firebase.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 
@@ -24,6 +25,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
   constructor(
     private readonly prisma: PrismaService,
     private readonly firebaseService: FirebaseService,
+    private readonly apnsService: ApnsService,
   ) {
     super();
   }
@@ -40,64 +42,93 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
       return;
     }
 
-    const allTokens = devices.map((d) => d.token);
+    // Split devices by platform
+    const iosDevices = devices.filter((d) => d.platform === DevicePlatform.IOS);
+    const androidDevices = devices.filter((d) => d.platform === DevicePlatform.ANDROID);
+
+    const notification = { title, body };
     const pushData: Record<string, string> = {
       type,
       ...(data ?? {}),
     };
-    const invalidTokens: string[] = [];
+    const allInvalidTokens: string[] = [];
 
-    for (let i = 0; i < allTokens.length; i += FCM_MAX_TOKENS) {
-      const tokens = allTokens.slice(i, i + FCM_MAX_TOKENS);
-
-      try {
-        const response = await this.firebaseService.getMessaging().sendEachForMulticast({
-          tokens,
-          notification: { title, body },
-          data: pushData,
-          apns: {
-            payload: {
-              aps: {
-                sound: 'default',
-              },
-            },
-          },
-          android: {
-            notification: {
-              sound: 'default',
-            },
-          },
-        });
-
-        this.logger.log(
-          `Push sent: ${response.successCount} success, ${response.failureCount} failed`,
-        );
-
-        response.responses.forEach((resp, idx) => {
-          if (resp.error) {
-            const code = resp.error.code;
-            if (
-              code === 'messaging/invalid-registration-token' ||
-              code === 'messaging/registration-token-not-registered'
-            ) {
-              invalidTokens.push(tokens[idx]);
-            } else {
-              this.logger.error(`Push failed for token ${tokens[idx]}: ${resp.error.message}`);
-            }
-          }
-        });
-      } catch (error: unknown) {
-        this.logger.error(`FCM multicast failed for user ${userId}: ${String(error)}`);
-        throw error;
+    // iOS → APNS (direct)
+    if (iosDevices.length > 0) {
+      if (this.apnsService.isConfigured()) {
+        const iosTokens = iosDevices.map((d) => d.token);
+        try {
+          const result = await this.apnsService.sendMulticast(iosTokens, notification, pushData);
+          this.logger.log(`APNS: ${result.successCount} success, ${result.failureCount} failed`);
+          allInvalidTokens.push(...result.invalidTokens);
+        } catch (error: unknown) {
+          this.logger.error(`APNS multicast failed for user ${userId}: ${String(error)}`);
+        }
+      } else {
+        this.logger.warn('APNS not configured - skipping iOS push notifications');
       }
     }
 
-    if (invalidTokens.length > 0) {
+    // Android → FCM
+    if (androidDevices.length > 0) {
+      const allAndroidTokens = androidDevices.map((d) => d.token);
+
+      for (let i = 0; i < allAndroidTokens.length; i += FCM_MAX_TOKENS) {
+        const tokens = allAndroidTokens.slice(i, i + FCM_MAX_TOKENS);
+
+        try {
+          const response = await this.firebaseService.getMessaging().sendEachForMulticast({
+            tokens,
+            notification,
+            data: pushData,
+            android: {
+              notification: {
+                sound: 'default',
+              },
+            },
+          });
+
+          this.logger.log(`FCM: ${response.successCount} success, ${response.failureCount} failed`);
+
+          response.responses.forEach((resp, idx) => {
+            if (resp.error) {
+              const code = resp.error.code;
+              if (
+                code === 'messaging/invalid-registration-token' ||
+                code === 'messaging/registration-token-not-registered'
+              ) {
+                allInvalidTokens.push(tokens[idx]);
+              } else {
+                this.logger.error(`FCM failed for token ${tokens[idx]}: ${resp.error.message}`);
+              }
+            }
+          });
+        } catch (error: unknown) {
+          this.logger.error(`FCM multicast failed for user ${userId}: ${String(error)}`);
+          if (error instanceof Error) {
+            this.logger.error(`Error name: ${error.name}`);
+            this.logger.error(`Error message: ${error.message}`);
+            this.logger.error(`Error stack: ${error.stack}`);
+            const firebaseError = error as { code?: string; errorInfo?: unknown };
+            if (firebaseError.code) {
+              this.logger.error(`Firebase error code: ${firebaseError.code}`);
+            }
+            if (firebaseError.errorInfo) {
+              this.logger.error(`Firebase errorInfo: ${JSON.stringify(firebaseError.errorInfo)}`);
+            }
+          }
+          throw error;
+        }
+      }
+    }
+
+    // Cleanup invalid tokens from both platforms
+    if (allInvalidTokens.length > 0) {
       try {
         await this.prisma.device.deleteMany({
-          where: { token: { in: invalidTokens } },
+          where: { token: { in: allInvalidTokens } },
         });
-        this.logger.log(`Removed ${invalidTokens.length} invalid device token(s)`);
+        this.logger.log(`Removed ${allInvalidTokens.length} invalid device token(s)`);
       } catch (error: unknown) {
         this.logger.error(`Failed to cleanup invalid tokens: ${String(error)}`);
       }

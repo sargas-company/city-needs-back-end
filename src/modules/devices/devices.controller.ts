@@ -7,7 +7,11 @@ import { DbUserAuthGuard } from 'src/common/guards/db-user-auth.guard';
 import { successResponse } from 'src/common/utils/response.util';
 
 import { DevicesService } from './devices.service';
-import { SwaggerDeleteDevice, SwaggerRegisterDevice } from './devices.swagger';
+import {
+  SwaggerDeleteAllDevices,
+  SwaggerDeleteDevice,
+  SwaggerRegisterDevice,
+} from './devices.swagger';
 import { RegisterDeviceDto } from './dto/register-device.dto';
 
 @ApiTags('Devices')
@@ -26,6 +30,17 @@ export class DevicesController {
     return successResponse({
       data: { success: true },
       message: 'Device registered',
+    });
+  }
+
+  @Delete()
+  @SwaggerDeleteAllDevices()
+  async removeAll(@CurrentUser() user: User) {
+    const count = await this.devicesService.removeAllUserDevices(user.id);
+
+    return successResponse({
+      data: { removedCount: count },
+      message: `Removed ${count} device(s)`,
     });
   }
 
