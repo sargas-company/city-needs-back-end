@@ -15,6 +15,12 @@ export class FirebaseService {
       .get<string>('FIREBASE_PRIVATE_KEY')
       ?.replace(/\\n/g, '\n');
 
+    this.logger.log(`Firebase Project ID: ${projectId}`);
+    this.logger.log(`Firebase Client Email: ${clientEmail}`);
+    this.logger.log(`Private Key starts with: ${privateKey?.substring(0, 30)}`);
+    this.logger.log(`Private Key ends with: ${privateKey?.slice(-30)}`);
+    this.logger.log(`Private Key length: ${privateKey?.length}`);
+
     if (!projectId || !clientEmail || !privateKey) {
       this.logger.error('Firebase env variables are missing');
       throw new Error('Firebase env variables are missing');
