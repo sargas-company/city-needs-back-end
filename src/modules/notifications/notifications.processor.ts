@@ -55,6 +55,18 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
           tokens,
           notification: { title, body },
           data: pushData,
+          apns: {
+            payload: {
+              aps: {
+                sound: 'default',
+              },
+            },
+          },
+          android: {
+            notification: {
+              sound: 'default',
+            },
+          },
         });
 
         this.logger.log(
