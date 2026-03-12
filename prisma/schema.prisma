@@ -425,6 +425,7 @@ model Reel {
   videoFileId String   @unique
   video       File     @relation("ReelVideo", fields: [videoFileId], references: [id], onDelete: Cascade)
   processingStatus VideoProcessingStatus @default(UPLOADED)
+  status      ReelStatus @default(ACTIVE)
   processedUrl     String?
   thumbnailUrl     String?
   durationSeconds  Int?
@@ -440,6 +441,7 @@ model Reel {
 
   @@index([processingStatus])
   @@index([businessId])
+  @@index([status])
   @@index([createdAt, id])
   @@map("reels")
 }
@@ -614,6 +616,22 @@ enum AnalyticsSource {
   SEARCH
   CATEGORIES
   REELS
+}
+
+enum DevicePlatform {
+  IOS
+  ANDROID
+}
+
+enum NotificationType {
+  BOOKING_CREATED
+  BOOKING_CONFIRMED
+  BOOKING_CANCELLED
+}
+
+enum ReelStatus {
+  ACTIVE
+  ARCHIVED
 }
 
 enum workflow_execution_status {

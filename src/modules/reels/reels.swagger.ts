@@ -9,6 +9,7 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiQuery,
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
@@ -26,7 +27,13 @@ export function SwaggerGetMyReel() {
     ApiOperation({
       summary: 'Get current business Reel',
       description:
-        'Returns the current Reel for the authenticated business owner. Returns null if no Reel exists.',
+        'Returns the current Reel for the authenticated business owner. Returns null if no Reel exists. Optionally filter by status.',
+    }),
+    ApiQuery({
+      name: 'status',
+      required: false,
+      enum: ['ACTIVE', 'ARCHIVED'],
+      description: 'Filter by reel status. If omitted, returns all reels.',
     }),
     ApiOkResponse({
       description: 'Reel found or null if not exists',

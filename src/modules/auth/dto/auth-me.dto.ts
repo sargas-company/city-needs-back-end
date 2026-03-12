@@ -5,6 +5,7 @@ import {
   FileType,
   VideoProcessingStatus,
 } from '@prisma/client';
+import { BusinessPlan } from 'src/modules/billing/billing.service';
 
 import { MeLocationDto } from './location/me-location.dto';
 import { UserDto } from './user.dto';
@@ -187,9 +188,6 @@ export class BusinessVerificationGateDto {
 
 export class BillingPricePublicDto {
   @ApiProperty()
-  id!: string;
-
-  @ApiProperty()
   amount!: number;
 
   @ApiProperty()
@@ -203,11 +201,11 @@ export class BillingPricePublicDto {
 }
 
 export class BillingSubscriptionPublicDto {
-  @ApiProperty()
-  id!: string;
-
   @ApiProperty({ enum: BillingSubscriptionStatus })
   status!: BillingSubscriptionStatus;
+
+  @ApiProperty()
+  cancelAtPeriodEnd!: boolean;
 
   @ApiProperty({ type: String, format: 'date-time' })
   currentPeriodStartAt!: Date;
@@ -215,11 +213,35 @@ export class BillingSubscriptionPublicDto {
   @ApiProperty({ type: String, format: 'date-time' })
   currentPeriodEndAt!: Date;
 
-  @ApiProperty()
-  cancelAtPeriodEnd!: boolean;
-
   @ApiProperty({ type: BillingPricePublicDto })
   price!: BillingPricePublicDto;
+}
+
+export class BillingLimitsDto {
+  @ApiProperty()
+  reels!: number;
+}
+
+export class BillingUsageDto {
+  @ApiProperty()
+  reels!: number;
+}
+
+export class BillingDto {
+  @ApiProperty({ enum: BusinessPlan })
+  plan!: BusinessPlan;
+
+  @ApiProperty()
+  isInGracePeriod!: boolean;
+
+  @ApiProperty({ type: BillingLimitsDto })
+  limits!: BillingLimitsDto;
+
+  @ApiProperty({ type: BillingUsageDto })
+  usage!: BillingUsageDto;
+
+  @ApiProperty({ type: BillingSubscriptionPublicDto, nullable: true })
+  subscription!: BillingSubscriptionPublicDto | null;
 }
 
 export class AuthMeDto {
@@ -235,10 +257,6 @@ export class AuthMeDto {
   @ApiProperty({ type: MeLocationDto, nullable: true })
   location!: MeLocationDto | null;
 
-  @ApiProperty({
-    type: BillingSubscriptionPublicDto,
-    nullable: true,
-    required: false,
-  })
-  billingSubscription?: BillingSubscriptionPublicDto | null;
+  @ApiProperty({ type: BillingDto, nullable: true })
+  billing!: BillingDto | null;
 }

@@ -1,11 +1,17 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import Stripe from 'stripe';
 
 import { PrismaService } from '../../../prisma/prisma.service';
+import { BillingLimitsService } from '../services/billing-limits.service';
 
 @Injectable()
 export class SubscriptionProcessor {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly logger = new Logger(SubscriptionProcessor.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly billingLimitsService: BillingLimitsService,
+  ) {}
 
   async handle(event: Stripe.Event) {
     const sub = event.data.object as Stripe.Subscription;
@@ -71,5 +77,14 @@ export class SubscriptionProcessor {
         cancelAtPeriodEnd: sub.cancel_at_period_end,
       },
     });
+
+    try {
+      await this.billingLimitsService.enforcePlanLimits(businessId);
+    } catch (err) {
+      this.logger.error(
+        `Failed to enforce plan limits for business ${businessId}`,
+        err instanceof Error ? err.stack : String(err),
+      );
+    }
   }
 }
