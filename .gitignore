@@ -41,7 +41,7 @@ lerna-debug.log*
 .env.test.local
 .env.production.local
 .env.local
-
+apns-key.p8
 # temp directory
 .temp
 .tmp
