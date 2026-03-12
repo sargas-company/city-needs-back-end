@@ -15,6 +15,7 @@ import { PriceProcessor } from './processors/price.processor';
 import { ProductProcessor } from './processors/product.processor';
 import { SubscriptionProcessor } from './processors/subscription.processor';
 import { WebhookProcessorRouter } from './processors/webhook-processor.router';
+import { BillingLimitsService } from './services/billing-limits.service';
 import { StripeWebhookController } from './webhook/stripe-webhook.controller';
 import { StripeWebhookService } from './webhook/stripe-webhook.service';
 
@@ -32,6 +33,7 @@ import { StripeWebhookService } from './webhook/stripe-webhook.service';
     ProductProcessor,
     PriceProcessor,
     BillingService,
+    BillingLimitsService,
     {
       provide: Stripe,
       useFactory: (config: ConfigService) => {
@@ -44,5 +46,6 @@ import { StripeWebhookService } from './webhook/stripe-webhook.service';
       inject: [ConfigService],
     },
   ],
+  exports: [BillingService, BillingLimitsService],
 })
 export class BillingModule {}

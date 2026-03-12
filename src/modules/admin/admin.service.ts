@@ -349,7 +349,8 @@ export class AdminService {
              AND status != 'DELETED') as "newUsers",
 
             (SELECT COUNT(*)
-             FROM reels) as reels
+             FROM reels
+             WHERE status = 'ACTIVE') as reels
         )
 
       SELECT json_build_object(

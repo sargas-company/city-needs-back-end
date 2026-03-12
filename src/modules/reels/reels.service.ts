@@ -9,10 +9,11 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { BusinessStatus, FileType, User, VideoProcessingStatus } from '@prisma/client';
+import { BusinessStatus, FileType, ReelStatus, User, VideoProcessingStatus } from '@prisma/client';
 
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../../storage/storage.service';
+import { BillingLimitsService } from '../billing/services/billing-limits.service';
 import { ReelProcessingService } from '../video-processing/reel-processing.service';
 
 @Injectable()
@@ -26,25 +27,32 @@ export class ReelsService {
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
     private readonly reelProcessing: ReelProcessingService,
+    private readonly billingLimits: BillingLimitsService,
   ) {}
 
   // ============================================================
   // GET
   // ============================================================
 
-  async getMyReel(user: User) {
+  async getMyReel(user: User, status?: ReelStatus) {
     const business = await this.getActiveBusinessOrThrow(user);
+
+    const statusFilter = status ? { status } : {};
 
     // Prefer READY reel; if none, return the latest (could be UPLOADED/PROCESSING)
     const ready = await this.prisma.reel.findFirst({
-      where: { businessId: business.id, processingStatus: VideoProcessingStatus.READY },
+      where: {
+        businessId: business.id,
+        ...statusFilter,
+        processingStatus: VideoProcessingStatus.READY,
+      },
       include: { video: true },
     });
 
     if (ready) return ready;
 
     return this.prisma.reel.findFirst({
-      where: { businessId: business.id },
+      where: { businessId: business.id, ...statusFilter },
       orderBy: { createdAt: 'desc' },
       include: { video: true },
     });
@@ -62,6 +70,8 @@ export class ReelsService {
     this.validateFile(file);
 
     const business = await this.getActiveBusinessOrThrow(user);
+
+    await this.billingLimits.checkReelLimit(business.id);
 
     // Block if there's already a reel being processed (UPLOADED or PROCESSING)
     const pending = await this.prisma.reel.findFirst({

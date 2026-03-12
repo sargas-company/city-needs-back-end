@@ -6,6 +6,7 @@ import {
   Get,
   Param,
   Post,
+  Query,
   UploadedFile,
   UseGuards,
   UseInterceptors,
@@ -15,6 +16,7 @@ import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { User } from '@prisma/client';
 import { diskStorage } from 'multer';
 
+import { GetMyReelQueryDto } from './dto/get-my-reel-query.dto';
 import { ReelsService } from './reels.service';
 import {
   SwaggerGetMyReel,
@@ -36,8 +38,8 @@ export class ReelsController {
 
   @Get()
   @SwaggerGetMyReel()
-  async getMyReel(@CurrentUser() user: User) {
-    const reel = await this.reelsService.getMyReel(user);
+  async getMyReel(@CurrentUser() user: User, @Query() query: GetMyReelQueryDto) {
+    const reel = await this.reelsService.getMyReel(user, query.status);
     return successResponse({ reel });
   }
 

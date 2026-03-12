@@ -233,9 +233,6 @@ export class ReelProcessingService {
       // 9️⃣ Delete raw
       await this.storage.deleteObject(rawStorageKey).catch(() => undefined);
 
-      // 🔟 Two-phase cleanup: remove old READY reel(s) for the same business
-      await this.cleanupOldReels(reelId, businessId);
-
       this.logger.log(`Reel ${reelId} processed successfully`);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -301,69 +298,4 @@ export class ReelProcessingService {
     this.logger.warn(`Reel ${reelId} marked as FAILED (record preserved), raw deleted`);
   }
 
-  // ==========================================
-  // TWO-PHASE CLEANUP
-  // ==========================================
-
-  private async cleanupOldReels(currentReelId: string, businessId: string): Promise<void> {
-    const oldReels = await this.prisma.reel.findMany({
-      where: {
-        businessId,
-        id: { not: currentReelId },
-        processingStatus: VideoProcessingStatus.READY,
-      },
-      include: { video: { select: { id: true, storageKey: true } } },
-    });
-
-    if (oldReels.length === 0) return;
-
-    this.logger.log(`Cleaning up ${oldReels.length} old reel(s) for business ${businessId}`);
-
-    // DB cleanup in transaction
-    await this.prisma.$transaction(async (tx) => {
-      await tx.reel.deleteMany({
-        where: { id: { in: oldReels.map((r) => r.id) } },
-      });
-      await tx.file.deleteMany({
-        where: { id: { in: oldReels.map((r) => r.video.id) } },
-      });
-    });
-
-    // S3 cleanup after transaction (fire-and-forget)
-    for (const old of oldReels) {
-      if (old.video.storageKey) {
-        this.storage
-          .deleteObject(old.video.storageKey)
-          .catch((e) =>
-            this.logger.warn(`Failed to delete old reel raw: ${old.video.storageKey} ${String(e)}`),
-          );
-      }
-      if (old.processedUrl) {
-        const key = this.extractStorageKey(old.processedUrl);
-        if (key) {
-          this.storage
-            .deleteObject(key)
-            .catch((e) =>
-              this.logger.warn(`Failed to delete old reel processed: ${key} ${String(e)}`),
-            );
-        }
-      }
-      if (old.thumbnailUrl) {
-        const key = this.extractStorageKey(old.thumbnailUrl);
-        if (key) {
-          this.storage
-            .deleteObject(key)
-            .catch((e) =>
-              this.logger.warn(`Failed to delete old reel thumbnail: ${key} ${String(e)}`),
-            );
-        }
-      }
-    }
-  }
-
-  private extractStorageKey(publicUrl: string): string | null {
-    const idx = publicUrl.indexOf('public/');
-    if (idx === -1) return null;
-    return decodeURI(publicUrl.slice(idx));
-  }
 }
