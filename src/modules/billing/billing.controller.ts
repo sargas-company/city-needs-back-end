@@ -1,6 +1,9 @@
-import { Controller, Get, Post, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Query, Res, UseGuards } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { User } from '@prisma/client';
+import { Response } from 'express';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
+import { Public } from 'src/common/decorators/public.decorator';
 import { DbUserAuthGuard } from 'src/common/guards/db-user-auth.guard';
 import { successResponse } from 'src/common/utils/response.util';
 
@@ -18,7 +21,24 @@ import { BillingPricesQueryDto } from './dto/billing-prices-request.dto';
 @Controller('billing')
 @UseGuards(DbUserAuthGuard)
 export class BillingController {
-  constructor(private readonly billingService: BillingService) {}
+  constructor(
+    private readonly billingService: BillingService,
+    private readonly config: ConfigService,
+  ) {}
+
+  @Get('success')
+  @Public()
+  billingSuccess(@Res() res: Response) {
+    const scheme = this.config.get<string>('MOBILE_APP_SCHEME', 'cityneedsfrontend');
+    return res.redirect(`${scheme}://billing/success`);
+  }
+
+  @Get('cancel')
+  @Public()
+  billingCancel(@Res() res: Response) {
+    const scheme = this.config.get<string>('MOBILE_APP_SCHEME', 'cityneedsfrontend');
+    return res.redirect(`${scheme}://billing/cancel`);
+  }
 
   @Get('products')
   @SwaggerBillingProducts()
