@@ -8,7 +8,12 @@ import { StorageModule } from '../../storage/storage.module';
 import { VideoProcessingModule } from '../video-processing/video-processing.module';
 
 @Module({
-  imports: [PrismaModule, StorageModule, FirebaseModule, VideoProcessingModule],
+  imports: [
+    PrismaModule,
+    StorageModule,
+    FirebaseModule,
+    VideoProcessingModule,
+  ],
   controllers: [ReelsController],
   providers: [ReelsService],
 })

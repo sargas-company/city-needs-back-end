@@ -13,4 +13,12 @@ export const NOTIFICATION_TEMPLATES: Record<NotificationType, { title: string; b
     title: 'Booking cancelled',
     body: 'A booking has been cancelled',
   },
+  BOOKING_REMINDER: {
+    title: 'Upcoming booking',
+    body: 'Your booking is coming up soon',
+  },
+  REEL_FROM_SAVED_BUSINESS: {
+    title: 'New reel',
+    body: 'A business you saved posted a new reel',
+  },
 };

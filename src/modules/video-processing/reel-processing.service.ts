@@ -13,6 +13,7 @@ import { PermanentProcessingError } from './errors/permanent-processing.error';
 import { MAX_DURATION_SECONDS, generateThumbnail, probe, transcode } from './ffmpeg.utils';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../../storage/storage.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 const STUCK_UPLOADED_THRESHOLD_MS = 5 * 60 * 1000;
 const STUCK_PROCESSING_THRESHOLD_MS = 30 * 60 * 1000;
@@ -24,6 +25,7 @@ export class ReelProcessingService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
+    private readonly notificationsService: NotificationsService,
     @InjectQueue('video-processing')
     private readonly queue: Queue,
   ) {}
@@ -235,6 +237,13 @@ export class ReelProcessingService {
 
       // 🔟 Two-phase cleanup: remove old READY reel(s) for the same business
       await this.cleanupOldReels(reelId, businessId);
+
+      // Schedule push notifications now that the reel is ready
+      this.notificationsService
+        .scheduleReelNotification({ id: reelId, businessId })
+        .catch((err) => {
+          this.logger.warn(`Failed to schedule reel notification: ${String(err)}`);
+        });
 
       this.logger.log(`Reel ${reelId} processed successfully`);
     } catch (err) {

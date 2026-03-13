@@ -1,10 +1,13 @@
-import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
+import { InjectQueue, OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger, OnModuleDestroy } from '@nestjs/common';
-import { DevicePlatform, NotificationType } from '@prisma/client';
-import { Job } from 'bullmq';
+import { BookingStatus, DevicePlatform, NotificationType } from '@prisma/client';
+import { Job, Queue } from 'bullmq';
 import { ApnsService } from 'src/apns/apns.service';
+import { chunkArray } from 'src/common/utils/array.util';
 import { FirebaseService } from 'src/firebase/firebase.service';
 import { PrismaService } from 'src/prisma/prisma.service';
+
+import { NOTIFICATION_TEMPLATES } from './notification.templates';
 
 const FCM_MAX_TOKENS = 500;
 
@@ -14,6 +17,22 @@ export interface NotificationJobPayload {
   title: string;
   body: string;
   data?: Record<string, string>;
+}
+
+export interface BookingReminderJobPayload {
+  bookingId: string;
+  reminderKey: string;
+}
+
+export interface ReelDispatchJobPayload {
+  reelId: string;
+  businessId: string;
+}
+
+export interface ReelBatchJobPayload {
+  reelId: string;
+  businessId: string;
+  userIds: string[];
 }
 
 @Processor('notifications', {
@@ -26,13 +45,214 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
     private readonly prisma: PrismaService,
     private readonly firebaseService: FirebaseService,
     private readonly apnsService: ApnsService,
+    @InjectQueue('notifications')
+    private readonly notificationQueue: Queue,
   ) {
     super();
   }
 
-  async process(job: Job<NotificationJobPayload>): Promise<void> {
-    const { userId, type, title, body, data } = job.data;
+  async process(
+    job: Job<
+      | NotificationJobPayload
+      | BookingReminderJobPayload
+      | ReelDispatchJobPayload
+      | ReelBatchJobPayload
+    >,
+  ): Promise<void> {
+    switch (job.name) {
+      case 'booking-reminder':
+        await this.processBookingReminder(job as Job<BookingReminderJobPayload>);
+        return;
+      case 'reel-notification-dispatch':
+        await this.processReelDispatch(job as Job<ReelDispatchJobPayload>);
+        return;
+      case 'reel-notification-batch':
+        await this.processReelBatch(job as Job<ReelBatchJobPayload>);
+        return;
+      default:
+        break;
+    }
 
+    const { userId, type, title, body, data } = job.data as NotificationJobPayload;
+
+    await this.sendPush(userId, { title, body, type, data });
+  }
+
+  private async processBookingReminder(job: Job<BookingReminderJobPayload>): Promise<void> {
+    const { bookingId, reminderKey } = job.data;
+
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      select: { id: true, userId: true, status: true },
+    });
+
+    if (!booking) {
+      this.logger.warn(`Booking ${bookingId} not found, skipping reminder ${reminderKey}`);
+      return;
+    }
+
+    if (booking.status === BookingStatus.CANCELLED) {
+      this.logger.log(`Booking ${bookingId} is cancelled, skipping reminder ${reminderKey}`);
+      return;
+    }
+
+    const template = NOTIFICATION_TEMPLATES[NotificationType.BOOKING_REMINDER];
+
+    try {
+      await this.prisma.notification.create({
+        data: {
+          userId: booking.userId,
+          type: NotificationType.BOOKING_REMINDER,
+          title: template.title,
+          body: template.body,
+          data: { bookingId, reminderKey },
+        },
+      });
+    } catch (error: unknown) {
+      this.logger.error(
+        `Failed to create reminder notification for booking ${bookingId}: ${String(error)}`,
+      );
+      return;
+    }
+
+    await this.sendPush(booking.userId, {
+      title: template.title,
+      body: template.body,
+      type: NotificationType.BOOKING_REMINDER,
+      data: { bookingId, reminderKey },
+    });
+
+    this.logger.log(`Reminder ${reminderKey} sent for booking ${bookingId}`);
+  }
+
+  private async processReelDispatch(job: Job<ReelDispatchJobPayload>): Promise<void> {
+    const { reelId, businessId } = job.data;
+
+    const savedBusinesses = await this.prisma.savedBusiness.findMany({
+      where: { businessId },
+      select: { userId: true },
+    });
+
+    const userIds = savedBusinesses.map((sb) => sb.userId);
+
+    if (userIds.length === 0) {
+      this.logger.log(`No saved users for business ${businessId}, skipping reel notification`);
+      return;
+    }
+
+    const batches = chunkArray(userIds, 100);
+
+    for (let i = 0; i < batches.length; i++) {
+      try {
+        await this.notificationQueue.add(
+          'reel-notification-batch',
+          {
+            reelId,
+            businessId,
+            userIds: batches[i],
+          } satisfies ReelBatchJobPayload,
+          {
+            jobId: `reel-notification-${reelId}-batch-${i}`,
+            attempts: 3,
+            backoff: { type: 'exponential', delay: 3000 },
+            removeOnComplete: true,
+            removeOnFail: 1000,
+          },
+        );
+      } catch (error: unknown) {
+        this.logger.error(
+          `Failed to create reel batch job ${i} for reel ${reelId}: ${String(error)}`,
+        );
+      }
+    }
+
+    this.logger.log(
+      `Reel ${reelId}: dispatched ${batches.length} batch(es) for ${userIds.length} user(s)`,
+    );
+  }
+
+  private async processReelBatch(job: Job<ReelBatchJobPayload>): Promise<void> {
+    const { reelId, businessId, userIds } = job.data;
+
+    const business = await this.prisma.business.findUnique({
+      where: { id: businessId },
+      select: { name: true },
+    });
+
+    if (!business) {
+      this.logger.warn(`Business ${businessId} not found, skipping reel batch`);
+      return;
+    }
+
+    // Deduplicate: skip users who already got a reel notification from this business in the last 15 min
+    const cooldownMs = 15 * 60 * 1000;
+    const since = new Date(Date.now() - cooldownMs);
+
+    const recentlyNotified = await this.prisma.notification.findMany({
+      where: {
+        userId: { in: userIds },
+        type: NotificationType.REEL_FROM_SAVED_BUSINESS,
+        data: { path: ['businessId'], equals: businessId },
+        createdAt: { gte: since },
+      },
+      select: { userId: true },
+    });
+
+    const recentlyNotifiedSet = new Set(recentlyNotified.map((n) => n.userId));
+    const eligibleUserIds = userIds.filter((id) => !recentlyNotifiedSet.has(id));
+
+    if (eligibleUserIds.length === 0) {
+      this.logger.log(
+        `Reel batch skipped: all ${userIds.length} user(s) already notified for business ${businessId}`,
+      );
+      return;
+    }
+
+    if (recentlyNotifiedSet.size > 0) {
+      this.logger.log(
+        `Reel batch: skipped ${recentlyNotifiedSet.size} recently notified user(s) for business ${businessId}`,
+      );
+    }
+
+    const title = `${business.name}`;
+    const body = `${business.name} posted a new reel`;
+    const pushData = { reelId, businessId };
+
+    for (const userId of eligibleUserIds) {
+      try {
+        await this.prisma.notification.create({
+          data: {
+            userId,
+            type: NotificationType.REEL_FROM_SAVED_BUSINESS,
+            title,
+            body,
+            data: pushData,
+          },
+        });
+
+        await this.sendPush(userId, {
+          title,
+          body,
+          type: NotificationType.REEL_FROM_SAVED_BUSINESS,
+          data: pushData,
+        });
+      } catch (error: unknown) {
+        this.logger.error(`Failed to notify user ${userId} for reel ${reelId}: ${String(error)}`);
+      }
+    }
+
+    this.logger.log(`Reel batch completed: ${eligibleUserIds.length} user(s) for reel ${reelId}`);
+  }
+
+  private async sendPush(
+    userId: string,
+    payload: {
+      title: string;
+      body: string;
+      type: string;
+      data?: Record<string, string>;
+    },
+  ): Promise<void> {
     const devices = await this.prisma.device.findMany({
       where: { userId },
     });
@@ -42,14 +262,13 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
       return;
     }
 
-    // Split devices by platform
     const iosDevices = devices.filter((d) => d.platform === DevicePlatform.IOS);
     const androidDevices = devices.filter((d) => d.platform === DevicePlatform.ANDROID);
 
-    const notification = { title, body };
+    const notification = { title: payload.title, body: payload.body };
     const pushData: Record<string, string> = {
-      type,
-      ...(data ?? {}),
+      type: payload.type,
+      ...(payload.data ?? {}),
     };
     const allInvalidTokens: string[] = [];
 
@@ -105,19 +324,6 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
           });
         } catch (error: unknown) {
           this.logger.error(`FCM multicast failed for user ${userId}: ${String(error)}`);
-          if (error instanceof Error) {
-            this.logger.error(`Error name: ${error.name}`);
-            this.logger.error(`Error message: ${error.message}`);
-            this.logger.error(`Error stack: ${error.stack}`);
-            const firebaseError = error as { code?: string; errorInfo?: unknown };
-            if (firebaseError.code) {
-              this.logger.error(`Firebase error code: ${firebaseError.code}`);
-            }
-            if (firebaseError.errorInfo) {
-              this.logger.error(`Firebase errorInfo: ${JSON.stringify(firebaseError.errorInfo)}`);
-            }
-          }
-          throw error;
         }
       }
     }

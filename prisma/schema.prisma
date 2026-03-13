@@ -528,6 +528,7 @@ model Notification {
   @@index([userId])
   @@index([userId, createdAt])
   @@index([userId, readAt])
+  @@index([userId, readAt, createdAt])
   @@map("notifications")
 }
 
@@ -661,6 +662,8 @@ enum NotificationType {
   BOOKING_CREATED
   BOOKING_CONFIRMED
   BOOKING_CANCELLED
+  BOOKING_REMINDER
+  REEL_FROM_SAVED_BUSINESS
 }
 
 enum workflow_execution_status {

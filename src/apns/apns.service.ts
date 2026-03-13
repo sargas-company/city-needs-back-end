@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as http2 from 'http2';
 
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as jwt from 'jsonwebtoken';
 
@@ -13,10 +13,12 @@ interface ApnsSendResult {
 }
 
 @Injectable()
-export class ApnsService {
+export class ApnsService implements OnModuleDestroy {
   private readonly logger = new Logger(ApnsService.name);
   private privateKey: string | null = null;
   private cachedToken: { token: string; expiresAt: number } | null = null;
+  private client: http2.ClientHttp2Session | null = null;
+  private readonly host: string;
 
   constructor(private readonly configService: ConfigService) {
     const keyPath = this.configService.get<string>('APNS_KEY_PATH');
@@ -26,6 +28,30 @@ export class ApnsService {
     } else {
       this.logger.warn('APNS private key not found - iOS push notifications will be disabled');
     }
+
+    const isSandbox = this.configService.get<string>('APNS_SANDBOX') === 'true';
+    this.host = isSandbox ? 'api.sandbox.push.apple.com' : 'api.push.apple.com';
+  }
+
+  private getClient(): http2.ClientHttp2Session {
+    if (this.client && !this.client.closed && !this.client.destroyed) {
+      return this.client;
+    }
+
+    this.logger.log(`Connecting to APNS: ${this.host}`);
+    this.client = http2.connect(`https://${this.host}`);
+
+    this.client.on('error', (err) => {
+      this.logger.error(`APNS connection error: ${err.message}`);
+      this.client = null;
+    });
+
+    this.client.on('close', () => {
+      this.logger.log('APNS connection closed');
+      this.client = null;
+    });
+
+    return this.client;
   }
 
   private getJwtToken(): string {
@@ -60,8 +86,6 @@ export class ApnsService {
     data?: Record<string, string>,
   ): Promise<ApnsSendResult> {
     const bundleId = this.configService.get<string>('IOS_BUNDLE_ID');
-    const isSandbox = this.configService.get<string>('APNS_SANDBOX') === 'true';
-    const host = isSandbox ? 'api.sandbox.push.apple.com' : 'api.push.apple.com';
 
     const payload = {
       aps: {
@@ -72,12 +96,23 @@ export class ApnsService {
     };
 
     return new Promise((resolve) => {
-      const client = http2.connect(`https://${host}`);
+      let client: http2.ClientHttp2Session;
+      try {
+        client = this.getClient();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.logger.error(`APNS failed to get connection: ${message}`);
+        resolve({ success: false, token: deviceToken, error: message });
+        return;
+      }
 
-      client.on('error', (err) => {
-        this.logger.error(`APNS connection error: ${err.message}`);
-        resolve({ success: false, token: deviceToken, error: err.message });
-      });
+      let resolved = false;
+      const done = (result: ApnsSendResult) => {
+        if (resolved) return;
+        resolved = true;
+        clearTimeout(timeout);
+        resolve(result);
+      };
 
       const req = client.request({
         ':method': 'POST',
@@ -87,6 +122,12 @@ export class ApnsService {
         'apns-push-type': 'alert',
         'content-type': 'application/json',
       });
+
+      const timeout = setTimeout(() => {
+        this.logger.error(`APNS request timeout for token ${deviceToken}`);
+        req.destroy();
+        done({ success: false, token: deviceToken, error: 'APNS timeout' });
+      }, 5000);
 
       let responseData = '';
       let statusCode: number;
@@ -100,10 +141,8 @@ export class ApnsService {
       });
 
       req.on('end', () => {
-        client.close();
-
         if (statusCode === 200) {
-          resolve({ success: true, token: deviceToken });
+          done({ success: true, token: deviceToken });
         } else {
           let error = 'Unknown error';
           try {
@@ -112,19 +151,14 @@ export class ApnsService {
           } catch {
             // Ignore JSON parse errors
           }
-          resolve({
-            success: false,
-            token: deviceToken,
-            error,
-            statusCode,
-          });
+          done({ success: false, token: deviceToken, error, statusCode });
         }
       });
 
       req.on('error', (err) => {
-        client.close();
         this.logger.error(`APNS request error: ${err.message}`);
-        resolve({ success: false, token: deviceToken, error: err.message });
+        req.destroy();
+        done({ success: false, token: deviceToken, error: err.message });
       });
 
       req.write(JSON.stringify(payload));
@@ -169,5 +203,13 @@ export class ApnsService {
       this.configService.get('APNS_TEAM_ID') &&
       this.configService.get('IOS_BUNDLE_ID')
     );
+  }
+
+  async onModuleDestroy() {
+    if (this.client && !this.client.closed) {
+      this.logger.log('Closing APNS connection');
+      this.client.close();
+      this.client = null;
+    }
   }
 }

@@ -2,10 +2,10 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable, Logger } from '@nestjs/common';
 import { NotificationType } from '@prisma/client';
 import { Queue } from 'bullmq';
+import { BOOKING_REMINDER_CONFIG } from 'src/common/config/booking.config';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 import { NOTIFICATION_TEMPLATES } from './notification.templates';
-import { NotificationJobPayload } from './notifications.processor';
 
 interface SendToUserOptions {
   userId: string;
@@ -19,7 +19,8 @@ export class NotificationsService {
 
   constructor(
     private readonly prisma: PrismaService,
-    @InjectQueue('notifications') private readonly notificationQueue: Queue<NotificationJobPayload>,
+    @InjectQueue('notifications')
+    private readonly notificationQueue: Queue<Record<string, unknown>>,
   ) {}
 
   async listByUser(userId: string, options?: { cursor?: string; limit?: number }) {
@@ -116,6 +117,94 @@ export class NotificationsService {
     } catch (error: unknown) {
       this.logger.error(
         `Failed to send notification to user ${userId} (type: ${type}): ${String(error)}`,
+      );
+    }
+  }
+
+  async scheduleBookingReminders(booking: {
+    id: string;
+    userId: string;
+    startAt: Date;
+  }): Promise<void> {
+    const now = Date.now();
+
+    for (const reminder of BOOKING_REMINDER_CONFIG) {
+      const targetTime = booking.startAt.getTime() - reminder.offsetMs;
+      const delay = targetTime - now;
+
+      if (delay <= 0) {
+        this.logger.log(
+          `Skipping reminder ${reminder.key} for booking ${booking.id} (already past)`,
+        );
+        continue;
+      }
+
+      try {
+        await this.notificationQueue.add(
+          'booking-reminder',
+          {
+            bookingId: booking.id,
+            reminderKey: reminder.key,
+          },
+          {
+            jobId: `booking-reminder-${booking.id}-${reminder.key}`,
+            delay,
+            attempts: 3,
+            backoff: { type: 'exponential', delay: 3000 },
+            removeOnComplete: true,
+            removeOnFail: 1000,
+          },
+        );
+
+        this.logger.log(
+          `Scheduled reminder ${reminder.key} for booking ${booking.id} (delay: ${Math.round(delay / 60000)}min)`,
+        );
+      } catch (error: unknown) {
+        this.logger.error(
+          `Failed to schedule reminder ${reminder.key} for booking ${booking.id}: ${String(error)}`,
+        );
+      }
+    }
+  }
+
+  async cancelBookingReminders(bookingId: string): Promise<void> {
+    for (const reminder of BOOKING_REMINDER_CONFIG) {
+      const jobId = `booking-reminder-${bookingId}-${reminder.key}`;
+      try {
+        const job = await this.notificationQueue.getJob(jobId);
+        if (job) {
+          await job.remove();
+          this.logger.log(`Removed reminder job ${jobId}`);
+        }
+      } catch (error: unknown) {
+        this.logger.error(`Failed to remove reminder job ${jobId}: ${String(error)}`);
+      }
+    }
+  }
+
+  async scheduleReelNotification(reel: { id: string; businessId: string }): Promise<void> {
+    const jobId = `reel-notification-dispatch-${reel.id}`;
+
+    try {
+      await this.notificationQueue.add(
+        'reel-notification-dispatch',
+        {
+          reelId: reel.id,
+          businessId: reel.businessId,
+        },
+        {
+          jobId,
+          attempts: 3,
+          backoff: { type: 'exponential', delay: 3000 },
+          removeOnComplete: true,
+          removeOnFail: 1000,
+        },
+      );
+
+      this.logger.log(`Reel notification dispatch scheduled for reel ${reel.id}`);
+    } catch (error: unknown) {
+      this.logger.error(
+        `Failed to schedule reel notification for reel ${reel.id}: ${String(error)}`,
       );
     }
   }

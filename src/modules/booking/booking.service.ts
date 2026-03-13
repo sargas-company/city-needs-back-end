@@ -139,11 +139,25 @@ export class BookingService {
       return created;
     });
 
-    this.notificationsService.sendToUser({
-      userId: business.ownerUserId,
-      type: NotificationType.BOOKING_CREATED,
-      data: { bookingId: booking.id },
-    });
+    try {
+      await this.notificationsService.sendToUser({
+        userId: business.ownerUserId,
+        type: NotificationType.BOOKING_CREATED,
+        data: { bookingId: booking.id },
+      });
+    } catch (error) {
+      this.logger.error('Failed to enqueue BOOKING_CREATED notification', error);
+    }
+
+    try {
+      await this.notificationsService.scheduleBookingReminders({
+        id: booking.id,
+        userId: booking.userId,
+        startAt: booking.startAt,
+      });
+    } catch (error) {
+      this.logger.error('Failed to schedule booking reminders', error);
+    }
 
     return {
       id: booking.id,
@@ -214,11 +228,21 @@ export class BookingService {
 
     const notifyUserId = isUserOwner ? booking.business.ownerUserId : booking.userId;
 
-    this.notificationsService.sendToUser({
-      userId: notifyUserId,
-      type: NotificationType.BOOKING_CANCELLED,
-      data: { bookingId: booking.id },
-    });
+    try {
+      await this.notificationsService.sendToUser({
+        userId: notifyUserId,
+        type: NotificationType.BOOKING_CANCELLED,
+        data: { bookingId: booking.id },
+      });
+    } catch (error) {
+      this.logger.error('Failed to enqueue BOOKING_CANCELLED notification', error);
+    }
+
+    try {
+      await this.notificationsService.cancelBookingReminders(booking.id);
+    } catch (error) {
+      this.logger.error('Failed to cancel booking reminders', error);
+    }
 
     return {
       id: updated.id,
@@ -280,11 +304,15 @@ export class BookingService {
     });
 
     if (dto.status === BookingStatus.CONFIRMED) {
-      this.notificationsService.sendToUser({
-        userId: booking.userId,
-        type: NotificationType.BOOKING_CONFIRMED,
-        data: { bookingId: booking.id },
-      });
+      try {
+        await this.notificationsService.sendToUser({
+          userId: booking.userId,
+          type: NotificationType.BOOKING_CONFIRMED,
+          data: { bookingId: booking.id },
+        });
+      } catch (error) {
+        this.logger.error('Failed to enqueue BOOKING_CONFIRMED notification', error);
+      }
     }
 
     const totalDurationMinutes = booking.services.reduce((sum, s) => sum + s.duration, 0);
