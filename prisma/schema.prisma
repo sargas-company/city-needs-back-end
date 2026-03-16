@@ -26,6 +26,10 @@ model User {
   reviews                     Review[]
   savedBusinesses             SavedBusiness[]
   categories                  UserCategory[]
+  reelLikes                   ReelLike[]
+  reelSaves                   ReelSave[]
+  reelReports                 ReelReport[]
+  follows                     BusinessFollower[]
   address                     Address?         @relation("UserAddress")
   avatar                      File?            @relation("UserAvatar")
 
@@ -88,6 +92,7 @@ model Business {
   reviews                     Review[]
   savedByUsers                SavedBusiness[]
   uploadSessions              UploadSession[]
+  followers                   BusinessFollower[]
   businessVideo BusinessVideo?
 
   @@index([categoryId])
@@ -434,6 +439,13 @@ model Reel {
   processingFinishedAt DateTime?
   lastError            String?
   retryCount           Int       @default(0)
+  likesCount   Int @default(0)
+  savesCount   Int @default(0)
+  reportsCount Int @default(0)
+
+  likes   ReelLike[]
+  saves   ReelSave[]
+  reports ReelReport[]
 
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -442,6 +454,71 @@ model Reel {
   @@index([businessId])
   @@index([createdAt, id])
   @@map("reels")
+}
+
+model ReelLike {
+  id        String   @id @default(uuid())
+  reelId    String
+  userId    String
+  createdAt DateTime @default(now())
+
+  reel Reel @relation(fields: [reelId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([reelId, userId])
+  @@index([userId])
+  @@index([reelId])
+  @@index([reelId, createdAt])
+  @@map("reel_likes")
+}
+
+model ReelSave {
+  id        String   @id @default(uuid())
+  reelId    String
+  userId    String
+  createdAt DateTime @default(now())
+
+  reel Reel @relation(fields: [reelId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([reelId, userId])
+  @@index([userId])
+  @@index([reelId])
+  @@index([reelId, createdAt])
+  @@map("reel_saves")
+}
+
+model ReelReport {
+  id        String           @id @default(uuid())
+  reelId    String
+  userId    String
+  reason    String?
+  status    ReelReportStatus @default(PENDING)
+  createdAt DateTime         @default(now())
+
+  reel Reel @relation(fields: [reelId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([reelId, userId])
+  @@index([reelId])
+  @@index([status])
+  @@index([reelId, status])
+  @@map("reel_reports")
+}
+
+model BusinessFollower {
+  id         String   @id @default(uuid())
+  businessId String
+  userId     String
+  createdAt  DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([businessId, userId])
+  @@index([userId])
+  @@index([businessId])
+  @@map("business_followers")
 }
 
 model BusinessVideo {
@@ -614,6 +691,13 @@ enum AnalyticsSource {
   SEARCH
   CATEGORIES
   REELS
+}
+
+enum ReelReportStatus {
+  PENDING
+  REVIEWED
+  REJECTED
+  ACTION_TAKEN
 }
 
 enum workflow_execution_status {

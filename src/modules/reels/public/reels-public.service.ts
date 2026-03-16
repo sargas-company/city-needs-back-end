@@ -15,7 +15,7 @@ type ReelCursor = {
 export class ReelsPublicService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async getReels(query: GetReelsQueryDto) {
+  async getReels(query: GetReelsQueryDto, currentUserId: string) {
     const limit = query.limit ?? 10;
     const cursor = query.cursor ? this.decodeCursor(query.cursor) : null;
 
@@ -50,6 +50,16 @@ export class ReelsPublicService {
             url: true,
           },
         },
+        likes: {
+          where: { userId: currentUserId },
+          select: { id: true },
+          take: 1,
+        },
+        saves: {
+          where: { userId: currentUserId },
+          select: { id: true },
+          take: 1,
+        },
         business: {
           select: {
             id: true,
@@ -72,6 +82,14 @@ export class ReelsPublicService {
                 zip: true,
               },
             },
+            _count: {
+              select: { followers: true },
+            },
+            followers: {
+              where: { userId: currentUserId },
+              select: { id: true },
+              take: 1,
+            },
           },
         },
       },
@@ -93,6 +111,10 @@ export class ReelsPublicService {
         videoUrl: r.video.url,
         thumbnailUrl: r.thumbnailUrl,
         createdAt: r.createdAt,
+        likesCount: r.likesCount,
+        savesCount: r.savesCount,
+        likedByCurrentUser: r.likes.length > 0,
+        savedByCurrentUser: r.saves.length > 0,
         business: {
           id: r.business.id,
           name: r.business.name,
@@ -101,6 +123,8 @@ export class ReelsPublicService {
           ratingCount: r.business.ratingCount,
           logoUrl: r.business.logo?.url ?? null,
           address: r.business.address,
+          followersCount: r.business._count.followers,
+          followedBusiness: r.business.followers.length > 0,
         },
       })),
       nextCursor,

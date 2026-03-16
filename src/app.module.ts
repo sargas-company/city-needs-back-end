@@ -17,14 +17,18 @@ import { AvailabilityModule } from './modules/availability/availability.module';
 import { BillingModule } from './modules/billing/billing.module';
 import { BookingModule } from './modules/booking/booking.module';
 import { BusinessModule } from './modules/business/business.module';
+import { FollowsModule } from './modules/business/follows/follows.module';
 import { BusinessHoursModule } from './modules/business-hours/business-hours.module';
 import { CategoriesModule } from './modules/categories/categories.module';
 import { HealthModule } from './modules/health/health.module';
 import { LocationsModule } from './modules/locations/locations.module';
 import { OnboardingModule } from './modules/onboarding/onboarding.module';
 import { QueueModule } from './modules/queue/queue.module';
+import { LikesModule } from './modules/reels/likes/likes.module';
 import { ReelsPublicModule } from './modules/reels/public/reels-public.module';
 import { ReelsModule } from './modules/reels/reels.module';
+import { ReportsModule } from './modules/reels/reports/reports.module';
+import { SavesModule } from './modules/reels/saves/saves.module';
 import { ReviewModule } from './modules/review/review.module';
 import { SavedBusinessesModule } from './modules/saved-businesses/saved-businesses.module';
 import { StatusModule } from './modules/status/status.module';
@@ -70,6 +74,7 @@ import { StorageModule } from './storage/storage.module';
     VerificationFilesModule,
     SavedBusinessesModule,
     BusinessModule,
+    FollowsModule,
     AvailabilityModule,
     BookingModule,
     ReviewModule,
@@ -77,6 +82,9 @@ import { StorageModule } from './storage/storage.module';
     BillingModule,
     ReelsModule,
     ReelsPublicModule,
+    LikesModule,
+    SavesModule,
+    ReportsModule,
     AnalyticsModule,
     AdminModule,
     QueueModule,
