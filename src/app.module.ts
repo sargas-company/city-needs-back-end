@@ -24,11 +24,13 @@ import { HealthModule } from './modules/health/health.module';
 import { LocationsModule } from './modules/locations/locations.module';
 import { OnboardingModule } from './modules/onboarding/onboarding.module';
 import { QueueModule } from './modules/queue/queue.module';
+import { ReelAnalyticsModule } from './modules/reel-analytics/reel-analytics.module';
 import { LikesModule } from './modules/reels/likes/likes.module';
 import { ReelsPublicModule } from './modules/reels/public/reels-public.module';
 import { ReelsModule } from './modules/reels/reels.module';
 import { ReportsModule } from './modules/reels/reports/reports.module';
 import { SavesModule } from './modules/reels/saves/saves.module';
+import { ViewsModule } from './modules/reels/views/views.module';
 import { ReviewModule } from './modules/review/review.module';
 import { SavedBusinessesModule } from './modules/saved-businesses/saved-businesses.module';
 import { StatusModule } from './modules/status/status.module';
@@ -36,6 +38,7 @@ import { UploadSessionsModule } from './modules/upload-sessions/upload-sessions.
 import { UsersModule } from './modules/users/users.module';
 import { VerificationFilesModule } from './modules/verification-files/verification-files.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { RedisModule } from './redis/redis.module';
 import { StorageModule } from './storage/storage.module';
 
 @Module({
@@ -61,6 +64,7 @@ import { StorageModule } from './storage/storage.module';
         users: { admin: process.env.BULL_BOARD_PASSWORD || 'Hhghgs2w878!!hsdggQQ' },
       }),
     }),
+    RedisModule,
     PrismaModule,
     UsersModule,
     StatusModule,
@@ -85,7 +89,9 @@ import { StorageModule } from './storage/storage.module';
     LikesModule,
     SavesModule,
     ReportsModule,
+    ViewsModule,
     AnalyticsModule,
+    ReelAnalyticsModule,
     AdminModule,
     QueueModule,
     HealthModule,
