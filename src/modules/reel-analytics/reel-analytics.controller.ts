@@ -7,6 +7,7 @@ import { successResponse } from 'src/common/utils/response.util';
 import { AnalyticsRangeDto } from './dto/analytics-range.dto';
 import { ReelAnalyticsService } from './reel-analytics.service';
 import {
+  SwaggerGetFollowers,
   SwaggerGetSources,
   SwaggerGetSummary,
   SwaggerGetTimeseries,
@@ -38,5 +39,12 @@ export class ReelAnalyticsController {
   async getSources(@Param('reelId') reelId: string, @Query() range: AnalyticsRangeDto) {
     const data = await this.analyticsService.getSources(reelId, range);
     return successResponse({ data, message: 'Reel analytics by source' });
+  }
+
+  @Get(':reelId/followers')
+  @SwaggerGetFollowers()
+  async getFollowers(@Param('reelId') reelId: string, @Query() range: AnalyticsRangeDto) {
+    const data = await this.analyticsService.getFollowerGrowth(reelId, range);
+    return successResponse({ data, message: 'Follower growth from reel' });
   }
 }

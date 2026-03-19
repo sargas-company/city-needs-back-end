@@ -43,10 +43,11 @@ export class ReelAnalyticsService {
   async getSummary(reelId: string, range: AnalyticsRangeDto) {
     const { from, to } = this.normalizeRange(range);
 
-    const [rows, totalUniqueViewers, uniqueBySource] = await Promise.all([
+    const [rows, totalUniqueViewers, uniqueBySource, followersFromReel] = await Promise.all([
       this.fetchDaily(reelId, from, to),
       this.countUniqueViewers(reelId, from, to),
       this.countUniqueViewersBySource(reelId, from, to),
+      this.countFollowersFromReel(reelId, from, to),
     ]);
 
     const total = this.aggregateMetrics(rows, totalUniqueViewers);
@@ -58,7 +59,7 @@ export class ReelAnalyticsService {
       bySource[source] = this.aggregateMetrics(sourceRows, uniqueBySource.get(source) ?? 0);
     }
 
-    return { total, bySource };
+    return { total: { ...total, followersFromReel }, bySource };
   }
 
   async getTimeseries(reelId: string, range: AnalyticsRangeDto) {
@@ -137,7 +138,45 @@ export class ReelAnalyticsService {
     return result;
   }
 
+  async getFollowerGrowth(reelId: string, range: AnalyticsRangeDto) {
+    const { from, to } = this.normalizeRange(range);
+
+    const rows = await this.prisma.$queryRaw<Array<{ date: Date; count: bigint }>>`
+      SELECT "createdAt"::date as "date", COUNT(*) as "count"
+      FROM "business_follow_events"
+      WHERE "reelId" = ${reelId}
+        AND "action" = 'FOLLOW'
+        AND "createdAt" >= ${from}
+        AND "createdAt" <= ${to}
+      GROUP BY "createdAt"::date
+      ORDER BY "createdAt"::date
+    `;
+
+    const total = rows.reduce((sum, r) => sum + Number(r.count), 0);
+
+    const dateMap = new Map(rows.map((r) => [r.date.toISOString().slice(0, 10), Number(r.count)]));
+    const dates = this.buildDateRange(from, to);
+    const timeseries = dates.map((date) => ({
+      date,
+      followers: dateMap.get(date) ?? 0,
+    }));
+
+    return { total, timeseries };
+  }
+
   // ── Data fetching ──────────────────────────────────────────
+
+  private async countFollowersFromReel(reelId: string, from: Date, to: Date): Promise<number> {
+    const [row] = await this.prisma.$queryRaw<[{ count: bigint }]>`
+      SELECT COUNT(*) as "count"
+      FROM "business_follow_events"
+      WHERE "reelId" = ${reelId}
+        AND "action" = 'FOLLOW'
+        AND "createdAt" >= ${from}
+        AND "createdAt" <= ${to}
+    `;
+    return Number(row.count);
+  }
 
   private fetchDaily(reelId: string, from: Date, to: Date) {
     return this.prisma.reelAnalyticsDaily.findMany({

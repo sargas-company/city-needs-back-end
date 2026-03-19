@@ -49,6 +49,7 @@ export function SwaggerGetSummary() {
               completedViews: 870,
               completionRate: 0.696,
               avgWatchTime: 12.4,
+              followersFromReel: 42,
             },
             bySource: {
               SEARCH: {
@@ -118,6 +119,39 @@ export function SwaggerGetTimeseries() {
             },
           ],
           message: 'Reel analytics timeseries',
+        },
+      },
+    }),
+    commonErrors(),
+  );
+}
+
+// ============================================================
+// GET /analytics/reels/:reelId/followers
+// ============================================================
+
+export function SwaggerGetFollowers() {
+  return applyDecorators(
+    ApiOperation({
+      summary: 'Get follower growth from reel',
+      description:
+        'Returns total followers gained from this reel and a daily timeseries for a given date range.',
+    }),
+    dateQueryParams(),
+    ApiOkResponse({
+      description: 'Follower growth timeseries',
+      schema: {
+        example: {
+          code: 200,
+          data: {
+            total: 42,
+            timeseries: [
+              { date: '2026-03-01', followers: 5 },
+              { date: '2026-03-02', followers: 12 },
+              { date: '2026-03-03', followers: 0 },
+            ],
+          },
+          message: 'Follower growth from reel',
         },
       },
     }),

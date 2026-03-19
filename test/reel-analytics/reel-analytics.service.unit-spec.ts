@@ -29,7 +29,7 @@ describe('ReelAnalyticsService', () => {
   // ── getSummary ────────────────────────────────────────────
 
   describe('getSummary', () => {
-    it('should return total and bySource metrics', async () => {
+    it('should return total and bySource metrics with followersFromReel', async () => {
       prisma.reelAnalyticsDaily.findMany.mockResolvedValue([
         {
           date: new Date('2026-03-01'),
@@ -47,14 +47,16 @@ describe('ReelAnalyticsService', () => {
         },
       ]);
 
-      // countUniqueViewers (total)
       prisma.$queryRaw
+        // countUniqueViewers (total)
         .mockResolvedValueOnce([{ count: BigInt(150) }])
         // countUniqueViewersBySource
         .mockResolvedValueOnce([
           { source: AnalyticsSource.SEARCH, count: BigInt(60) },
           { source: AnalyticsSource.REELS, count: BigInt(90) },
-        ]);
+        ])
+        // countFollowersFromReel
+        .mockResolvedValueOnce([{ count: BigInt(42) }]);
 
       const result = await service.getSummary('reel-1', range);
 
@@ -64,6 +66,7 @@ describe('ReelAnalyticsService', () => {
         completedViews: 110,
         completionRate: 110 / 300,
         avgWatchTime: 4000 / 300,
+        followersFromReel: 42,
       });
 
       expect(result.bySource[AnalyticsSource.SEARCH]).toEqual({
@@ -83,9 +86,12 @@ describe('ReelAnalyticsService', () => {
       });
     });
 
-    it('should return zero rates when views = 0', async () => {
+    it('should return zero rates and zero followers when views = 0', async () => {
       prisma.reelAnalyticsDaily.findMany.mockResolvedValue([]);
-      prisma.$queryRaw.mockResolvedValueOnce([{ count: BigInt(0) }]).mockResolvedValueOnce([]);
+      prisma.$queryRaw
+        .mockResolvedValueOnce([{ count: BigInt(0) }])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ count: BigInt(0) }]);
 
       const result = await service.getSummary('reel-1', range);
 
@@ -95,12 +101,11 @@ describe('ReelAnalyticsService', () => {
         completedViews: 0,
         completionRate: 0,
         avgWatchTime: 0,
+        followersFromReel: 0,
       });
     });
 
     it('should use COUNT DISTINCT for uniqueViewers, not sum from daily', async () => {
-      // Two daily rows with uniqueViewers=50 each, but same users
-      // The total uniqueViewers should come from $queryRaw (COUNT DISTINCT), not sum
       prisma.reelAnalyticsDaily.findMany.mockResolvedValue([
         {
           date: new Date('2026-03-01'),
@@ -120,11 +125,13 @@ describe('ReelAnalyticsService', () => {
 
       prisma.$queryRaw
         .mockResolvedValueOnce([{ count: BigInt(75) }]) // not 50+50=100
-        .mockResolvedValueOnce([{ source: AnalyticsSource.SEARCH, count: BigInt(75) }]);
+        .mockResolvedValueOnce([{ source: AnalyticsSource.SEARCH, count: BigInt(75) }])
+        .mockResolvedValueOnce([{ count: BigInt(10) }]);
 
       const result = await service.getSummary('reel-1', range);
 
       expect(result.total.uniqueViewers).toBe(75);
+      expect(result.total.followersFromReel).toBe(10);
     });
   });
 
@@ -282,6 +289,63 @@ describe('ReelAnalyticsService', () => {
       // Other sources should be zero
       const search = result.find((r) => r.source === AnalyticsSource.SEARCH)!;
       expect(search.views).toBe(0);
+    });
+  });
+
+  // ── getFollowerGrowth ─────────────────────────────────────
+
+  describe('getFollowerGrowth', () => {
+    it('should return total and timeseries with zero-filled days', async () => {
+      prisma.$queryRaw.mockResolvedValueOnce([
+        { date: new Date('2026-03-01'), count: BigInt(5) },
+        { date: new Date('2026-03-03'), count: BigInt(8) },
+      ]);
+
+      const result = await service.getFollowerGrowth('reel-1', range);
+
+      expect(result.total).toBe(13);
+      expect(result.timeseries).toEqual([
+        { date: '2026-03-01', followers: 5 },
+        { date: '2026-03-02', followers: 0 },
+        { date: '2026-03-03', followers: 8 },
+      ]);
+    });
+
+    it('should return zero total and all-zero timeseries when no events', async () => {
+      prisma.$queryRaw.mockResolvedValueOnce([]);
+
+      const result = await service.getFollowerGrowth('reel-1', range);
+
+      expect(result.total).toBe(0);
+      expect(result.timeseries).toHaveLength(3);
+      for (const day of result.timeseries) {
+        expect(day.followers).toBe(0);
+      }
+    });
+
+    it('should return single-day range correctly', async () => {
+      prisma.$queryRaw.mockResolvedValueOnce([
+        { date: new Date('2026-03-15'), count: BigInt(3) },
+      ]);
+
+      const result = await service.getFollowerGrowth('reel-1', {
+        from: '2026-03-15',
+        to: '2026-03-15',
+      });
+
+      expect(result.total).toBe(3);
+      expect(result.timeseries).toEqual([{ date: '2026-03-15', followers: 3 }]);
+    });
+
+    it('should handle bigint correctly', async () => {
+      prisma.$queryRaw.mockResolvedValueOnce([
+        { date: new Date('2026-03-01'), count: BigInt(100000) },
+      ]);
+
+      const result = await service.getFollowerGrowth('reel-1', range);
+
+      expect(result.total).toBe(100000);
+      expect(typeof result.total).toBe('number');
     });
   });
 });
