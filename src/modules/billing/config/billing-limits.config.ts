@@ -6,6 +6,6 @@ export const BILLING_LIMITS: Record<BusinessPlan, PlanLimits> = {
     reels: 2,
   },
   [BusinessPlan.PAID]: {
-    reels: 10,
+    reels: 4,
   },
 };
