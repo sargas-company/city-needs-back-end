@@ -18,9 +18,11 @@ import {
 import * as admin from 'firebase-admin';
 import { PrismaService } from 'src/prisma/prisma.service';
 
+import { BillingService, BusinessPlan } from '../billing/billing.service';
 import { AuthMeDto, BusinessVerificationNextAction } from './dto/auth-me.dto';
 import { AuthSyncRequestDto } from './dto/auth-sync-request.dto';
 import { UserDto } from './dto/user.dto';
+import { BillingLimitsService } from '../billing/services/billing-limits.service';
 
 type MeLoadedUser = Prisma.UserGetPayload<{
   include: {
@@ -45,7 +47,11 @@ type UserWithAvatar = User & {
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly billingService: BillingService,
+    private readonly billingLimitsService: BillingLimitsService,
+  ) {}
 
   async getMe(userId: string): Promise<AuthMeDto> {
     const user = await this.prisma.user.findUnique({
@@ -164,40 +170,62 @@ export class AuthService {
 
     const verification = this.computeBusinessVerificationGate(user);
 
-    let billingSubscription: AuthMeDto['billingSubscription'] = null;
+    let billing: AuthMeDto['billing'] = null;
 
     if (user.role === UserRole.BUSINESS_OWNER && user.business) {
+      const businessId = user.business.id;
+
       const sub = await this.prisma.billingSubscription.findFirst({
         where: {
-          businessId: user.business.id,
-          status: {
-            in: ['ACTIVE', 'TRIALING', 'PAST_DUE', 'UNPAID'],
-          },
+          businessId,
+          status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE', 'UNPAID'] },
         },
-        include: {
-          price: true,
-        },
-        orderBy: {
-          createdAt: 'desc',
-        },
+        include: { price: true },
+        orderBy: { createdAt: 'desc' },
       });
 
-      if (sub) {
-        billingSubscription = {
-          id: sub.id,
-          status: sub.status as any,
-          currentPeriodStartAt: sub.currentPeriodStartAt,
-          currentPeriodEndAt: sub.currentPeriodEndAt,
-          cancelAtPeriodEnd: sub.cancelAtPeriodEnd,
-          price: {
-            id: sub.price.id,
-            amount: sub.price.amount,
-            currency: sub.price.currency,
-            interval: sub.price.interval,
-            intervalCount: sub.price.intervalCount,
-          },
-        };
+      let plan: BusinessPlan;
+      let isInGracePeriod = false;
+
+      if (!sub) {
+        plan = BusinessPlan.FREE;
+      } else if (sub.status === 'ACTIVE' || sub.status === 'TRIALING') {
+        plan = BusinessPlan.PAID;
+      } else if (sub.status === 'PAST_DUE') {
+        isInGracePeriod = this.billingService.isInGracePeriod(sub.currentPeriodEndAt);
+        plan = isInGracePeriod ? BusinessPlan.PAID : BusinessPlan.FREE;
+      } else {
+        plan = BusinessPlan.FREE;
       }
+
+      const limits = this.billingLimitsService.getPlanLimits(plan);
+
+      const activeReelsCount = await this.prisma.reel.count({
+        where: { businessId, status: 'ACTIVE' },
+      });
+
+      const subscription = sub
+        ? {
+            status: sub.status as any,
+            cancelAtPeriodEnd: sub.cancelAtPeriodEnd,
+            currentPeriodStartAt: sub.currentPeriodStartAt,
+            currentPeriodEndAt: sub.currentPeriodEndAt,
+            price: {
+              amount: sub.price.amount,
+              currency: sub.price.currency,
+              interval: sub.price.interval,
+              intervalCount: sub.price.intervalCount,
+            },
+          }
+        : null;
+
+      billing = {
+        plan,
+        isInGracePeriod,
+        limits: { reels: limits.reels },
+        usage: { reels: activeReelsCount },
+        subscription,
+      };
     }
 
     return {
@@ -205,7 +233,7 @@ export class AuthService {
       business,
       verification,
       location: locationDto,
-      ...(billingSubscription !== null ? { billingSubscription } : {}),
+      billing,
     };
   }
 

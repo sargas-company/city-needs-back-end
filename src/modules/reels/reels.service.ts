@@ -9,10 +9,11 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { BusinessStatus, FileType, User, VideoProcessingStatus } from '@prisma/client';
+import { BusinessStatus, FileType, Prisma, ReelStatus, User, VideoProcessingStatus } from '@prisma/client';
 
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../../storage/storage.service';
+import { BillingLimitsService } from '../billing/services/billing-limits.service';
 import { ReelProcessingService } from '../video-processing/reel-processing.service';
 
 @Injectable()
@@ -26,28 +27,48 @@ export class ReelsService {
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
     private readonly reelProcessing: ReelProcessingService,
+    private readonly billingLimits: BillingLimitsService,
   ) {}
 
   // ============================================================
-  // GET
+  // GET (paginated list)
   // ============================================================
 
-  async getMyReel(user: User) {
+  async getMyReels(user: User, opts: { status?: ReelStatus; cursor?: string; limit?: number }) {
     const business = await this.getActiveBusinessOrThrow(user);
+    const limit = opts.limit ?? 10;
+    const cursor = opts.cursor ? this.decodeCursor(opts.cursor) : null;
 
-    // Prefer READY reel; if none, return the latest (could be UPLOADED/PROCESSING)
-    const ready = await this.prisma.reel.findFirst({
-      where: { businessId: business.id, processingStatus: VideoProcessingStatus.READY },
+    const where: Prisma.ReelWhereInput = {
+      businessId: business.id,
+      ...(opts.status && { status: opts.status }),
+      ...(cursor && {
+        OR: [
+          { createdAt: { lt: new Date(cursor.createdAt) } },
+          { createdAt: new Date(cursor.createdAt), id: { lt: cursor.id } },
+        ],
+      }),
+    };
+
+    const reels = await this.prisma.reel.findMany({
+      where,
+      take: limit + 1,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       include: { video: true },
     });
 
-    if (ready) return ready;
+    const hasNextPage = reels.length > limit;
+    const items = hasNextPage ? reels.slice(0, limit) : reels;
 
-    return this.prisma.reel.findFirst({
-      where: { businessId: business.id },
-      orderBy: { createdAt: 'desc' },
-      include: { video: true },
-    });
+    const nextCursor =
+      hasNextPage && items.length > 0
+        ? this.encodeCursor({
+            id: items[items.length - 1].id,
+            createdAt: items[items.length - 1].createdAt.toISOString(),
+          })
+        : null;
+
+    return { items, nextCursor, hasNextPage };
   }
 
   // ============================================================
@@ -62,6 +83,8 @@ export class ReelsService {
     this.validateFile(file);
 
     const business = await this.getActiveBusinessOrThrow(user);
+
+    await this.billingLimits.checkReelLimit(business.id);
 
     // Block if there's already a reel being processed (UPLOADED or PROCESSING)
     const pending = await this.prisma.reel.findFirst({
@@ -92,8 +115,6 @@ export class ReelsService {
         body: createReadStream(file.path),
       });
 
-      // Create new reel WITHOUT deleting the old one.
-      // Old READY reel will be cleaned up after the new one reaches READY.
       const created = await this.prisma.$transaction(async (tx) => {
         const videoFile = await tx.file.create({
           data: {
@@ -239,5 +260,13 @@ export class ReelsService {
     const idx = publicUrl.indexOf('public/');
     if (idx === -1) return null;
     return decodeURI(publicUrl.slice(idx));
+  }
+
+  private encodeCursor(cursor: { id: string; createdAt: string }): string {
+    return Buffer.from(JSON.stringify(cursor)).toString('base64url');
+  }
+
+  private decodeCursor(cursor: string): { id: string; createdAt: string } {
+    return JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
   }
 }

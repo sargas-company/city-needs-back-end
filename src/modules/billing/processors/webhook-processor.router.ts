@@ -32,6 +32,7 @@ export class WebhookProcessorRouter {
         break;
 
       case 'invoice.created':
+      case 'invoice.finalized':
       case 'invoice.paid':
       case 'invoice.payment_failed':
         await this.invoiceProcessor.handle(event);

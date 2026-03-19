@@ -9,8 +9,10 @@ import {
 
 import { BillingCancelSubscriptionResponseDto } from './dto/billing-cancel-subscription-response.dto';
 import { BillingCheckoutResponseDto } from './dto/billing-checkout-response.dto';
+import { BillingInvoicesResponseDto } from './dto/billing-invoices-response.dto';
 import { BillingPricesResponseDto } from './dto/billing-prices-response.dto';
 import { BillingProductsResponseDto } from './dto/billing-products-response.dto';
+import { BillingResumeSubscriptionResponseDto } from './dto/billing-resume-subscription-response.dto';
 
 export function SwaggerBillingCheckout() {
   return applyDecorators(
@@ -60,6 +62,40 @@ export function SwaggerBillingCancelSubscription() {
     }),
     ApiBadRequestResponse({
       description: 'No active subscription or subscription already scheduled for cancellation',
+    }),
+    ApiUnauthorizedResponse({
+      description: 'Unauthorized',
+    }),
+  );
+}
+
+export function SwaggerBillingInvoices() {
+  return applyDecorators(
+    ApiTags('Billing'),
+    ApiBearerAuth(),
+    ApiOkResponse({
+      description: 'Returns paginated list of invoices for the business',
+      type: BillingInvoicesResponseDto,
+    }),
+    ApiBadRequestResponse({
+      description: 'Business not found',
+    }),
+    ApiUnauthorizedResponse({
+      description: 'Unauthorized',
+    }),
+  );
+}
+
+export function SwaggerBillingResumeSubscription() {
+  return applyDecorators(
+    ApiTags('Billing'),
+    ApiBearerAuth(),
+    ApiOkResponse({
+      description: 'Resumes a subscription that was scheduled for cancellation',
+      type: BillingResumeSubscriptionResponseDto,
+    }),
+    ApiBadRequestResponse({
+      description: 'No subscription scheduled for cancellation',
     }),
     ApiUnauthorizedResponse({
       description: 'Unauthorized',

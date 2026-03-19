@@ -9,6 +9,7 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiQuery,
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
@@ -21,27 +22,50 @@ export function SwaggerReelsTag() {
 // GET /business/me/reel
 // ============================================================
 
-export function SwaggerGetMyReel() {
+export function SwaggerGetMyReels() {
   return applyDecorators(
     ApiOperation({
-      summary: 'Get current business Reel',
+      summary: 'List business Reels',
       description:
-        'Returns the current Reel for the authenticated business owner. Returns null if no Reel exists.',
+        'Returns a paginated list of Reels for the authenticated business owner. Optionally filter by status.',
+    }),
+    ApiQuery({
+      name: 'status',
+      required: false,
+      enum: ['ACTIVE', 'ARCHIVED'],
+      description: 'Filter by reel status. If omitted, returns all reels.',
+    }),
+    ApiQuery({
+      name: 'cursor',
+      required: false,
+      type: String,
+      description: 'Cursor for pagination',
+    }),
+    ApiQuery({
+      name: 'limit',
+      required: false,
+      type: Number,
+      description: 'Max number of items to return (default 10, max 50)',
     }),
     ApiOkResponse({
-      description: 'Reel found or null if not exists',
+      description: 'Paginated list of reels',
       schema: {
         example: {
           success: true,
           data: {
-            reel: {
-              id: 'uuid',
-              businessId: 'uuid',
-              video: {
-                url: 'https://cdn.example.com/public/business/{id}/reels/video.mp4',
+            items: [
+              {
+                id: 'uuid',
+                businessId: 'uuid',
+                status: 'ACTIVE',
+                video: {
+                  url: 'https://cdn.example.com/public/business/{id}/reels/video.mp4',
+                },
+                createdAt: '2026-01-01T12:00:00.000Z',
               },
-              createdAt: '2026-01-01T12:00:00.000Z',
-            },
+            ],
+            nextCursor: 'opaque-cursor-string',
+            hasNextPage: true,
           },
         },
       },

@@ -20,6 +20,7 @@ export class BillingCheckoutService {
     const business = await this.prisma.business.findUnique({
       where: { ownerUserId: userId },
       include: {
+        category: true,
         verifications: true,
       },
     });
@@ -28,10 +29,12 @@ export class BillingCheckoutService {
       throw new BadRequestException('Business not found');
     }
 
-    const isVerified = business.verifications.some((v) => v.status === 'APPROVED');
+    if (business.category?.requiresVerification) {
+      const isVerified = business.verifications.some((v) => v.status === 'APPROVED');
 
-    if (!isVerified) {
-      throw new BadRequestException('Business is not verified');
+      if (!isVerified) {
+        throw new BadRequestException('Business is not verified');
+      }
     }
 
     const price = await this.prisma.billingPrice.findUnique({
@@ -46,7 +49,7 @@ export class BillingCheckoutService {
       where: {
         businessId: business.id,
         status: {
-          in: ['ACTIVE', 'TRIALING', 'PAST_DUE'],
+          in: ['ACTIVE', 'TRIALING', 'PAST_DUE', 'INCOMPLETE'],
         },
       },
     });
