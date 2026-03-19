@@ -235,9 +235,6 @@ export class ReelProcessingService {
       // 9️⃣ Delete raw
       await this.storage.deleteObject(rawStorageKey).catch(() => undefined);
 
-      // 🔟 Two-phase cleanup: remove old READY reel(s) for the same business
-      await this.cleanupOldReels(reelId, businessId);
-
       // Schedule push notifications now that the reel is ready
       this.notificationsService
         .scheduleReelNotification({ id: reelId, businessId })
@@ -309,5 +306,4 @@ export class ReelProcessingService {
 
     this.logger.warn(`Reel ${reelId} marked as FAILED (record preserved), raw deleted`);
   }
-
 }
