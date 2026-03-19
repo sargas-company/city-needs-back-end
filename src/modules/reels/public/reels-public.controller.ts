@@ -20,8 +20,8 @@ export class ReelsPublicController {
 
   @Get()
   @SwaggerPublicReels()
-  async getReels(@CurrentUser() _user: User, @Query() query: GetReelsQueryDto) {
-    const result = await this.reelsPublicService.getReels(query);
+  async getReels(@CurrentUser() user: User, @Query() query: GetReelsQueryDto) {
+    const result = await this.reelsPublicService.getReels(query, user.id);
     return successResponse(result);
   }
 }
