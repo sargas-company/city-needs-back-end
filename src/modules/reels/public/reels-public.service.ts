@@ -1,6 +1,6 @@
 // src/modules/reels/public/reels-public.service.ts
 
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { GetReelsQueryDto } from './dto/get-reels-query.dto';
@@ -14,6 +14,87 @@ type ReelCursor = {
 @Injectable()
 export class ReelsPublicService {
   constructor(private readonly prisma: PrismaService) {}
+
+  async getReelById(reelId: string, currentUserId: string) {
+    const reel = await this.prisma.reel.findUnique({
+      where: {
+        id: reelId,
+        status: 'ACTIVE',
+        business: { status: 'ACTIVE' },
+      },
+      include: {
+        video: {
+          select: { url: true },
+        },
+        likes: {
+          where: { userId: currentUserId },
+          select: { id: true },
+          take: 1,
+        },
+        saves: {
+          where: { userId: currentUserId },
+          select: { id: true },
+          take: 1,
+        },
+        business: {
+          select: {
+            id: true,
+            name: true,
+            categoryId: true,
+            ratingAvg: true,
+            ratingCount: true,
+            logo: {
+              select: { url: true },
+            },
+            address: {
+              select: {
+                countryCode: true,
+                city: true,
+                state: true,
+                addressLine1: true,
+                addressLine2: true,
+                zip: true,
+              },
+            },
+            _count: {
+              select: { followers: true },
+            },
+            followers: {
+              where: { userId: currentUserId },
+              select: { id: true },
+              take: 1,
+            },
+          },
+        },
+      },
+    });
+
+    if (!reel) {
+      throw new NotFoundException('Reel not found');
+    }
+
+    return {
+      id: reel.id,
+      videoUrl: reel.video.url,
+      thumbnailUrl: reel.thumbnailUrl,
+      createdAt: reel.createdAt,
+      likesCount: reel.likesCount,
+      savesCount: reel.savesCount,
+      likedByCurrentUser: reel.likes.length > 0,
+      savedByCurrentUser: reel.saves.length > 0,
+      business: {
+        id: reel.business.id,
+        name: reel.business.name,
+        categoryId: reel.business.categoryId,
+        ratingAvg: reel.business.ratingAvg,
+        ratingCount: reel.business.ratingCount,
+        logoUrl: reel.business.logo?.url ?? null,
+        address: reel.business.address,
+        followersCount: reel.business._count.followers,
+        followedBusiness: reel.business.followers.length > 0,
+      },
+    };
+  }
 
   async getReels(query: GetReelsQueryDto, currentUserId: string) {
     const limit = query.limit ?? 10;
