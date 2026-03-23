@@ -1,12 +1,13 @@
-import { Controller, Param, Post, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { User } from '@prisma/client';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
 import { DbUserAuthGuard } from 'src/common/guards/db-user-auth.guard';
 import { successResponse } from 'src/common/utils/response.util';
 
+import { GetLikedReelsQueryDto } from './dto/get-liked-reels-query.dto';
 import { LikesService } from './likes.service';
-import { SwaggerToggleLike } from './likes.swagger';
+import { SwaggerGetLikedReels, SwaggerToggleLike } from './likes.swagger';
 
 @ApiTags('Reel Likes')
 @ApiBearerAuth()
@@ -14,6 +15,13 @@ import { SwaggerToggleLike } from './likes.swagger';
 @Controller('reels')
 export class LikesController {
   constructor(private readonly likesService: LikesService) {}
+
+  @Get('/liked')
+  @SwaggerGetLikedReels()
+  async getLikedReels(@CurrentUser() user: User, @Query() query: GetLikedReelsQueryDto) {
+    const result = await this.likesService.getLikedReels(user.id, query.cursor, query.limit);
+    return successResponse(result);
+  }
 
   @Post(':id/like')
   @SwaggerToggleLike()

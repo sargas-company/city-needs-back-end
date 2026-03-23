@@ -9,7 +9,14 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { BusinessStatus, FileType, Prisma, ReelStatus, User, VideoProcessingStatus } from '@prisma/client';
+import {
+  BusinessStatus,
+  FileType,
+  Prisma,
+  ReelStatus,
+  User,
+  VideoProcessingStatus,
+} from '@prisma/client';
 
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../../storage/storage.service';

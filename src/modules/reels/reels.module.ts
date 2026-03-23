@@ -9,13 +9,7 @@ import { BillingModule } from '../billing/billing.module';
 import { VideoProcessingModule } from '../video-processing/video-processing.module';
 
 @Module({
-  imports: [
-    PrismaModule,
-    StorageModule,
-    FirebaseModule,
-    VideoProcessingModule,
-    BillingModule,
-  ],
+  imports: [PrismaModule, StorageModule, FirebaseModule, VideoProcessingModule, BillingModule],
   controllers: [ReelsController],
   providers: [ReelsService],
 })
