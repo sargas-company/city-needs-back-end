@@ -30,6 +30,9 @@ model User {
   reelSaves                   ReelSave[]
   reelReports                 ReelReport[]
   follows                     BusinessFollower[]
+  followEvents                BusinessFollowEvent[]
+  reelViewEvents              ReelViewEvent[]    @relation("ReelViewEvents")
+  reelUniqueViews             ReelUniqueView[]   @relation("ReelUniqueViews")
   address                     Address?         @relation("UserAddress")
   avatar                      File?            @relation("UserAvatar")
   devices                     Device[]
@@ -95,6 +98,7 @@ model Business {
   savedByUsers                SavedBusiness[]
   uploadSessions              UploadSession[]
   followers                   BusinessFollower[]
+  followEvents                BusinessFollowEvent[]
   businessVideo BusinessVideo?
 
   @@index([categoryId])
@@ -449,6 +453,11 @@ model Reel {
   likes   ReelLike[]
   saves   ReelSave[]
   reports ReelReport[]
+  viewEvents       ReelViewEvent[]
+  analyticsDaily   ReelAnalyticsDaily[]
+  uniqueViews      ReelUniqueView[]
+  followersFromReel BusinessFollower[]    @relation("FollowerFromReel")
+  followEvents      BusinessFollowEvent[] @relation("FollowEventFromReel")
 
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -511,18 +520,42 @@ model ReelReport {
 }
 
 model BusinessFollower {
-  id         String   @id @default(uuid())
+  id         String        @id @default(uuid())
   businessId String
   userId     String
-  createdAt  DateTime @default(now())
+  source     FollowSource?
+  reelId     String?
+  createdAt  DateTime      @default(now())
 
   business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
   user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reel     Reel?    @relation("FollowerFromReel", fields: [reelId], references: [id], onDelete: SetNull)
 
   @@unique([businessId, userId])
   @@index([userId])
   @@index([businessId])
+  @@index([reelId])
   @@map("business_followers")
+}
+
+model BusinessFollowEvent {
+  id         String        @id @default(uuid())
+  businessId String
+  userId     String
+  action     FollowAction
+  source     FollowSource?
+  reelId     String?
+  createdAt  DateTime      @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reel     Reel?    @relation("FollowEventFromReel", fields: [reelId], references: [id], onDelete: SetNull)
+
+  @@index([businessId, createdAt])
+  @@index([reelId, action, createdAt])
+  @@index([businessId, reelId])
+  @@index([userId])
+  @@map("business_follow_events")
 }
 
 model BusinessVideo {
@@ -609,6 +642,70 @@ model Notification {
   @@index([userId, readAt])
   @@index([userId, readAt, createdAt])
   @@map("notifications")
+}
+
+model ReelViewEvent {
+  id           String           @id @default(uuid())
+  reelId       String
+  viewerUserId String?
+  sessionId    String?
+  watchTimeSec Int
+  completed    Boolean
+  source       AnalyticsSource?
+  createdAt    DateTime         @default(now())
+
+  reel   Reel  @relation(fields: [reelId], references: [id], onDelete: Cascade)
+  viewer User? @relation("ReelViewEvents", fields: [viewerUserId], references: [id], onDelete: SetNull)
+
+  @@index([reelId])
+  @@index([viewerUserId])
+  @@index([sessionId])
+  @@index([createdAt])
+  @@index([reelId, createdAt])
+  @@index([sessionId, createdAt])
+  @@map("reel_view_events")
+}
+
+model ReelAnalyticsDaily {
+  id             String          @id @default(uuid())
+  reelId         String
+  date           DateTime        @db.Date
+  source         AnalyticsSource
+  viewsCount     Int             @default(0)
+  uniqueViewers  Int             @default(0)
+  completedViews Int             @default(0)
+  totalWatchTime Int             @default(0)
+
+  reel Reel @relation(fields: [reelId], references: [id], onDelete: Cascade)
+
+  @@unique([reelId, date, source])
+  @@index([date])
+  @@index([reelId, date])
+  @@map("reel_analytics_daily")
+}
+
+model ReelUniqueView {
+  id     String           @id @default(uuid())
+  reelId String
+  userId String
+  date   DateTime         @db.Date
+  source AnalyticsSource
+
+  reel Reel @relation(fields: [reelId], references: [id], onDelete: Cascade)
+  user User @relation("ReelUniqueViews", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([reelId, userId, date, source])
+  @@index([date])
+  @@index([reelId, date])
+  @@index([reelId, date, source])
+  @@map("reel_unique_views")
+}
+
+model AnalyticsCursor {
+  key             String   @id
+  lastProcessedAt DateTime
+
+  @@map("analytics_cursors")
 }
 
 enum UserRole {
@@ -755,6 +852,18 @@ enum ReelReportStatus {
   REVIEWED
   REJECTED
   ACTION_TAKEN
+}
+
+enum FollowAction {
+  FOLLOW
+  UNFOLLOW
+}
+
+enum FollowSource {
+  REEL
+  PROFILE
+  SEARCH
+  OTHER
 }
 
 enum workflow_execution_status {
