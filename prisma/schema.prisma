@@ -100,6 +100,7 @@ model Business {
   followers                   BusinessFollower[]
   followEvents                BusinessFollowEvent[]
   businessVideo BusinessVideo?
+  topPickItems              TopPickItem[]
 
   @@index([categoryId])
   @@index([status, categoryId])
@@ -871,4 +872,33 @@ enum workflow_execution_status {
   in_progress
   failed
   succeeded
+}
+
+model TopPickGroup {
+  id        String        @id @default(uuid())
+  cityCode  String
+  startAt   DateTime
+  endAt     DateTime
+  isActive  Boolean       @default(true)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  items     TopPickItem[]
+
+  @@index([cityCode, isActive, startAt, endAt])
+  @@map("top_pick_groups")
+}
+
+model TopPickItem {
+  id         String       @id @default(uuid())
+  groupId    String
+  businessId String
+  position   Int
+  createdAt  DateTime     @default(now())
+  group      TopPickGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  business   Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, businessId])
+  @@unique([groupId, position])
+  @@index([businessId])
+  @@map("top_pick_items")
 }

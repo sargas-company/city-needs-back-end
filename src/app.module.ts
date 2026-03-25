@@ -36,6 +36,7 @@ import { ViewsModule } from './modules/reels/views/views.module';
 import { ReviewModule } from './modules/review/review.module';
 import { SavedBusinessesModule } from './modules/saved-businesses/saved-businesses.module';
 import { StatusModule } from './modules/status/status.module';
+import { TopPicksModule } from './modules/top-picks/top-picks.module';
 import { UploadSessionsModule } from './modules/upload-sessions/upload-sessions.module';
 import { UsersModule } from './modules/users/users.module';
 import { VerificationFilesModule } from './modules/verification-files/verification-files.module';
@@ -98,6 +99,7 @@ import { StorageModule } from './storage/storage.module';
     QueueModule,
     DevicesModule,
     NotificationsModule,
+    TopPicksModule,
     HealthModule,
   ],
   providers: [
