@@ -7,6 +7,8 @@ import {
 } from '@nestjs/common';
 import { BusinessStatus, BusinessVerificationStatus, Prisma } from '@prisma/client';
 import { CITIES } from 'src/common/config/cities.config';
+import { BusinessCardDto } from 'src/modules/business/public/dto/business-card.dto';
+import { mapBusinessCard } from 'src/modules/business/public/mappers/map-business-card';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 import { CreateTopPickGroupDto } from './dto/create-top-pick-group.dto';
@@ -39,10 +41,15 @@ export class TopPicksService {
     id: true,
     name: true,
     status: true,
+    price: true,
     ratingAvg: true,
     ratingCount: true,
+    serviceOnSite: true,
+    serviceInStudio: true,
     logo: { select: { url: true } },
     address: { select: { city: true } },
+    location: { select: { lat: true, lng: true } },
+    category: { select: { id: true, title: true, slug: true } },
   };
 
   private normalizeCity(value: string): string {
@@ -68,25 +75,33 @@ export class TopPicksService {
     return result;
   }
 
-  private formatBusinessItem(business: {
-    id: string;
-    name: string;
-    ratingAvg: number;
-    ratingCount: number;
-    logo: { url: string } | null;
-    address: { city: string } | null;
-  }) {
-    return {
-      id: business.id,
-      name: business.name,
-      logo: business.logo?.url ?? null,
-      ratingAvg: business.ratingAvg,
-      ratingCount: business.ratingCount,
-      address: business.address ? { city: business.address.city } : null,
-    };
+  private formatBusinessCard(
+    business: {
+      id: string;
+      name: string;
+      price: number;
+      ratingAvg: number;
+      ratingCount: number;
+      serviceOnSite: boolean;
+      serviceInStudio: boolean;
+      logo: { url: string } | null;
+      address: { city: string } | null;
+      location: { lat: number; lng: number } | null;
+      category: { id: string; title: string; slug: string };
+    },
+    isSaved: boolean,
+  ): BusinessCardDto {
+    return mapBusinessCard(business, { isSaved });
   }
 
-  async getPublicTopPicks(cityCode: string) {
+  async getPublicTopPicks(
+    cityCode: string,
+    userId?: string,
+  ): Promise<{
+    cityCode: string;
+    source: 'GROUP' | 'FALLBACK' | 'MIXED';
+    items: BusinessCardDto[];
+  }> {
     const city = this.resolveCity(cityCode);
     const now = new Date();
 
@@ -116,23 +131,48 @@ export class TopPicksService {
       },
     });
 
-    const groupItems = group
+    type BusinessForCard = {
+      id: string;
+      name: string;
+      price: number;
+      ratingAvg: number;
+      ratingCount: number;
+      serviceOnSite: boolean;
+      serviceInStudio: boolean;
+      logo: { url: string } | null;
+      address: { city: string } | null;
+      location: { lat: number; lng: number } | null;
+      category: { id: string; title: string; slug: string };
+    };
+
+    const groupBusinesses: BusinessForCard[] = group
       ? group.items
           .filter(
-            (item) =>
-              item.business.status === BusinessStatus.ACTIVE &&
-              item.business.verifications.length > 0,
+            (item) => item.business.status === BusinessStatus.ACTIVE,
+            // && item.business.verifications.length > 0,
           )
-          .map((item) => this.formatBusinessItem(item.business))
+          .map((item) => ({
+            id: item.business.id,
+            name: item.business.name,
+            price: item.business.price,
+            ratingAvg: item.business.ratingAvg,
+            ratingCount: item.business.ratingCount,
+            serviceOnSite: item.business.serviceOnSite,
+            serviceInStudio: item.business.serviceInStudio,
+            logo: item.business.logo,
+            address: item.business.address,
+            location: item.business.location,
+            category: item.business.category,
+          }))
       : [];
 
-    const needed = Math.max(0, TopPicksService.MAX_ITEMS - groupItems.length);
-    let fallbackItems: typeof groupItems = [];
+    const needed = Math.max(0, TopPicksService.MAX_ITEMS - groupBusinesses.length);
+    let fallbackBusinesses: BusinessForCard[] = [];
 
     if (needed > 0) {
-      const excludeIds = groupItems.map((b) => b.id);
+      const excludeIds = groupBusinesses.map((b) => b.id);
 
-      const fallbackBusinesses = await this.prisma.business.findMany({
+      fallbackBusinesses = await this.prisma.business.findMany({
         where: {
           status: BusinessStatus.ACTIVE,
           address: { city: { equals: city, mode: 'insensitive' } },
@@ -141,20 +181,48 @@ export class TopPicksService {
           },
           ...(excludeIds.length > 0 && { id: { notIn: excludeIds } }),
         },
-        select: TopPicksService.BUSINESS_SELECT,
+        select: {
+          id: true,
+          name: true,
+          price: true,
+          ratingAvg: true,
+          ratingCount: true,
+          serviceOnSite: true,
+          serviceInStudio: true,
+          logo: { select: { url: true } },
+          address: { select: { city: true } },
+          location: { select: { lat: true, lng: true } },
+          category: { select: { id: true, title: true, slug: true } },
+        },
         orderBy: { createdAt: 'desc' },
         take: needed,
       });
-
-      fallbackItems = fallbackBusinesses.map((b) => this.formatBusinessItem(b));
     }
 
-    const items = [...groupItems, ...fallbackItems].slice(0, TopPicksService.MAX_ITEMS);
+    const allBusinesses = [...groupBusinesses, ...fallbackBusinesses].slice(
+      0,
+      TopPicksService.MAX_ITEMS,
+    );
+
+    // Get saved business IDs for the user
+    const savedBusinessIds = new Set<string>();
+    if (userId && allBusinesses.length > 0) {
+      const savedRecords = await this.prisma.savedBusiness.findMany({
+        where: {
+          userId,
+          businessId: { in: allBusinesses.map((b) => b.id) },
+        },
+        select: { businessId: true },
+      });
+      savedRecords.forEach((r) => savedBusinessIds.add(r.businessId));
+    }
+
+    const items = allBusinesses.map((b) => this.formatBusinessCard(b, savedBusinessIds.has(b.id)));
 
     let source: 'GROUP' | 'FALLBACK' | 'MIXED';
-    if (groupItems.length > 0 && fallbackItems.length > 0) {
+    if (groupBusinesses.length > 0 && fallbackBusinesses.length > 0) {
       source = 'MIXED';
-    } else if (groupItems.length > 0) {
+    } else if (groupBusinesses.length > 0) {
       source = 'GROUP';
     } else {
       source = 'FALLBACK';
@@ -163,7 +231,10 @@ export class TopPicksService {
     return { cityCode: city, source, items };
   }
 
-  async getTopPicks(cityCode: string) {
+  async getTopPicks(cityCode: string): Promise<{
+    source: 'TOP_PICKS' | 'FALLBACK' | 'MIXED';
+    items: BusinessCardDto[];
+  }> {
     const city = this.resolveCity(cityCode);
     const now = new Date();
 
@@ -186,29 +257,35 @@ export class TopPicksService {
       },
     });
 
-    const topPickItems = group
+    type BusinessItem = Awaited<
+      ReturnType<
+        typeof this.prisma.business.findMany<{ select: typeof TopPicksService.BUSINESS_SELECT }>
+      >
+    >[number];
+
+    const topPickBusinesses: BusinessItem[] = group
       ? group.items
           .filter((item) => item.business.status === BusinessStatus.ACTIVE)
-          .map((item) => this.formatBusinessItem(item.business))
+          .map((item) => item.business)
       : [];
 
     // Partial shuffle: keep first 3 in order, shuffle rest
-    let shuffledTopPicks: typeof topPickItems;
-    if (topPickItems.length > 3) {
-      const head = topPickItems.slice(0, 3);
-      const tail = this.shuffleArray(topPickItems.slice(3));
+    let shuffledTopPicks: BusinessItem[];
+    if (topPickBusinesses.length > 3) {
+      const head = topPickBusinesses.slice(0, 3);
+      const tail = this.shuffleArray(topPickBusinesses.slice(3));
       shuffledTopPicks = [...head, ...tail];
     } else {
-      shuffledTopPicks = topPickItems;
+      shuffledTopPicks = topPickBusinesses;
     }
 
     const needed = Math.max(0, TopPicksService.MAX_ITEMS - shuffledTopPicks.length);
-    let fallbackItems: typeof topPickItems = [];
+    let fallbackBusinesses: BusinessItem[] = [];
 
     if (needed > 0) {
       const excludeIds = shuffledTopPicks.map((b) => b.id);
 
-      const fallbackBusinesses = await this.prisma.business.findMany({
+      const fetched = await this.prisma.business.findMany({
         where: {
           status: BusinessStatus.ACTIVE,
           address: { city: { equals: city, mode: 'insensitive' } },
@@ -223,15 +300,17 @@ export class TopPicksService {
         take: needed * 2,
       });
 
-      fallbackItems = this.shuffleArray(
-        fallbackBusinesses.map((b) => this.formatBusinessItem(b)),
-      ).slice(0, needed);
+      fallbackBusinesses = this.shuffleArray(fetched).slice(0, needed);
     }
 
-    const items = [...shuffledTopPicks, ...fallbackItems].slice(0, TopPicksService.MAX_ITEMS);
+    const allBusinesses = [...shuffledTopPicks, ...fallbackBusinesses].slice(
+      0,
+      TopPicksService.MAX_ITEMS,
+    );
+    const items = allBusinesses.map((b) => this.formatBusinessCard(b, false));
 
     let source: 'TOP_PICKS' | 'FALLBACK' | 'MIXED';
-    if (shuffledTopPicks.length > 0 && fallbackItems.length > 0) {
+    if (shuffledTopPicks.length > 0 && fallbackBusinesses.length > 0) {
       source = 'MIXED';
     } else if (shuffledTopPicks.length > 0) {
       source = 'TOP_PICKS';

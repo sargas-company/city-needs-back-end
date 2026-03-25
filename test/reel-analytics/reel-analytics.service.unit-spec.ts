@@ -324,9 +324,7 @@ describe('ReelAnalyticsService', () => {
     });
 
     it('should return single-day range correctly', async () => {
-      prisma.$queryRaw.mockResolvedValueOnce([
-        { date: new Date('2026-03-15'), count: BigInt(3) },
-      ]);
+      prisma.$queryRaw.mockResolvedValueOnce([{ date: new Date('2026-03-15'), count: BigInt(3) }]);
 
       const result = await service.getFollowerGrowth('reel-1', {
         from: '2026-03-15',

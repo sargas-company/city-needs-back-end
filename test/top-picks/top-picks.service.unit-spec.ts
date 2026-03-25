@@ -20,6 +20,7 @@ describe('TopPicksService', () => {
     };
     topPickItem: { createMany: jest.Mock };
     business: { findMany: jest.Mock };
+    savedBusiness: { findMany: jest.Mock };
   };
 
   const setupTransaction = () => {
@@ -43,6 +44,7 @@ describe('TopPicksService', () => {
       },
       topPickItem: { createMany: jest.fn() },
       business: { findMany: jest.fn() },
+      savedBusiness: { findMany: jest.fn().mockResolvedValue([]) },
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -59,10 +61,15 @@ describe('TopPicksService', () => {
     id,
     name: `Business ${id}`,
     status: 'ACTIVE',
+    price: 100,
     ratingAvg: 4.5,
     ratingCount: 10,
+    serviceOnSite: true,
+    serviceInStudio: false,
     logo: { url: `https://example.com/${id}.png` },
     address: { city: 'Saskatoon' },
+    location: { lat: 52.1332, lng: -106.6700 },
+    category: { id: 'cat-1', title: 'Test Category', slug: 'test-category' },
     ...overrides,
   });
 
@@ -536,7 +543,7 @@ describe('TopPicksService', () => {
 
     // ── Format ──────────────────────────────────────────────
 
-    it('should format items correctly', async () => {
+    it('should format items as BusinessCardDto', async () => {
       const items = [makePublicItem('biz-1', 1)];
 
       prisma.topPickGroup.findFirst.mockResolvedValue({ id: 'group-1', items });
@@ -547,11 +554,30 @@ describe('TopPicksService', () => {
       expect(result.items[0]).toEqual({
         id: 'biz-1',
         name: 'Business biz-1',
-        logo: 'https://example.com/biz-1.png',
+        logoUrl: 'https://example.com/biz-1.png',
+        price: 100,
+        city: 'Saskatoon',
+        lat: 52.1332,
+        lng: -106.6700,
+        category: { id: 'cat-1', title: 'Test Category', slug: 'test-category' },
         ratingAvg: 4.5,
         ratingCount: 10,
-        address: { city: 'Saskatoon' },
+        serviceOnSite: true,
+        serviceInStudio: false,
+        isSaved: false,
       });
+    });
+
+    it('should set isSaved to true when business is saved by user', async () => {
+      const items = [makePublicItem('biz-1', 1)];
+
+      prisma.topPickGroup.findFirst.mockResolvedValue({ id: 'group-1', items });
+      prisma.business.findMany.mockResolvedValue([]);
+      prisma.savedBusiness.findMany.mockResolvedValue([{ businessId: 'biz-1' }]);
+
+      const result = await service.getPublicTopPicks('Saskatoon', 'user-123');
+
+      expect(result.items[0].isSaved).toBe(true);
     });
   });
 
@@ -704,7 +730,7 @@ describe('TopPicksService', () => {
 
     // ── Format ──────────────────────────────────────────────
 
-    it('should format business items correctly', async () => {
+    it('should format business items as BusinessCardDto', async () => {
       const items = [makeItem('biz-1', 1)];
 
       prisma.topPickGroup.findFirst.mockResolvedValue({ id: 'group-1', items });
@@ -715,14 +741,21 @@ describe('TopPicksService', () => {
       expect(result.items[0]).toEqual({
         id: 'biz-1',
         name: 'Business biz-1',
-        logo: 'https://example.com/biz-1.png',
+        logoUrl: 'https://example.com/biz-1.png',
+        price: 100,
+        city: 'Saskatoon',
+        lat: 52.1332,
+        lng: -106.6700,
+        category: { id: 'cat-1', title: 'Test Category', slug: 'test-category' },
         ratingAvg: 4.5,
         ratingCount: 10,
-        address: { city: 'Saskatoon' },
+        serviceOnSite: true,
+        serviceInStudio: false,
+        isSaved: false,
       });
     });
 
-    it('should return logo as null when business has no logo', async () => {
+    it('should return logoUrl as null when business has no logo', async () => {
       const items = [makeItem('biz-1', 1, { logo: null })];
 
       prisma.topPickGroup.findFirst.mockResolvedValue({ id: 'group-1', items });
@@ -730,10 +763,10 @@ describe('TopPicksService', () => {
 
       const result = await service.getTopPicks('Saskatoon');
 
-      expect(result.items[0].logo).toBeNull();
+      expect(result.items[0].logoUrl).toBeNull();
     });
 
-    it('should return address as null when business has no address', async () => {
+    it('should return empty city when business has no address', async () => {
       const items = [makeItem('biz-1', 1, { address: null })];
 
       prisma.topPickGroup.findFirst.mockResolvedValue({ id: 'group-1', items });
@@ -741,7 +774,7 @@ describe('TopPicksService', () => {
 
       const result = await service.getTopPicks('Saskatoon');
 
-      expect(result.items[0].address).toBeNull();
+      expect(result.items[0].city).toBe('');
     });
   });
 

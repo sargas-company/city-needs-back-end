@@ -1,5 +1,7 @@
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { User } from '@prisma/client';
+import { CurrentUser } from 'src/common/decorators/current-user.decorator';
 import { SkipBusinessVerification } from 'src/common/decorators/skip-business-verification.decorator';
 import { DbUserAuthGuard } from 'src/common/guards/db-user-auth.guard';
 import { successResponse } from 'src/common/utils/response.util';
@@ -17,8 +19,8 @@ export class TopPicksPublicController {
 
   @Get()
   @SwaggerGetPublicTopPicks()
-  async getTopPicks(@Query('cityCode') cityCode: string) {
-    const result = await this.topPicksService.getPublicTopPicks(cityCode);
+  async getTopPicks(@CurrentUser() user: User, @Query('cityCode') cityCode: string) {
+    const result = await this.topPicksService.getPublicTopPicks(cityCode, user.id);
     return successResponse({ data: result });
   }
 }
