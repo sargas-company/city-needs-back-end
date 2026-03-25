@@ -10,7 +10,11 @@ import { ReelAnalyticsController } from './reel-analytics.controller';
 import { ReelAnalyticsService } from './reel-analytics.service';
 
 @Module({
-  imports: [PrismaModule, FirebaseModule, BullModule.registerQueue({ name: 'reel-analytics-aggregation' })],
+  imports: [
+    PrismaModule,
+    FirebaseModule,
+    BullModule.registerQueue({ name: 'reel-analytics-aggregation' }),
+  ],
   controllers: [ReelAnalyticsController],
   providers: [
     ReelAnalyticsService,
