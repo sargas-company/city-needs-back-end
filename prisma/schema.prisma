@@ -874,6 +874,64 @@ enum workflow_execution_status {
   succeeded
 }
 
+// ==================== POI (Points of Interest) ====================
+
+model Poi {
+  id             String    @id @default(uuid())
+  source         String    // e.g., "geoapify"
+  sourceId       String    // external ID from source
+  city           String
+  province       String
+  country        String    @default("Canada")
+  name           String
+  normalizedName String
+  latitude       Float
+  longitude      Float
+  type           PoiType
+  subtype        String?
+  description    String?   @db.Text
+  address        String?
+  postalCode     String?
+  district       String?
+  website        String?
+  phone          String?
+  categoriesRaw  String[]  // original categories from source
+  raw            Json?     // full raw payload from source
+  dedupeKey      String    // computed key for deduplication
+  importBatchId  String?   // identifies import batch
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([source, sourceId])
+  @@index([city])
+  @@index([type])
+  @@index([normalizedName])
+  @@index([latitude, longitude])
+  @@index([dedupeKey])
+  @@index([city, type])
+  @@index([isActive, city])
+  @@map("pois")
+}
+
+enum PoiType {
+  MUSEUM
+  GALLERY
+  MONUMENT
+  MEMORIAL
+  THEATRE
+  CINEMA
+  ARTS_CENTRE
+  HERITAGE_SITE
+  PUBLIC_ART
+  VIEWPOINT
+  ATTRACTION
+  PARK
+  ZOO
+  AQUARIUM
+  OTHER
+}
+
 model TopPickGroup {
   id        String        @id @default(uuid())
   cityCode  String

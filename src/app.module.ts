@@ -23,6 +23,7 @@ import { CategoriesModule } from './modules/categories/categories.module';
 import { DevicesModule } from './modules/devices/devices.module';
 import { HealthModule } from './modules/health/health.module';
 import { LocationsModule } from './modules/locations/locations.module';
+import { PoisModule } from './modules/pois/pois.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { OnboardingModule } from './modules/onboarding/onboarding.module';
 import { QueueModule } from './modules/queue/queue.module';
@@ -103,6 +104,7 @@ import { StorageModule } from './storage/storage.module';
     TopPicksModule,
     HealthModule,
     ShareModule,
+    PoisModule,
   ],
   providers: [
     LogRetentionService,
