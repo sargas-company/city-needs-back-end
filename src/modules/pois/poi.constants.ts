@@ -39,6 +39,15 @@ export const GEOAPIFY_ATTRACTION_CATEGORIES = [
   'natural.water.hot_spring',
 ] as const;
 
+// Geoapify categories for public services
+export const GEOAPIFY_PUBLIC_SERVICE_CATEGORIES = [
+  'education.library',
+  'healthcare.hospital',
+  'service.police',
+  'office.government',
+  'office.government.public_service',
+] as const;
+
 // City configurations for Saskatchewan
 export const SASKATCHEWAN_CITIES: CityConfig[] = [
   {
@@ -136,6 +145,24 @@ export const CATEGORY_TYPE_MAP: Record<string, PoiType> = {
   // Public art
   'entertainment.culture.artwork': PoiType.PUBLIC_ART,
   'artwork': PoiType.PUBLIC_ART,
+
+  // Public Services
+  // Libraries
+  'education.library': PoiType.LIBRARY,
+
+  // Hospitals
+  'healthcare.hospital': PoiType.HOSPITAL,
+  'building.healthcare': PoiType.HOSPITAL,
+
+  // Police stations
+  'service.police': PoiType.POLICE_STATION,
+
+  // Government offices
+  'office.government': PoiType.GOVERNMENT_OFFICE,
+  'office.government.public_service': PoiType.GOVERNMENT_OFFICE,
+  'office.government.tax': PoiType.GOVERNMENT_OFFICE,
+  'office.government.employment_agency': PoiType.GOVERNMENT_OFFICE,
+  'office.government.social_services': PoiType.GOVERNMENT_OFFICE,
 };
 
 // Subtype extraction map - maps specific categories to readable subtypes
@@ -160,4 +187,10 @@ export const CATEGORY_SUBTYPE_MAP: Record<string, string> = {
   'tourism.sights.windmill': 'windmill',
   'tourism.sights.watermill': 'watermill',
   'national_park': 'national park',
+
+  // Public Services subtypes
+  'office.government.public_service': 'public service office',
+  'office.government.tax': 'tax office',
+  'office.government.employment_agency': 'employment agency',
+  'office.government.social_services': 'social services',
 };

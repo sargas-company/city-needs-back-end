@@ -56,10 +56,11 @@ export function extractSubtype(categories: string[]): string | null {
 }
 
 /**
- * Checks if categories contain any attractions we care about.
+ * Checks if categories contain any POI types we care about.
  */
 export function isRelevantAttraction(categories: string[]): boolean {
   const relevantPrefixes = [
+    // Attractions & Entertainment
     'entertainment.museum',
     'entertainment.culture',
     'entertainment.cinema',
@@ -71,6 +72,11 @@ export function isRelevantAttraction(categories: string[]): boolean {
     'building.historic',
     'national_park',
     'leisure.park',
+    // Public Services
+    'education.library',
+    'healthcare.hospital',
+    'service.police',
+    'office.government',
   ];
 
   return categories.some((cat) => relevantPrefixes.some((prefix) => cat.startsWith(prefix)));
@@ -78,22 +84,48 @@ export function isRelevantAttraction(categories: string[]): boolean {
 
 /**
  * Filters out irrelevant categories that shouldn't be stored.
+ * Keeps categories that are explicitly relevant for our POI types.
  */
 export function filterRelevantCategories(categories: string[]): string[] {
-  const irrelevantPatterns = [
+  // Categories to always keep
+  const keepPatterns = [
+    'entertainment',
+    'tourism',
+    'heritage',
+    'building.historic',
+    'national_park',
+    'leisure.park',
+    // Public services
+    'education.library',
+    'healthcare.hospital',
+    'service.police',
+    'office.government',
+  ];
+
+  // Categories to always exclude
+  const excludePatterns = [
     'accommodation',
     'commercial',
     'catering',
-    'service',
-    'office',
     'parking',
-    'healthcare',
-    'education',
-    'amenity',
     'rental',
+    'wheelchair',
+    'internet_access',
   ];
 
-  return categories.filter(
-    (cat) => !irrelevantPatterns.some((pattern) => cat.toLowerCase().includes(pattern)),
-  );
+  return categories.filter((cat) => {
+    // Exclude if matches exclude pattern
+    if (excludePatterns.some((pattern) => cat.toLowerCase().includes(pattern))) {
+      return false;
+    }
+    // Keep if matches keep pattern
+    if (keepPatterns.some((pattern) => cat.startsWith(pattern))) {
+      return true;
+    }
+    // Keep building categories (historic, etc)
+    if (cat.startsWith('building')) {
+      return true;
+    }
+    return false;
+  });
 }

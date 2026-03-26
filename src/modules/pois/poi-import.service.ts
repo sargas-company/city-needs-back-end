@@ -1,21 +1,25 @@
-import { Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 
-import { GeoapifyClient } from '../../integrations/geoapify/geoapify.client';
+import { Injectable, Logger } from '@nestjs/common';
+
 import {
   extractSubtype,
   filterRelevantCategories,
   isRelevantAttraction,
   mapCategoriesToPoiType,
 } from './poi-category.mapper';
+import { generateDedupeKey, normalizeName } from './poi-dedupe.util';
 import {
   GEOAPIFY_ATTRACTION_CATEGORIES,
   GEOAPIFY_DEFAULT_LIMIT,
+  GEOAPIFY_PUBLIC_SERVICE_CATEGORIES,
   GEOAPIFY_RATE_LIMIT_DELAY_MS,
   POI_SOURCE,
   SASKATCHEWAN_CITIES,
 } from './poi.constants';
-import { generateDedupeKey, normalizeName } from './poi-dedupe.util';
+import { PoisService } from './pois.service';
+import { GeoapifyClient } from '../../integrations/geoapify/geoapify.client';
+
 import type {
   CityConfig,
   GeoapifyPlace,
@@ -23,7 +27,6 @@ import type {
   ImportSummary,
   PoiCreateInput,
 } from './poi.types';
-import { PoisService } from './pois.service';
 
 interface ImportOptions {
   dryRun?: boolean;
@@ -59,7 +62,7 @@ export class PoiImportService {
     // Determine which categories to use
     const categoriesToImport = categories?.length
       ? categories
-      : [...GEOAPIFY_ATTRACTION_CATEGORIES];
+      : [...GEOAPIFY_ATTRACTION_CATEGORIES, ...GEOAPIFY_PUBLIC_SERVICE_CATEGORIES];
 
     this.logger.log(`Starting POI import for ${citiesToImport.length} cities`);
     this.logger.log(`Categories: ${categoriesToImport.length} total`);
@@ -80,12 +83,7 @@ export class PoiImportService {
       this.logger.log(`\n=== Processing ${city.name}, ${city.province} ===`);
       summary.byCity[city.name] = [];
 
-      const cityStats = await this.importCityAttractions(
-        city,
-        categoriesToImport,
-        batchId,
-        dryRun,
-      );
+      const cityStats = await this.importCityAttractions(city, categoriesToImport, batchId, dryRun);
 
       summary.byCity[city.name] = cityStats;
 
@@ -331,7 +329,7 @@ export class PoiImportService {
 
     for (const [cityName, stats] of Object.entries(summary.byCity)) {
       this.logger.log(`\n${cityName}:`);
-      let cityTotal = { fetched: 0, created: 0, updated: 0, merged: 0, errors: 0 };
+      const cityTotal = { fetched: 0, created: 0, updated: 0, merged: 0, errors: 0 };
 
       for (const s of stats) {
         cityTotal.fetched += s.fetched;

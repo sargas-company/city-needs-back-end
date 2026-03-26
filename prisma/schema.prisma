@@ -897,6 +897,7 @@ model Poi {
   phone          String?
   categoriesRaw  String[]  // original categories from source
   raw            Json?     // full raw payload from source
+  imageUrl       String?   // preview image URL
   dedupeKey      String    // computed key for deduplication
   importBatchId  String?   // identifies import batch
   isActive       Boolean   @default(true)
@@ -915,6 +916,7 @@ model Poi {
 }
 
 enum PoiType {
+  // Culture & Entertainment
   MUSEUM
   GALLERY
   MONUMENT
@@ -929,6 +931,12 @@ enum PoiType {
   PARK
   ZOO
   AQUARIUM
+  // Public Services
+  LIBRARY
+  HOSPITAL
+  POLICE_STATION
+  GOVERNMENT_OFFICE
+  // Default
   OTHER
 }
 

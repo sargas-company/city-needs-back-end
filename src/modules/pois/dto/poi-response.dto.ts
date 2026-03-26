@@ -31,6 +31,9 @@ export class PoiListItemDto {
 
   @ApiPropertyOptional({ description: 'Website URL' })
   declare website: string | null;
+
+  @ApiPropertyOptional({ description: 'Preview image URL' })
+  declare imageUrl: string | null;
 }
 
 export class PoiDetailDto extends PoiListItemDto {

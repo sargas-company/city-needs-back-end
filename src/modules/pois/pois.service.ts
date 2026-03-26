@@ -5,6 +5,7 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import { GetPoisQueryDto } from './dto/get-pois-query.dto';
 import { PoiDetailDto, PoiListItemDto } from './dto/poi-response.dto';
 import { findDuplicateCandidate, mergeCategories } from './poi-dedupe.util';
+
 import type { DedupeCandidate, PoiCreateInput } from './poi.types';
 
 @Injectable()
@@ -149,7 +150,9 @@ export class PoisService {
             phone: input.phone ?? existingDupe.phone,
             categoriesRaw: mergeCategories(duplicate.categoriesRaw, input.categoriesRaw),
             // Keep the raw as JSON merge if both exist
-            raw: (input.raw ?? existingDupe.raw ?? undefined) as PrismaNamespace.InputJsonValue | undefined,
+            raw: (input.raw ?? existingDupe.raw ?? undefined) as
+              | PrismaNamespace.InputJsonValue
+              | undefined,
             importBatchId: input.importBatchId,
           },
         });
@@ -240,6 +243,7 @@ export class PoisService {
       description: poi.description,
       address: poi.address,
       website: poi.website,
+      imageUrl: poi.imageUrl,
     };
   }
 
@@ -258,6 +262,7 @@ export class PoisService {
       description: poi.description,
       address: poi.address,
       website: poi.website,
+      imageUrl: poi.imageUrl,
       province: poi.province,
       country: poi.country,
       postalCode: poi.postalCode,
