@@ -867,6 +867,115 @@ enum FollowSource {
   OTHER
 }
 
+enum MapPointType {
+  BUS_STOP
+}
+
+model MapPoint {
+  id         String       @id @default(uuid())
+  externalId String
+  type       MapPointType
+  name       String
+  lat        Float
+  lng        Float
+  metadata   Json?
+  syncId     String?
+  isActive   Boolean      @default(true)
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  transitRoutes TransitStopRoute[]
+  stopTimes     TransitStopTime[]
+
+  @@unique([externalId, type])
+  @@index([lat, lng])
+  @@index([isActive, lat, lng])
+  @@index([type])
+  @@index([isActive, type])
+  @@map("map_points")
+}
+
+model TransitRoute {
+  id         String   @id @default(uuid())
+  externalId Int      @unique
+  shortName  String
+  longName   String?
+  color      String?
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  stops     TransitStopRoute[]
+  shapes    TransitRouteShape[]
+  stopTimes TransitStopTime[]
+
+  @@map("transit_routes")
+}
+
+model TransitStopRoute {
+  id      String @id @default(uuid())
+  stopId  String
+  routeId String
+
+  stop  MapPoint     @relation(fields: [stopId], references: [id], onDelete: Cascade)
+  route TransitRoute @relation(fields: [routeId], references: [id], onDelete: Cascade)
+
+  @@unique([stopId, routeId])
+  @@index([routeId])
+  @@map("transit_stop_routes")
+}
+
+model TransitStopTime {
+  id           String  @id @default(uuid())
+  stopId       String
+  tripId       String
+  routeId      String?
+  serviceId    String?
+  arrivalTime  String
+  stopSequence Int
+
+  stop  MapPoint      @relation(fields: [stopId], references: [id], onDelete: Cascade)
+  route TransitRoute? @relation(fields: [routeId], references: [id], onDelete: Cascade)
+
+  @@unique([stopId, tripId, arrivalTime])
+  @@index([stopId])
+  @@index([tripId])
+  @@index([routeId])
+  @@index([stopId, arrivalTime])
+  @@map("transit_stop_times")
+}
+
+model TransitCalendar {
+  id        String  @id @default(uuid())
+  serviceId String
+
+  startDate Int
+  endDate   Int
+
+  monday    Boolean
+  tuesday   Boolean
+  wednesday Boolean
+  thursday  Boolean
+  friday    Boolean
+  saturday  Boolean
+  sunday    Boolean
+
+  @@unique([serviceId])
+  @@map("transit_calendar")
+}
+
+model TransitRouteShape {
+  id       String @id @default(uuid())
+  routeId  String
+  shapeId  Int
+  polyline String
+
+  route TransitRoute @relation(fields: [routeId], references: [id], onDelete: Cascade)
+
+  @@index([routeId])
+  @@map("transit_route_shapes")
+}
+
 enum workflow_execution_status {
   started
   in_progress

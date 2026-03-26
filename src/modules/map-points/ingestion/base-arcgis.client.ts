@@ -1,0 +1,116 @@
+import { Logger } from '@nestjs/common';
+import axios, { AxiosError } from 'axios';
+
+export interface ArcGisFeature {
+  attributes: Record<string, any>;
+}
+
+interface ArcGisResponse {
+  features: ArcGisFeature[];
+}
+
+const MAX_RETRIES = 3;
+const BASE_BACKOFF_MS = 500;
+
+export abstract class BaseArcGisClient {
+  protected abstract readonly logger: Logger;
+
+  protected async fetchAll(
+    baseUrl: string,
+    outFields: string,
+    label: string,
+    pageSize: number,
+  ): Promise<ArcGisFeature[]> {
+    const allFeatures: ArcGisFeature[] = [];
+    let offset = 0;
+
+    while (true) {
+      const features = await this.fetchPageWithRetry(baseUrl, outFields, offset, pageSize);
+
+      if (features.length === 0) {
+        break;
+      }
+
+      allFeatures.push(...features);
+      offset += pageSize;
+
+      this.logger.debug(`Fetched ${features.length} ${label} (total: ${allFeatures.length})`);
+    }
+
+    this.logger.log(`ArcGIS fetch complete: ${allFeatures.length} total ${label}`);
+    return allFeatures;
+  }
+
+  private async fetchPageWithRetry(
+    baseUrl: string,
+    outFields: string,
+    offset: number,
+    pageSize: number,
+  ): Promise<ArcGisFeature[]> {
+    let lastError: Error | undefined;
+
+    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+      try {
+        return await this.fetchPage(baseUrl, outFields, offset, pageSize);
+      } catch (error) {
+        lastError = error as Error;
+
+        if (!this.isRetryable(error) || attempt === MAX_RETRIES) {
+          break;
+        }
+
+        const delay = BASE_BACKOFF_MS * Math.pow(2, attempt - 1);
+        this.logger.warn(
+          `ArcGIS request failed (attempt ${attempt}/${MAX_RETRIES}, offset=${offset}): ${lastError.message}. Retrying in ${delay}ms...`,
+        );
+        await this.sleep(delay);
+      }
+    }
+
+    throw lastError!;
+  }
+
+  private isRetryable(error: unknown): boolean {
+    if (error instanceof AxiosError) {
+      if (
+        error.code === 'ECONNABORTED' ||
+        error.code === 'ETIMEDOUT' ||
+        error.code === 'ENOTFOUND' ||
+        error.code === 'ECONNRESET'
+      ) {
+        return true;
+      }
+      const status = error.response?.status;
+      if (status && status >= 500) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private async fetchPage(
+    baseUrl: string,
+    outFields: string,
+    offset: number,
+    pageSize: number,
+  ): Promise<ArcGisFeature[]> {
+    const url = `${baseUrl}/query`;
+
+    const response = await axios.get<ArcGisResponse>(url, {
+      params: {
+        where: '1=1',
+        outFields,
+        f: 'json',
+        resultOffset: offset,
+        resultRecordCount: pageSize,
+      },
+      timeout: 30_000,
+    });
+
+    return response.data?.features ?? [];
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+}
