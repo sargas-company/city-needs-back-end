@@ -45,7 +45,9 @@ export class TransitCalendarIngestionService {
     }
 
     const records = this.normalizeFeatures(features);
-    this.logger.log(`Normalized ${records.length} calendar records from ${features.length} features`);
+    this.logger.log(
+      `Normalized ${records.length} calendar records from ${features.length} features`,
+    );
 
     if (records.length === 0) {
       this.logger.warn('No valid calendar records received — skipping sync');

@@ -1,12 +1,10 @@
 import { Module } from '@nestjs/common';
 
-import { FirebaseModule } from '../../firebase/firebase.module';
-import { PrismaModule } from '../../prisma/prisma.module';
-import { ArcGisClient } from './ingestion/arcgis.client';
+import { ArcGisCalendarClient } from './ingestion/arcgis-calendar.client';
 import { ArcGisRoutesClient } from './ingestion/arcgis-routes.client';
 import { ArcGisShapesClient } from './ingestion/arcgis-shapes.client';
-import { ArcGisCalendarClient } from './ingestion/arcgis-calendar.client';
 import { ArcGisTransitClient } from './ingestion/arcgis-transit.client';
+import { ArcGisClient } from './ingestion/arcgis.client';
 import { IngestionService } from './ingestion/ingestion.service';
 import { TransitCalendarIngestionService } from './ingestion/transit-calendar-ingestion.service';
 import { TransitRouteShapesIngestionService } from './ingestion/transit-route-shapes-ingestion.service';
@@ -19,6 +17,8 @@ import { RoutesController } from './routes.controller';
 import { RoutesService } from './routes.service';
 import { StopsController } from './stops.controller';
 import { StopsService } from './stops.service';
+import { FirebaseModule } from '../../firebase/firebase.module';
+import { PrismaModule } from '../../prisma/prisma.module';
 
 @Module({
   imports: [PrismaModule, FirebaseModule],

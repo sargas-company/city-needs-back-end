@@ -1,7 +1,16 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { PoiType } from '@prisma/client';
-import { Type } from 'class-transformer';
-import { IsEnum, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import {
+  IsEnum,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 
 export class GetPoisQueryDto {
   @ApiPropertyOptional({
@@ -54,4 +63,36 @@ export class GetPoisQueryDto {
   @IsInt()
   @Min(0)
   offset?: number = 0;
+
+  @ApiPropertyOptional({ description: 'Min latitude', minimum: -90, maximum: 90 })
+  @IsOptional()
+  @Transform(({ value }) => (value !== undefined ? parseFloat(value) : undefined))
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  minLat?: number;
+
+  @ApiPropertyOptional({ description: 'Max latitude', minimum: -90, maximum: 90 })
+  @IsOptional()
+  @Transform(({ value }) => (value !== undefined ? parseFloat(value) : undefined))
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  maxLat?: number;
+
+  @ApiPropertyOptional({ description: 'Min longitude', minimum: -180, maximum: 180 })
+  @IsOptional()
+  @Transform(({ value }) => (value !== undefined ? parseFloat(value) : undefined))
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  minLng?: number;
+
+  @ApiPropertyOptional({ description: 'Max longitude', minimum: -180, maximum: 180 })
+  @IsOptional()
+  @Transform(({ value }) => (value !== undefined ? parseFloat(value) : undefined))
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  maxLng?: number;
 }

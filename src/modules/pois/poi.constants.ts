@@ -56,10 +56,10 @@ export const SASKATCHEWAN_CITIES: CityConfig[] = [
     country: 'Canada',
     // Bounding box for Saskatoon (slightly expanded for coverage)
     bbox: {
-      minLon: -106.8000,
-      minLat: 52.0500,
-      maxLon: -106.5000,
-      maxLat: 52.2300,
+      minLon: -106.8,
+      minLat: 52.05,
+      maxLon: -106.5,
+      maxLat: 52.23,
     },
   },
   {
@@ -68,10 +68,10 @@ export const SASKATCHEWAN_CITIES: CityConfig[] = [
     country: 'Canada',
     // Bounding box for Regina (slightly expanded for coverage)
     bbox: {
-      minLon: -104.7000,
-      minLat: 50.3800,
-      maxLon: -104.5000,
-      maxLat: 50.5200,
+      minLon: -104.7,
+      minLat: 50.38,
+      maxLon: -104.5,
+      maxLat: 50.52,
     },
   },
 ];
@@ -124,7 +124,7 @@ export const CATEGORY_TYPE_MAP: Record<string, PoiType> = {
   'tourism.sights.viewpoint': PoiType.VIEWPOINT,
 
   // Heritage sites
-  'heritage': PoiType.HERITAGE_SITE,
+  heritage: PoiType.HERITAGE_SITE,
   'heritage.unesco': PoiType.HERITAGE_SITE,
   'heritage.heritage': PoiType.HERITAGE_SITE,
   'building.historic': PoiType.HERITAGE_SITE,
@@ -139,12 +139,12 @@ export const CATEGORY_TYPE_MAP: Record<string, PoiType> = {
 
   // Parks (notable/landmark parks)
   'leisure.park': PoiType.PARK,
-  'national_park': PoiType.PARK,
+  national_park: PoiType.PARK,
   'natural.water.hot_spring': PoiType.ATTRACTION,
 
   // Public art
   'entertainment.culture.artwork': PoiType.PUBLIC_ART,
-  'artwork': PoiType.PUBLIC_ART,
+  artwork: PoiType.PUBLIC_ART,
 
   // Public Services
   // Libraries
@@ -186,7 +186,7 @@ export const CATEGORY_SUBTYPE_MAP: Record<string, string> = {
   'tourism.sights.place_of_worship': 'place of worship',
   'tourism.sights.windmill': 'windmill',
   'tourism.sights.watermill': 'watermill',
-  'national_park': 'national park',
+  national_park: 'national park',
 
   // Public Services subtypes
   'office.government.public_service': 'public service office',

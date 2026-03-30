@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Poi, PoiType, Prisma, Prisma as PrismaNamespace } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 
@@ -11,6 +11,7 @@ import type { DedupeCandidate, PoiCreateInput } from './poi.types';
 @Injectable()
 export class PoisService {
   private readonly logger = new Logger(PoisService.name);
+  private readonly BOUNDS_MAX_DELTA = 0.01; // ~5.5km
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -18,7 +19,7 @@ export class PoisService {
    * Gets a list of POIs with filtering and pagination.
    */
   async findMany(query: GetPoisQueryDto): Promise<{ data: PoiListItemDto[]; total: number }> {
-    const { city, type, search, limit = 20, offset = 0 } = query;
+    const { city, type, search, limit = 20, offset = 0, minLat, maxLat, minLng, maxLng } = query;
 
     const where: Prisma.PoiWhereInput = {
       isActive: true,
@@ -37,6 +38,25 @@ export class PoisService {
         { name: { contains: search, mode: 'insensitive' } },
         { description: { contains: search, mode: 'insensitive' } },
       ];
+    }
+
+    // Bounding box filter (if all 4 coordinates provided)
+    const hasBounds =
+      minLat !== undefined && maxLat !== undefined && minLng !== undefined && maxLng !== undefined;
+
+    if (hasBounds) {
+      if (minLat > maxLat || minLng > maxLng) {
+        throw new BadRequestException('Invalid bounds: min must be <= max');
+      }
+
+      if (maxLat - minLat > this.BOUNDS_MAX_DELTA || maxLng - minLng > this.BOUNDS_MAX_DELTA) {
+        throw new BadRequestException(
+          `Bounding box too large (max delta: ${this.BOUNDS_MAX_DELTA})`,
+        );
+      }
+
+      where.latitude = { gte: minLat, lte: maxLat };
+      where.longitude = { gte: minLng, lte: maxLng };
     }
 
     const [pois, total] = await Promise.all([

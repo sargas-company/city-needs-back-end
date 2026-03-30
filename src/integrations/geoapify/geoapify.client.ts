@@ -47,7 +47,9 @@ export class GeoapifyClient {
 
     if (!response.ok) {
       const errorText = await response.text();
-      throw new Error(`Geoapify API error: ${response.status} ${response.statusText} - ${errorText}`);
+      throw new Error(
+        `Geoapify API error: ${response.status} ${response.statusText} - ${errorText}`,
+      );
     }
 
     const data = (await response.json()) as GeoapifyPlacesResponse;
@@ -78,9 +80,7 @@ export class GeoapifyClient {
       yield response;
 
       const fetchedCount = response.features?.length ?? 0;
-      this.logger.debug(
-        `Fetched ${fetchedCount} places for ${city.name} at offset ${offset}`,
-      );
+      this.logger.debug(`Fetched ${fetchedCount} places for ${city.name} at offset ${offset}`);
 
       if (fetchedCount < limitPerPage) {
         hasMore = false;

@@ -1,5 +1,5 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Public } from 'src/common/decorators/public.decorator';
 import { SkipBusinessVerification } from 'src/common/decorators/skip-business-verification.decorator';
 import { successResponse } from 'src/common/utils/response.util';
@@ -17,7 +17,32 @@ export class PoisController {
 
   @Get()
   @ApiOperation({ summary: 'Get list of POIs with optional filtering' })
+  @ApiQuery({
+    name: 'minLat',
+    required: false,
+    type: Number,
+    description: 'Min latitude (-90 to 90)',
+  })
+  @ApiQuery({
+    name: 'maxLat',
+    required: false,
+    type: Number,
+    description: 'Max latitude (-90 to 90)',
+  })
+  @ApiQuery({
+    name: 'minLng',
+    required: false,
+    type: Number,
+    description: 'Min longitude (-180 to 180)',
+  })
+  @ApiQuery({
+    name: 'maxLng',
+    required: false,
+    type: Number,
+    description: 'Max longitude (-180 to 180)',
+  })
   @ApiResponse({ status: 200, type: PoisListResponseDto })
+  @ApiResponse({ status: 400, description: 'Invalid bounding box (wrong order or too large)' })
   async findMany(@Query() query: GetPoisQueryDto) {
     const { data, total } = await this.poisService.findMany(query);
 

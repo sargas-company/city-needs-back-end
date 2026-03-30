@@ -22,7 +22,7 @@ export class MapPointsService {
     }
 
     // ~20km bounding box limit to prevent heavy queries
-    const MAX_DELTA = 0.2;
+    const MAX_DELTA = 0.01;
     if (maxLat - minLat > MAX_DELTA || maxLng - minLng > MAX_DELTA) {
       throw new BadRequestException('Bounding box too large');
     }

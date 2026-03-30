@@ -1,6 +1,7 @@
 import { PoiType } from '@prisma/client';
 
 import { DEDUPE_DISTANCE_THRESHOLD_METERS, EARTH_RADIUS_METERS } from './poi.constants';
+
 import type { DedupeCandidate } from './poi.types';
 
 /**
@@ -53,12 +54,7 @@ export function normalizeName(name: string): string {
 /**
  * Calculates haversine distance between two points in meters.
  */
-export function haversineDistance(
-  lat1: number,
-  lon1: number,
-  lat2: number,
-  lon2: number,
-): number {
+export function haversineDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const toRad = (deg: number) => (deg * Math.PI) / 180;
 
   const dLat = toRad(lat2 - lat1);
@@ -132,7 +128,9 @@ function levenshteinDistance(str1: string, str2: string): number {
   if (m === 0) return n;
   if (n === 0) return m;
 
-  const dp: number[][] = Array.from({ length: m + 1 }, () => Array.from({ length: n + 1 }, () => 0));
+  const dp: number[][] = Array.from({ length: m + 1 }, () =>
+    Array.from({ length: n + 1 }, () => 0),
+  );
 
   for (let i = 0; i <= m; i++) dp[i][0] = i;
   for (let j = 0; j <= n; j++) dp[0][j] = j;

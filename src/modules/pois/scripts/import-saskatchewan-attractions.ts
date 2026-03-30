@@ -21,8 +21,8 @@
  *   npx ts-node -r tsconfig-paths/register src/modules/pois/scripts/import-saskatchewan-attractions.ts --city=Saskatoon
  */
 
-import { NestFactory } from '@nestjs/core';
 import { Logger } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
 
 import { AppModule } from '../../../app.module';
 import { PoiImportService } from '../poi-import.service';
