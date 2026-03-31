@@ -5,9 +5,10 @@ import { PrismaService } from 'src/prisma/prisma.service';
 
 import { BookingController } from './booking.controller';
 import { BookingService } from './booking.service';
+import { GamificationModule } from '../gamification/gamification.module';
 
 @Module({
-  imports: [FirebaseModule, NotificationsModule],
+  imports: [FirebaseModule, NotificationsModule, GamificationModule],
   controllers: [BookingController],
   providers: [BookingService, PrismaService],
   exports: [BookingService],

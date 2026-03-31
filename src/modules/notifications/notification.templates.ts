@@ -21,4 +21,8 @@ export const NOTIFICATION_TEMPLATES: Record<NotificationType, { title: string; b
     title: 'New reel',
     body: 'A business you saved posted a new reel',
   },
+  GAMIFICATION_LEVEL_UP: {
+    title: 'Level up!',
+    body: 'Congratulations! You have reached a new level',
+  },
 };

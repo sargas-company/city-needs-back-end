@@ -9,6 +9,9 @@ import { Module } from '@nestjs/common';
     BullModule.registerQueue({
       name: 'notifications',
     }),
+    BullModule.registerQueue({
+      name: 'gamification',
+    }),
   ],
   providers: [],
   exports: [BullModule],
