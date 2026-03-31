@@ -10,6 +10,11 @@ import { successResponse } from 'src/common/utils/response.util';
 
 import { GamificationHistoryQueryDto } from './dto/get-history-query.dto';
 import { ProcessEventDto } from './dto/process-event.dto';
+import {
+  SwaggerGetMyGamificationStatus,
+  SwaggerGetMyPointHistory,
+  SwaggerProcessGamificationEvent,
+} from './gamification.swagger';
 import { GamificationService } from './gamification.service';
 
 @ApiTags('Gamification')
@@ -22,6 +27,7 @@ export class GamificationController {
 
   @Post('events')
   @Roles(UserRole.ADMIN)
+  @SwaggerProcessGamificationEvent()
   async processEvent(@Body() dto: ProcessEventDto) {
     await this.gamificationService.enqueueEvent(
       dto.userId,
@@ -33,12 +39,14 @@ export class GamificationController {
   }
 
   @Get('users/me/status')
+  @SwaggerGetMyGamificationStatus()
   async getMyStatus(@CurrentUser() user: User) {
     const result = await this.gamificationService.getUserStatus(user.id);
     return successResponse(result);
   }
 
   @Get('users/me/history')
+  @SwaggerGetMyPointHistory()
   async getMyHistory(@CurrentUser() user: User, @Query() query: GamificationHistoryQueryDto) {
     const result = await this.gamificationService.getPointHistory(user.id, query);
     return successResponse(result);

@@ -148,6 +148,7 @@ export class TopPicksService {
     const groupBusinesses: BusinessForCard[] = group
       ? group.items
           .filter(
+            // TODO: verification filter is temporarily disabled — uncomment the second condition to re-enable
             (item) => item.business.status === BusinessStatus.ACTIVE,
             // && item.business.verifications.length > 0,
           )

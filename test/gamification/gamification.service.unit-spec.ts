@@ -17,6 +17,8 @@ describe('GamificationService', () => {
     gamificationTransaction: { create: jest.Mock; findMany: jest.Mock };
     gamificationPointBalance: { findUnique: jest.Mock; update: jest.Mock };
     gamificationLevelUpEvent: { create: jest.Mock };
+    booking: { count: jest.Mock };
+    review: { count: jest.Mock };
   };
   let eventEmitter: { emit: jest.Mock };
   let queue: { add: jest.Mock };
@@ -35,6 +37,8 @@ describe('GamificationService', () => {
       gamificationTransaction: { create: jest.fn(), findMany: jest.fn() },
       gamificationPointBalance: { findUnique: jest.fn(), update: jest.fn() },
       gamificationLevelUpEvent: { create: jest.fn() },
+      booking: { count: jest.fn() },
+      review: { count: jest.fn() },
     };
 
     eventEmitter = { emit: jest.fn() };
@@ -370,6 +374,8 @@ describe('GamificationService', () => {
         totalPoints: 12,
         currentLevel: 3,
       });
+      prisma.booking.count.mockResolvedValue(5);
+      prisma.review.count.mockResolvedValue(3);
 
       const result = await service.getUserStatus(userId);
 
@@ -378,11 +384,15 @@ describe('GamificationService', () => {
         currentLevel: 3,
         nextLevelAt: 20,
         pointsToNextLevel: 8,
+        completedBookingsCount: 5,
+        reviewsCount: 3,
       });
     });
 
     it('should return defaults when no balance exists', async () => {
       prisma.gamificationPointBalance.findUnique.mockResolvedValue(null);
+      prisma.booking.count.mockResolvedValue(0);
+      prisma.review.count.mockResolvedValue(0);
 
       const result = await service.getUserStatus(userId);
 
@@ -391,6 +401,8 @@ describe('GamificationService', () => {
         currentLevel: 1,
         nextLevelAt: 5,
         pointsToNextLevel: 5,
+        completedBookingsCount: 0,
+        reviewsCount: 0,
       });
     });
 
@@ -399,6 +411,8 @@ describe('GamificationService', () => {
         totalPoints: 50,
         currentLevel: 5,
       });
+      prisma.booking.count.mockResolvedValue(20);
+      prisma.review.count.mockResolvedValue(10);
 
       const result = await service.getUserStatus(userId);
 
@@ -407,6 +421,8 @@ describe('GamificationService', () => {
         currentLevel: 5,
         nextLevelAt: null,
         pointsToNextLevel: null,
+        completedBookingsCount: 20,
+        reviewsCount: 10,
       });
     });
   });

@@ -8,7 +8,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { GamificationEventType, Prisma } from '@prisma/client';
+import { BookingStatus, GamificationEventType, Prisma } from '@prisma/client';
 import { Queue } from 'bullmq';
 import { PrismaService } from 'src/prisma/prisma.service';
 
@@ -175,9 +175,13 @@ export class GamificationService {
   }
 
   async getUserStatus(userId: string) {
-    const balance = await this.prisma.gamificationPointBalance.findUnique({
-      where: { userId },
-    });
+    const [balance, completedBookingsCount, reviewsCount] = await Promise.all([
+      this.prisma.gamificationPointBalance.findUnique({ where: { userId } }),
+      this.prisma.booking.count({
+        where: { userId, status: BookingStatus.COMPLETED },
+      }),
+      this.prisma.review.count({ where: { userId } }),
+    ]);
 
     const totalPoints = balance?.totalPoints ?? 0;
     const currentLevel = balance?.currentLevel ?? 1;
@@ -188,6 +192,8 @@ export class GamificationService {
       currentLevel,
       nextLevelAt,
       pointsToNextLevel: nextLevelAt !== null ? nextLevelAt - totalPoints : null,
+      completedBookingsCount,
+      reviewsCount,
     };
   }
 
