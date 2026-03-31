@@ -1,11 +1,13 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { BookingStatus, BusinessStatus, NotificationType, User, UserRole } from '@prisma/client';
+import { GamificationEventType } from '@prisma/client';
 import { DateTime } from 'luxon';
 import { bookingConfig } from 'src/common/config/booking.config';
 import {
@@ -27,6 +29,7 @@ import { CancelBookingDto } from './dto/cancel-booking.dto';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import { GetBusinessBookingsQueryDto } from './dto/get-business-bookings-query.dto';
 import { UpdateBookingStatusDto } from './dto/update-booking-status.dto';
+import { GamificationService } from '../gamification/gamification.service';
 
 @Injectable()
 export class BookingService {
@@ -35,6 +38,7 @@ export class BookingService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notificationsService: NotificationsService,
+    private readonly gamificationService: GamificationService,
   ) {}
 
   async createBooking(user: User, dto: CreateBookingDto): Promise<BookingResponseDto> {
@@ -296,12 +300,37 @@ export class BookingService {
       throw new BadRequestException('Cannot revert booking status');
     }
 
-    const updated = await this.prisma.booking.update({
-      where: { id: bookingId },
-      data: {
-        status: dto.status,
-      },
+    // Optimistic lock: update only if status hasn't changed since read
+    const { count } = await this.prisma.booking.updateMany({
+      where: { id: bookingId, status: booking.status },
+      data: { status: dto.status },
     });
+
+    if (count === 0) {
+      throw new ConflictException('Booking status has already changed');
+    }
+
+    // Re-fetch updated booking for response
+    const updated = await this.prisma.booking.findUniqueOrThrow({
+      where: { id: bookingId },
+    });
+
+    // Enqueue gamification job only for CONFIRMED → COMPLETED
+    if (dto.status === BookingStatus.COMPLETED) {
+      try {
+        await this.gamificationService.enqueueEvent(
+          booking.userId,
+          GamificationEventType.COMPLETED_BOOKING,
+          `booking:${booking.id}:completed`,
+          {
+            bookingId: booking.id,
+            businessId: booking.businessId,
+          },
+        );
+      } catch (error) {
+        this.logger.error('Failed to enqueue COMPLETED_BOOKING gamification event', error);
+      }
+    }
 
     if (dto.status === BookingStatus.CONFIRMED) {
       try {

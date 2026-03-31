@@ -4,6 +4,7 @@ import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
+import { EventEmitterModule } from '@nestjs/event-emitter';
 import { ScheduleModule } from '@nestjs/schedule';
 import basicAuth from 'express-basic-auth';
 
@@ -21,6 +22,7 @@ import { FollowsModule } from './modules/business/follows/follows.module';
 import { BusinessHoursModule } from './modules/business-hours/business-hours.module';
 import { CategoriesModule } from './modules/categories/categories.module';
 import { DevicesModule } from './modules/devices/devices.module';
+import { GamificationModule } from './modules/gamification/gamification.module';
 import { HealthModule } from './modules/health/health.module';
 import { LocationsModule } from './modules/locations/locations.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
@@ -43,6 +45,7 @@ import { StorageModule } from './storage/storage.module';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    EventEmitterModule.forRoot(),
     ScheduleModule.forRoot(),
     BullModule.forRoot({
       connection: {
@@ -60,7 +63,7 @@ import { StorageModule } from './storage/storage.module';
       adapter: ExpressAdapter,
       middleware: basicAuth({
         challenge: true,
-        users: { admin: process.env.BULL_BOARD_PASSWORD || 'Hhghgs2w878!!hsdggQQ' },
+        users: { admin: process.env.BULL_BOARD_PASSWORD! },
       }),
     }),
     PrismaModule,
@@ -91,6 +94,7 @@ import { StorageModule } from './storage/storage.module';
     AdminModule,
     QueueModule,
     DevicesModule,
+    GamificationModule,
     NotificationsModule,
     HealthModule,
   ],

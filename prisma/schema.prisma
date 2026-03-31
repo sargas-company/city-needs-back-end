@@ -34,6 +34,9 @@ model User {
   avatar                      File?            @relation("UserAvatar")
   devices                     Device[]
   notifications               Notification[]
+  gamificationPointBalance    GamificationPointBalance?
+  gamificationTransactions    GamificationTransaction[]
+  gamificationLevelUpEvents   GamificationLevelUpEvent[]
 
   @@map("users")
 }
@@ -743,6 +746,7 @@ enum NotificationType {
   BOOKING_CANCELLED
   BOOKING_REMINDER
   REEL_FROM_SAVED_BUSINESS
+  GAMIFICATION_LEVEL_UP
 }
 
 enum ReelStatus {
@@ -762,4 +766,54 @@ enum workflow_execution_status {
   in_progress
   failed
   succeeded
+}
+
+enum GamificationEventType {
+  COMPLETED_BOOKING
+  RATING_AFTER_BOOKING
+  PROFILE_COMPLETION
+}
+
+model GamificationPointBalance {
+  id           String   @id @default(uuid())
+  userId       String   @unique
+  totalPoints  Int      @default(0)
+  currentLevel Int      @default(1)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("gamification_point_balances")
+}
+
+model GamificationTransaction {
+  id             String                @id @default(uuid())
+  userId         String
+  eventType      GamificationEventType
+  points         Int
+  idempotencyKey String                @unique
+  metadata       Json?
+  createdAt      DateTime              @default(now())
+
+  user         User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  levelUpEvent GamificationLevelUpEvent?
+
+  @@index([userId, eventType, createdAt])
+  @@map("gamification_transactions")
+}
+
+model GamificationLevelUpEvent {
+  id                       String   @id @default(uuid())
+  userId                   String
+  fromLevel                Int
+  toLevel                  Int
+  triggeredByTransactionId String   @unique
+  createdAt                DateTime @default(now())
+
+  user                   User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  triggeredByTransaction GamificationTransaction @relation(fields: [triggeredByTransactionId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("gamification_level_up_events")
 }

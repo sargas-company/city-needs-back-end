@@ -3,9 +3,11 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma, Review, User } from '@prisma/client';
+import { GamificationEventType } from '@prisma/client';
 import {
   CursorPaginationQueryDto,
   CursorPaginationResponseDto,
@@ -14,15 +16,21 @@ import { PrismaService } from 'src/prisma/prisma.service';
 
 import { CreateReviewDto } from './dto/create-review.dto';
 import { UpdateReviewDto } from './dto/update-review.dto';
+import { GamificationService } from '../gamification/gamification.service';
 
 @Injectable()
 export class ReviewService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly logger = new Logger(ReviewService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly gamificationService: GamificationService,
+  ) {}
 
   async createReview(user: User, dto: CreateReviewDto): Promise<Review> {
     const { bookingId, rating, comment } = dto;
 
-    return this.prisma.$transaction(async (tx) => {
+    const review = await this.prisma.$transaction(async (tx) => {
       const booking = await tx.booking.findUnique({
         where: { id: bookingId },
         select: {
@@ -64,6 +72,22 @@ export class ReviewService {
 
       return review;
     });
+
+    try {
+      await this.gamificationService.enqueueEvent(
+        user.id,
+        GamificationEventType.RATING_AFTER_BOOKING,
+        `review:${review.id}:created`,
+        {
+          reviewId: review.id,
+          bookingId: dto.bookingId,
+        },
+      );
+    } catch (error) {
+      this.logger.error('Failed to enqueue RATING_AFTER_BOOKING gamification event', error);
+    }
+
+    return review;
   }
 
   async updateReview(user: User, reviewId: string, dto: UpdateReviewDto): Promise<Review> {
@@ -86,19 +110,21 @@ export class ReviewService {
       throw new BadRequestException('Review edit window has expired');
     }
 
-    const updated = await this.prisma.review.update({
-      where: { id: reviewId },
-      data: {
-        rating: dto.rating,
-        comment: dto.comment,
-      },
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.review.update({
+        where: { id: reviewId },
+        data: {
+          rating: dto.rating,
+          comment: dto.comment,
+        },
+      });
+
+      if (dto.rating !== undefined) {
+        await this.recalculateBusinessRating(tx, review.businessId);
+      }
+
+      return updated;
     });
-
-    if (dto.rating !== undefined) {
-      await this.recalculateBusinessRating(this.prisma, review.businessId);
-    }
-
-    return updated;
   }
 
   async getBusinessReviewsCursor(
