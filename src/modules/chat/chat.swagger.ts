@@ -1,0 +1,90 @@
+import { applyDecorators } from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiCreatedResponse,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiParam,
+  ApiQuery,
+  ApiTags,
+  ApiUnauthorizedResponse,
+} from '@nestjs/swagger';
+
+export function SwaggerCreateChat() {
+  return applyDecorators(
+    ApiTags('Chats'),
+    ApiBearerAuth(),
+    ApiOperation({ summary: 'Create a chat with a business (END_USER only)' }),
+    ApiBody({
+      schema: {
+        type: 'object',
+        properties: { businessId: { type: 'string', format: 'uuid', example: 'uuid' } },
+        required: ['businessId'],
+      },
+    }),
+    ApiCreatedResponse({ description: 'Chat created or existing chat returned' }),
+    ApiUnauthorizedResponse({ description: 'Unauthorized' }),
+    ApiForbiddenResponse({ description: 'Only end users can create chats' }),
+    ApiNotFoundResponse({ description: 'Business not found' }),
+  );
+}
+
+export function SwaggerSendMessage() {
+  return applyDecorators(
+    ApiTags('Chats'),
+    ApiBearerAuth(),
+    ApiOperation({ summary: 'Send a message in a chat' }),
+    ApiParam({ name: 'id', description: 'Chat ID' }),
+    ApiBody({
+      schema: {
+        type: 'object',
+        properties: { text: { type: 'string', minLength: 1, maxLength: 2000, example: 'Hello!' } },
+        required: ['text'],
+      },
+    }),
+    ApiCreatedResponse({ description: 'Message sent' }),
+    ApiUnauthorizedResponse({ description: 'Unauthorized' }),
+    ApiForbiddenResponse({ description: 'You are not a participant of this chat' }),
+    ApiNotFoundResponse({ description: 'Chat not found' }),
+  );
+}
+
+export function SwaggerGetMessages() {
+  return applyDecorators(
+    ApiTags('Chats'),
+    ApiBearerAuth(),
+    ApiOperation({ summary: 'Get messages in a chat (cursor pagination, oldest-first)' }),
+    ApiParam({ name: 'id', description: 'Chat ID' }),
+    ApiQuery({ name: 'cursorCreatedAt', required: false, description: 'ISO date of the oldest message from the previous page' }),
+    ApiQuery({ name: 'cursorId', required: false, description: 'ID of the oldest message from the previous page' }),
+    ApiQuery({ name: 'limit', required: false, description: 'Number of messages per page (1–50, default 20)' }),
+    ApiOkResponse({ description: 'Messages retrieved' }),
+    ApiUnauthorizedResponse({ description: 'Unauthorized' }),
+    ApiForbiddenResponse({ description: 'You are not a participant of this chat' }),
+  );
+}
+
+export function SwaggerGetChats() {
+  return applyDecorators(
+    ApiTags('Chats'),
+    ApiBearerAuth(),
+    ApiOperation({ summary: 'Get all chats for the current user' }),
+    ApiOkResponse({ description: 'Chats retrieved' }),
+    ApiUnauthorizedResponse({ description: 'Unauthorized' }),
+  );
+}
+
+export function SwaggerMarkAsRead() {
+  return applyDecorators(
+    ApiTags('Chats'),
+    ApiBearerAuth(),
+    ApiOperation({ summary: 'Mark a chat as read' }),
+    ApiParam({ name: 'id', description: 'Chat ID' }),
+    ApiOkResponse({ description: 'Chat marked as read' }),
+    ApiUnauthorizedResponse({ description: 'Unauthorized' }),
+    ApiForbiddenResponse({ description: 'You are not a participant of this chat' }),
+  );
+}

@@ -28,6 +28,7 @@ import { LocationsModule } from './modules/locations/locations.module';
 import { MapPointsModule } from './modules/map-points/map-points.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { OnboardingModule } from './modules/onboarding/onboarding.module';
+import { ChatModule } from './modules/chat/chat.module';
 import { PoisModule } from './modules/pois/pois.module';
 import { QueueModule } from './modules/queue/queue.module';
 import { ReelAnalyticsModule } from './modules/reel-analytics/reel-analytics.module';
@@ -111,6 +112,7 @@ import { StorageModule } from './storage/storage.module';
     ShareModule,
     MapPointsModule,
     PoisModule,
+    ChatModule,
   ],
   providers: [
     LogRetentionService,
