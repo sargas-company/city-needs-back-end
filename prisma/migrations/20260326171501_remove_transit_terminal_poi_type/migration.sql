@@ -1,7 +1,10 @@
 -- AlterEnum
 -- Remove TRANSIT_TERMINAL from PoiType enum
+
+-- 1. Rename old enum
 ALTER TYPE "PoiType" RENAME TO "PoiType_old";
 
+-- 2. Create new enum without TRANSIT_TERMINAL
 CREATE TYPE "PoiType" AS ENUM (
   'MUSEUM',
   'GALLERY',
@@ -24,6 +27,9 @@ CREATE TYPE "PoiType" AS ENUM (
   'OTHER'
 );
 
+-- 3. Alter column to use new enum
 ALTER TABLE "pois" ALTER COLUMN "type" TYPE "PoiType" USING ("type"::text::"PoiType");
 
+-- 4. Drop old enum
 DROP TYPE "PoiType_old";
+
