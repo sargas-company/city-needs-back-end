@@ -2,14 +2,22 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { BusinessStatus, Chat, Message, Prisma, UserRole } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 
+import { ChatGateway } from './chat.gateway';
+
 @Injectable()
 export class ChatService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly logger = new Logger(ChatService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly chatGateway: ChatGateway,
+  ) {}
 
   async createChat(userId: string, businessId: string): Promise<Chat> {
     const user = await this.prisma.user.findUnique({
@@ -65,17 +73,18 @@ export class ChatService {
       throw new BadRequestException('Message text cannot exceed 2000 characters');
     }
 
-    const participant = await this.prisma.chatParticipant.findUnique({
-      where: { chatId_userId: { chatId, userId: senderId } },
-    });
-
-    if (!participant) {
-      throw new ForbiddenException('You are not a participant of this chat');
-    }
-
+    let message: Message;
     try {
-      return await this.prisma.$transaction(async (tx) => {
-        const message = await tx.message.create({
+      message = await this.prisma.$transaction(async (tx) => {
+        const participant = await tx.chatParticipant.findUnique({
+          where: { chatId_userId: { chatId, userId: senderId } },
+        });
+
+        if (!participant) {
+          throw new ForbiddenException('You are not a participant of this chat');
+        }
+
+        const created = await tx.message.create({
           data: { chatId, senderId, text: trimmed },
         });
 
@@ -85,12 +94,12 @@ export class ChatService {
           where: { id: chatId },
           data: {
             lastMessageText: preview,
-            lastMessageAt: message.createdAt,
-            lastMessageId: message.id,
+            lastMessageAt: created.createdAt,
+            lastMessageId: created.id,
           },
         });
 
-        return message;
+        return created;
       });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
@@ -98,6 +107,14 @@ export class ChatService {
       }
       throw error;
     }
+
+    try {
+      this.chatGateway.emitNewMessage(chatId, message);
+    } catch (error) {
+      this.logger.error(`Failed to emit new_message for chat ${chatId}`, error);
+    }
+
+    return message;
   }
 
   async getMessages(
@@ -203,16 +220,23 @@ export class ChatService {
   }
 
   async markAsRead(chatId: string, userId: string): Promise<void> {
+    const participant = await this.prisma.chatParticipant.findUnique({
+      where: { chatId_userId: { chatId, userId } },
+    });
+
+    if (!participant) {
+      throw new ForbiddenException('You are not a participant of this chat');
+    }
+
+    await this.prisma.chatParticipant.update({
+      where: { chatId_userId: { chatId, userId } },
+      data: { lastReadAt: new Date() },
+    });
+
     try {
-      await this.prisma.chatParticipant.update({
-        where: { chatId_userId: { chatId, userId } },
-        data: { lastReadAt: new Date() },
-      });
+      this.chatGateway.emitMessagesRead(chatId, userId);
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
-        throw new ForbiddenException('You are not a participant of this chat');
-      }
-      throw error;
+      this.logger.error(`Failed to emit messages_read for chat ${chatId}`, error);
     }
   }
 

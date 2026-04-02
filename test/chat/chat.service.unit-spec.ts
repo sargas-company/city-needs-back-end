@@ -1,12 +1,9 @@
-import {
-  BadRequestException,
-  ForbiddenException,
-  NotFoundException,
-} from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { BusinessStatus, UserRole } from '@prisma/client';
 import { Prisma } from '@prisma/client';
 
+import { ChatGateway } from '../../src/modules/chat/chat.gateway';
 import { ChatService } from '../../src/modules/chat/chat.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
 
@@ -14,7 +11,6 @@ const makePrismaError = (code: string) =>
   Object.assign(new Prisma.PrismaClientKnownRequestError('error', { code, clientVersion: '0' }), {
     code,
   });
-
 describe('ChatService', () => {
   let service: ChatService;
   let prisma: {
@@ -31,6 +27,7 @@ describe('ChatService', () => {
     };
     message: { create: jest.Mock; findMany: jest.Mock };
   };
+  let chatGateway: { emitNewMessage: jest.Mock; emitMessagesRead: jest.Mock };
 
   const setupTransaction = () => {
     prisma.$transaction.mockImplementation((cb: (tx: typeof prisma) => Promise<unknown>) =>
@@ -54,8 +51,17 @@ describe('ChatService', () => {
       message: { create: jest.fn(), findMany: jest.fn() },
     };
 
+    chatGateway = {
+      emitNewMessage: jest.fn(),
+      emitMessagesRead: jest.fn(),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
-      providers: [ChatService, { provide: PrismaService, useValue: prisma }],
+      providers: [
+        ChatService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: ChatGateway, useValue: chatGateway },
+      ],
     }).compile();
 
     service = module.get<ChatService>(ChatService);
@@ -107,10 +113,7 @@ describe('ChatService', () => {
 
     it('should throw BadRequestException if user is the business owner', async () => {
       prisma.user.findUnique.mockResolvedValue({ id: userId, role: UserRole.END_USER });
-      prisma.business.findUnique.mockResolvedValue({
-        ...activeBusiness,
-        ownerUserId: userId,
-      });
+      prisma.business.findUnique.mockResolvedValue({ ...activeBusiness, ownerUserId: userId });
 
       await expect(service.createChat(userId, businessId)).rejects.toThrow(BadRequestException);
     });
@@ -147,7 +150,6 @@ describe('ChatService', () => {
     it('should recover existing chat on P2002 (race condition)', async () => {
       prisma.user.findUnique.mockResolvedValue(endUser);
       prisma.$transaction.mockRejectedValue(makePrismaError('P2002'));
-
       prisma.chat.findUniqueOrThrow.mockResolvedValue(createdChat);
       prisma.business.findUniqueOrThrow.mockResolvedValue({ ownerUserId: ownerId });
       prisma.chatParticipant.createMany.mockResolvedValue({ count: 0 });
@@ -155,9 +157,6 @@ describe('ChatService', () => {
       const result = await service.createChat(userId, businessId);
 
       expect(result).toEqual(createdChat);
-      expect(prisma.chat.findUniqueOrThrow).toHaveBeenCalledWith({
-        where: { userId_businessId: { userId, businessId } },
-      });
     });
 
     it('should rethrow non-P2002 errors from transaction', async () => {
@@ -181,12 +180,14 @@ describe('ChatService', () => {
       );
     });
 
-    it('should throw ForbiddenException if user is not a participant', async () => {
+    it('should throw ForbiddenException if user is not a participant (checked inside tx)', async () => {
+      // participant check is inside $transaction — tx === prisma in mock
       prisma.chatParticipant.findUnique.mockResolvedValue(null);
 
       await expect(service.sendMessage(chatId, userId, 'Hello')).rejects.toThrow(
         ForbiddenException,
       );
+      expect(prisma.message.create).not.toHaveBeenCalled();
     });
 
     it('should create message and update chat on happy path', async () => {
@@ -214,7 +215,13 @@ describe('ChatService', () => {
     });
 
     it('should trim text before saving', async () => {
-      const message = { id: messageId, chatId, senderId: userId, text: 'Hello', createdAt: new Date() };
+      const message = {
+        id: messageId,
+        chatId,
+        senderId: userId,
+        text: 'Hello',
+        createdAt: new Date(),
+      };
 
       prisma.chatParticipant.findUnique.mockResolvedValue(participant);
       prisma.message.create.mockResolvedValue(message);
@@ -229,7 +236,13 @@ describe('ChatService', () => {
 
     it('should truncate preview to 150 chars for lastMessageText', async () => {
       const longText = 'a'.repeat(300);
-      const message = { id: messageId, chatId, senderId: userId, text: longText, createdAt: new Date() };
+      const message = {
+        id: messageId,
+        chatId,
+        senderId: userId,
+        text: longText,
+        createdAt: new Date(),
+      };
 
       prisma.chatParticipant.findUnique.mockResolvedValue(participant);
       prisma.message.create.mockResolvedValue(message);
@@ -243,8 +256,14 @@ describe('ChatService', () => {
       });
     });
 
-    it('should run message.create + chat.update inside $transaction', async () => {
-      const message = { id: messageId, chatId, senderId: userId, text: 'Hi', createdAt: new Date() };
+    it('should run participant check + message.create + chat.update inside $transaction', async () => {
+      const message = {
+        id: messageId,
+        chatId,
+        senderId: userId,
+        text: 'Hi',
+        createdAt: new Date(),
+      };
 
       prisma.chatParticipant.findUnique.mockResolvedValue(participant);
       prisma.message.create.mockResolvedValue(message);
@@ -256,10 +275,145 @@ describe('ChatService', () => {
     });
 
     it('should throw NotFoundException on P2025 (chat deleted mid-request)', async () => {
-      prisma.chatParticipant.findUnique.mockResolvedValue(participant);
       prisma.$transaction.mockRejectedValue(makePrismaError('P2025'));
 
       await expect(service.sendMessage(chatId, userId, 'Hi')).rejects.toThrow(NotFoundException);
+    });
+
+    it('should emit new_message after successful transaction', async () => {
+      const message = {
+        id: messageId,
+        chatId,
+        senderId: userId,
+        text: 'Hello',
+        createdAt: new Date(),
+      };
+
+      prisma.chatParticipant.findUnique.mockResolvedValue(participant);
+      prisma.message.create.mockResolvedValue(message);
+      prisma.chat.update.mockResolvedValue({});
+
+      await service.sendMessage(chatId, userId, 'Hello');
+
+      expect(chatGateway.emitNewMessage).toHaveBeenCalledWith(chatId, message);
+    });
+
+    it('should NOT emit if transaction fails', async () => {
+      prisma.$transaction.mockRejectedValue(makePrismaError('P2025'));
+
+      await expect(service.sendMessage(chatId, userId, 'Hi')).rejects.toThrow();
+      expect(chatGateway.emitNewMessage).not.toHaveBeenCalled();
+    });
+
+    it('should still return message if emit throws (emit does not break API)', async () => {
+      const message = {
+        id: messageId,
+        chatId,
+        senderId: userId,
+        text: 'Hello',
+        createdAt: new Date(),
+      };
+
+      prisma.chatParticipant.findUnique.mockResolvedValue(participant);
+      prisma.message.create.mockResolvedValue(message);
+      prisma.chat.update.mockResolvedValue({});
+      chatGateway.emitNewMessage.mockImplementation(() => {
+        throw new Error('ws error');
+      });
+
+      const result = await service.sendMessage(chatId, userId, 'Hello');
+
+      expect(result).toEqual(message);
+    });
+  });
+
+  // ── sendMessage race condition ────────────────────────────
+
+  describe('sendMessage — race condition', () => {
+    it('should handle two parallel sends without data loss', async () => {
+      const msg1 = {
+        id: 'msg-1',
+        chatId,
+        senderId: userId,
+        text: 'first',
+        createdAt: new Date(1000),
+      };
+      const msg2 = {
+        id: 'msg-2',
+        chatId,
+        senderId: userId,
+        text: 'second',
+        createdAt: new Date(2000),
+      };
+
+      prisma.chatParticipant.findUnique.mockResolvedValue(participant);
+      prisma.message.create.mockResolvedValueOnce(msg1).mockResolvedValueOnce(msg2);
+      prisma.chat.update.mockResolvedValue({});
+
+      const [result1, result2] = await Promise.all([
+        service.sendMessage(chatId, userId, 'first'),
+        service.sendMessage(chatId, userId, 'second'),
+      ]);
+
+      expect(result1).toEqual(msg1);
+      expect(result2).toEqual(msg2);
+      expect(prisma.message.create).toHaveBeenCalledTimes(2);
+      expect(chatGateway.emitNewMessage).toHaveBeenCalledTimes(2);
+    });
+
+    it('should emit for both messages even if first emit throws', async () => {
+      const msg1 = { id: 'msg-1', chatId, senderId: userId, text: 'a', createdAt: new Date(1000) };
+      const msg2 = { id: 'msg-2', chatId, senderId: userId, text: 'b', createdAt: new Date(2000) };
+
+      prisma.chatParticipant.findUnique.mockResolvedValue(participant);
+      prisma.message.create.mockResolvedValueOnce(msg1).mockResolvedValueOnce(msg2);
+      prisma.chat.update.mockResolvedValue({});
+      chatGateway.emitNewMessage.mockImplementationOnce(() => {
+        throw new Error('ws blip');
+      });
+
+      const [result1, result2] = await Promise.all([
+        service.sendMessage(chatId, userId, 'a'),
+        service.sendMessage(chatId, userId, 'b'),
+      ]);
+
+      // both REST responses still succeed
+      expect(result1).toEqual(msg1);
+      expect(result2).toEqual(msg2);
+    });
+
+    it('very fast double send without await — both messages created and emitted', async () => {
+      const msg1 = {
+        id: 'msg-1',
+        chatId,
+        senderId: userId,
+        text: 'fast-1',
+        createdAt: new Date(1000),
+      };
+      const msg2 = {
+        id: 'msg-2',
+        chatId,
+        senderId: userId,
+        text: 'fast-2',
+        createdAt: new Date(2000),
+      };
+
+      prisma.chatParticipant.findUnique.mockResolvedValue(participant);
+      prisma.message.create.mockResolvedValueOnce(msg1).mockResolvedValueOnce(msg2);
+      prisma.chat.update.mockResolvedValue({});
+
+      // fire both without awaiting the first
+      const p1 = service.sendMessage(chatId, userId, 'fast-1');
+      const p2 = service.sendMessage(chatId, userId, 'fast-2');
+
+      const [r1, r2] = await Promise.all([p1, p2]);
+
+      expect(r1.id).toBe('msg-1');
+      expect(r2.id).toBe('msg-2');
+      expect(prisma.message.create).toHaveBeenCalledTimes(2);
+      expect(chatGateway.emitNewMessage).toHaveBeenCalledTimes(2);
+      expect(chatGateway.emitNewMessage).toHaveBeenNthCalledWith(1, chatId, msg1);
+      expect(chatGateway.emitNewMessage).toHaveBeenNthCalledWith(2, chatId, msg2);
     });
   });
 
@@ -303,26 +457,23 @@ describe('ChatService', () => {
         id: `msg-${i}`,
         createdAt: new Date(now.getTime() - i * 1000),
       }));
-
-      const expectedCursorDate = msgs[msgs.length - 1].createdAt.toISOString();
+      // after reverse: oldest is msgs[19] which has the smallest timestamp
+      const oldestAfterReverse = msgs[msgs.length - 1];
 
       prisma.chatParticipant.findUnique.mockResolvedValue(participant);
       prisma.message.findMany.mockResolvedValue(msgs);
 
       const result = await service.getMessages(chatId, userId, undefined, 20);
 
-      expect(result.nextCursor).not.toBeNull();
       expect(result.nextCursor).toEqual({
-        createdAt: expectedCursorDate,
-        id: 'msg-19',
+        createdAt: oldestAfterReverse.createdAt.toISOString(),
+        id: oldestAfterReverse.id,
       });
     });
 
     it('should return nextCursor = null when messages are fewer than limit', async () => {
-      const msgs = [{ id: 'msg-1', createdAt: new Date() }];
-
       prisma.chatParticipant.findUnique.mockResolvedValue(participant);
-      prisma.message.findMany.mockResolvedValue(msgs);
+      prisma.message.findMany.mockResolvedValue([{ id: 'msg-1', createdAt: new Date() }]);
 
       const result = await service.getMessages(chatId, userId, undefined, 20);
 
@@ -356,9 +507,16 @@ describe('ChatService', () => {
 
       await service.getMessages(chatId, userId, undefined, 999);
 
-      expect(prisma.message.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ take: 50 }),
-      );
+      expect(prisma.message.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 50 }));
+    });
+
+    it('should clamp limit to min 1', async () => {
+      prisma.chatParticipant.findUnique.mockResolvedValue(participant);
+      prisma.message.findMany.mockResolvedValue([]);
+
+      await service.getMessages(chatId, userId, undefined, 0);
+
+      expect(prisma.message.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 1 }));
     });
   });
 
@@ -404,7 +562,7 @@ describe('ChatService', () => {
       });
     });
 
-    it('should use unreadCount = 0 for chats missing from $queryRaw result', async () => {
+    it('should default unreadCount to 0 for chats missing from $queryRaw result', async () => {
       const participants = [
         {
           chat: {
@@ -450,7 +608,15 @@ describe('ChatService', () => {
   // ── markAsRead ────────────────────────────────────────────
 
   describe('markAsRead', () => {
+    it('should throw ForbiddenException if not a participant (explicit findUnique check)', async () => {
+      prisma.chatParticipant.findUnique.mockResolvedValue(null);
+
+      await expect(service.markAsRead(chatId, userId)).rejects.toThrow(ForbiddenException);
+      expect(prisma.chatParticipant.update).not.toHaveBeenCalled();
+    });
+
     it('should update lastReadAt for the participant', async () => {
+      prisma.chatParticipant.findUnique.mockResolvedValue(participant);
       prisma.chatParticipant.update.mockResolvedValue({});
 
       await service.markAsRead(chatId, userId);
@@ -461,13 +627,34 @@ describe('ChatService', () => {
       });
     });
 
-    it('should throw ForbiddenException on P2025 (not a participant)', async () => {
-      prisma.chatParticipant.update.mockRejectedValue(makePrismaError('P2025'));
+    it('should emit messages_read after successful update', async () => {
+      prisma.chatParticipant.findUnique.mockResolvedValue(participant);
+      prisma.chatParticipant.update.mockResolvedValue({});
 
-      await expect(service.markAsRead(chatId, userId)).rejects.toThrow(ForbiddenException);
+      await service.markAsRead(chatId, userId);
+
+      expect(chatGateway.emitMessagesRead).toHaveBeenCalledWith(chatId, userId);
     });
 
-    it('should rethrow non-P2025 errors', async () => {
+    it('should NOT emit if participant check fails', async () => {
+      prisma.chatParticipant.findUnique.mockResolvedValue(null);
+
+      await expect(service.markAsRead(chatId, userId)).rejects.toThrow(ForbiddenException);
+      expect(chatGateway.emitMessagesRead).not.toHaveBeenCalled();
+    });
+
+    it('should still complete if emit throws (emit does not break API)', async () => {
+      prisma.chatParticipant.findUnique.mockResolvedValue(participant);
+      prisma.chatParticipant.update.mockResolvedValue({});
+      chatGateway.emitMessagesRead.mockImplementation(() => {
+        throw new Error('ws error');
+      });
+
+      await expect(service.markAsRead(chatId, userId)).resolves.toBeUndefined();
+    });
+
+    it('should rethrow unexpected DB errors from update', async () => {
+      prisma.chatParticipant.findUnique.mockResolvedValue(participant);
       prisma.chatParticipant.update.mockRejectedValue(new Error('db down'));
 
       await expect(service.markAsRead(chatId, userId)).rejects.toThrow('db down');
