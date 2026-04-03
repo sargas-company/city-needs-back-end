@@ -33,6 +33,7 @@ export class FirebaseService {
           clientEmail,
           privateKey,
         }),
+        projectId,
       });
       this.logger.log('Firebase Admin initialized');
     } else {
