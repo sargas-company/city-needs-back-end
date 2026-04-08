@@ -1,0 +1,637 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
+import { Test, TestingModule } from '@nestjs/testing';
+import { NeedStatus, NotificationType, OfferStatus, Prisma, UserRole } from '@prisma/client';
+
+import { NotificationsService } from '../../src/modules/notifications/notifications.service';
+import { OfferService } from '../../src/modules/offers/offer.service';
+import { PrismaService } from '../../src/prisma/prisma.service';
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+const makePrismaError = (code: string) =>
+  Object.assign(new Prisma.PrismaClientKnownRequestError('error', { code, clientVersion: '0' }), {
+    code,
+  });
+
+const OFFER_ID = 'offer-uuid-1';
+const OTHER_OFFER_ID = 'offer-uuid-2';
+const NEED_ID = 'need-uuid-1';
+const USER_ID = 'user-uuid-1';
+const OTHER_USER_ID = 'user-uuid-2';
+const BUSINESS_ID = 'biz-uuid-1';
+const OTHER_BUSINESS_ID = 'biz-uuid-2';
+const CATEGORY_ID = 'cat-uuid-1';
+const CREATED_AT = new Date('2026-04-07T10:00:00.000Z');
+const UPDATED_AT = new Date('2026-04-07T10:00:00.000Z');
+
+const makeOfferRow = (overrides = {}) => ({
+  id: OFFER_ID,
+  needId: NEED_ID,
+  businessId: BUSINESS_ID,
+  price: 15000,
+  message: 'I can come this weekend',
+  status: OfferStatus.ACTIVE,
+  createdAt: CREATED_AT,
+  updatedAt: UPDATED_AT,
+  ...overrides,
+});
+
+// ---------------------------------------------------------------------------
+// Suite
+// ---------------------------------------------------------------------------
+
+describe('OfferService', () => {
+  let service: OfferService;
+  let prisma: {
+    $transaction: jest.Mock;
+    $queryRaw: jest.Mock;
+    business: { findUnique: jest.Mock; update: jest.Mock };
+    need: { findUnique: jest.Mock; update: jest.Mock };
+    offer: {
+      create: jest.Mock;
+      findUnique: jest.Mock;
+      findMany: jest.Mock;
+      update: jest.Mock;
+      updateMany: jest.Mock;
+    };
+  };
+  let notificationsService: { sendToUser: jest.Mock };
+
+  const setupTransaction = () => {
+    prisma.$transaction.mockImplementation((cb: (tx: typeof prisma) => Promise<unknown>) =>
+      cb(prisma),
+    );
+  };
+
+  beforeEach(async () => {
+    prisma = {
+      $transaction: jest.fn(),
+      $queryRaw: jest.fn(),
+      business: { findUnique: jest.fn(), update: jest.fn() },
+      need: { findUnique: jest.fn(), update: jest.fn() },
+      offer: {
+        create: jest.fn(),
+        findUnique: jest.fn(),
+        findMany: jest.fn(),
+        update: jest.fn(),
+        updateMany: jest.fn(),
+      },
+    };
+
+    notificationsService = { sendToUser: jest.fn().mockResolvedValue(undefined) };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        OfferService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: NotificationsService, useValue: notificationsService },
+      ],
+    }).compile();
+
+    service = module.get<OfferService>(OfferService);
+    setupTransaction();
+  });
+
+  // ── createOffer ───────────────────────────────────────────────────────────
+
+  describe('createOffer', () => {
+    const dto = { needId: NEED_ID, price: 15000, message: 'I can help' };
+
+    const needLock = { id: NEED_ID, userId: USER_ID, status: NeedStatus.OPEN };
+
+    it('should create offer for an OPEN need', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.$queryRaw.mockResolvedValueOnce([needLock]);
+      prisma.offer.create.mockResolvedValue(makeOfferRow());
+
+      const result = await service.createOffer(USER_ID, dto);
+
+      expect(result.id).toBe(OFFER_ID);
+      expect(result.status).toBe(OfferStatus.ACTIVE);
+    });
+
+    it('should throw NotFoundException if business not found', async () => {
+      prisma.business.findUnique.mockResolvedValue(null);
+
+      await expect(service.createOffer(USER_ID, dto)).rejects.toThrow(NotFoundException);
+    });
+
+    it('should throw NotFoundException if need not found', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.$queryRaw.mockResolvedValueOnce([]);
+
+      await expect(service.createOffer(USER_ID, dto)).rejects.toThrow(NotFoundException);
+    });
+
+    it('should throw BadRequestException if need is CLOSED', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.$queryRaw.mockResolvedValueOnce([{ ...needLock, status: NeedStatus.CLOSED }]);
+
+      await expect(service.createOffer(USER_ID, dto)).rejects.toThrow(BadRequestException);
+    });
+
+    it('should throw BadRequestException if need is CANCELLED', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.$queryRaw.mockResolvedValueOnce([{ ...needLock, status: NeedStatus.CANCELLED }]);
+
+      await expect(service.createOffer(USER_ID, dto)).rejects.toThrow(BadRequestException);
+    });
+
+    it('should throw BadRequestException if need is EXPIRED', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.$queryRaw.mockResolvedValueOnce([{ ...needLock, status: NeedStatus.EXPIRED }]);
+
+      await expect(service.createOffer(USER_ID, dto)).rejects.toThrow(BadRequestException);
+    });
+
+    it('should throw ConflictException for duplicate offer (P2002)', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.$queryRaw.mockResolvedValueOnce([needLock]);
+      prisma.offer.create.mockRejectedValue(makePrismaError('P2002'));
+
+      await expect(service.createOffer(USER_ID, dto)).rejects.toThrow(ConflictException);
+    });
+
+    it('should throw BadRequestException for invalid needId (P2003)', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.$queryRaw.mockResolvedValueOnce([needLock]);
+      prisma.offer.create.mockRejectedValue(makePrismaError('P2003'));
+
+      await expect(service.createOffer(USER_ID, dto)).rejects.toThrow(BadRequestException);
+    });
+
+    it('should rethrow unknown DB errors', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.$queryRaw.mockResolvedValueOnce([needLock]);
+      prisma.offer.create.mockRejectedValue(new Error('db crash'));
+
+      await expect(service.createOffer(USER_ID, dto)).rejects.toThrow('db crash');
+    });
+
+    it('should trim whitespace from message', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.$queryRaw.mockResolvedValueOnce([needLock]);
+      prisma.offer.create.mockResolvedValue(makeOfferRow());
+
+      await service.createOffer(USER_ID, { ...dto, message: '  hello  ' });
+
+      expect(prisma.offer.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ message: 'hello' }),
+        }),
+      );
+    });
+
+    it('should store null when message is empty after trim', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.$queryRaw.mockResolvedValueOnce([needLock]);
+      prisma.offer.create.mockResolvedValue(makeOfferRow());
+
+      await service.createOffer(USER_ID, { ...dto, message: '   ' });
+
+      expect(prisma.offer.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ message: null }),
+        }),
+      );
+    });
+
+    it('should send OFFER_CREATED notification to need owner', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.$queryRaw.mockResolvedValueOnce([{ ...needLock, userId: OTHER_USER_ID }]);
+      prisma.offer.create.mockResolvedValue(makeOfferRow());
+
+      await service.createOffer(USER_ID, dto);
+
+      expect(notificationsService.sendToUser).toHaveBeenCalledWith({
+        userId: OTHER_USER_ID,
+        type: NotificationType.OFFER_CREATED,
+        data: { offerId: OFFER_ID, needId: NEED_ID },
+      });
+    });
+
+    it('should return offer even if notification throws', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.$queryRaw.mockResolvedValueOnce([{ ...needLock, userId: OTHER_USER_ID }]);
+      prisma.offer.create.mockResolvedValue(makeOfferRow());
+      notificationsService.sendToUser.mockRejectedValue(new Error('push failed'));
+
+      const result = await service.createOffer(USER_ID, dto);
+      expect(result.id).toBe(OFFER_ID);
+    });
+  });
+
+  // ── getOffersForNeed ──────────────────────────────────────────────────────
+
+  describe('getOffersForNeed', () => {
+    it('should throw NotFoundException if need not found', async () => {
+      prisma.need.findUnique.mockResolvedValue(null);
+
+      await expect(service.getOffersForNeed(USER_ID, NEED_ID, {})).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('should throw ForbiddenException if user does not own the need', async () => {
+      prisma.need.findUnique.mockResolvedValue({ userId: OTHER_USER_ID });
+
+      await expect(service.getOffersForNeed(USER_ID, NEED_ID, {})).rejects.toThrow(
+        ForbiddenException,
+      );
+    });
+
+    it('should return paginated offers with business info', async () => {
+      prisma.need.findUnique.mockResolvedValue({ userId: USER_ID });
+      prisma.offer.findMany.mockResolvedValue([
+        {
+          id: OFFER_ID,
+          price: 15000,
+          message: 'I can help',
+          status: OfferStatus.ACTIVE,
+          createdAt: CREATED_AT,
+          business: {
+            id: BUSINESS_ID,
+            name: 'Best Plumbing',
+            ratingAvg: 4.5,
+            ratingCount: 10,
+            logo: null,
+          },
+        },
+      ]);
+
+      const result = await service.getOffersForNeed(USER_ID, NEED_ID, {});
+
+      expect(result.data).toHaveLength(1);
+      expect(result.data[0].business.name).toBe('Best Plumbing');
+      expect(result.meta.hasNextPage).toBe(false);
+    });
+
+    it('should set hasNextPage when more items exist', async () => {
+      prisma.need.findUnique.mockResolvedValue({ userId: USER_ID });
+      const offers = Array.from({ length: 11 }, (_, i) => ({
+        id: `offer-${i}`,
+        price: 100,
+        message: null,
+        status: OfferStatus.ACTIVE,
+        createdAt: new Date(Date.now() - i * 1000),
+        business: { id: BUSINESS_ID, name: 'Biz', ratingAvg: 4, ratingCount: 1, logo: null },
+      }));
+      prisma.offer.findMany.mockResolvedValue(offers);
+
+      const result = await service.getOffersForNeed(USER_ID, NEED_ID, { limit: 10 });
+
+      expect(result.data).toHaveLength(10);
+      expect(result.meta.hasNextPage).toBe(true);
+    });
+  });
+
+  // ── getMyOffers ───────────────────────────────────────────────────────────
+
+  describe('getMyOffers', () => {
+    it('should throw NotFoundException if business not found', async () => {
+      prisma.business.findUnique.mockResolvedValue(null);
+
+      await expect(service.getMyOffers(USER_ID, {})).rejects.toThrow(NotFoundException);
+    });
+
+    it('should return paginated offers with need info', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.offer.findMany.mockResolvedValue([
+        {
+          id: OFFER_ID,
+          price: 15000,
+          message: null,
+          status: OfferStatus.ACTIVE,
+          createdAt: CREATED_AT,
+          need: {
+            id: NEED_ID,
+            description: 'Need a plumber',
+            categoryId: CATEGORY_ID,
+            status: NeedStatus.OPEN,
+          },
+        },
+      ]);
+
+      const result = await service.getMyOffers(USER_ID, {});
+
+      expect(result.data).toHaveLength(1);
+      expect(result.data[0].need.id).toBe(NEED_ID);
+    });
+  });
+
+  // ── getOfferById ──────────────────────────────────────────────────────────
+
+  describe('getOfferById', () => {
+    it('should throw NotFoundException when offer not found', async () => {
+      prisma.offer.findUnique.mockResolvedValue(null);
+
+      await expect(service.getOfferById(USER_ID, UserRole.END_USER, OFFER_ID)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    describe('END_USER', () => {
+      it('should return offer for own need', async () => {
+        prisma.offer.findUnique.mockResolvedValue({
+          ...makeOfferRow(),
+          need: { userId: USER_ID },
+        });
+
+        const result = await service.getOfferById(USER_ID, UserRole.END_USER, OFFER_ID);
+        expect(result.id).toBe(OFFER_ID);
+      });
+
+      it('should throw NotFoundException if offer belongs to another user need', async () => {
+        prisma.offer.findUnique.mockResolvedValue({
+          ...makeOfferRow(),
+          need: { userId: OTHER_USER_ID },
+        });
+
+        await expect(service.getOfferById(USER_ID, UserRole.END_USER, OFFER_ID)).rejects.toThrow(
+          NotFoundException,
+        );
+      });
+    });
+
+    describe('BUSINESS_OWNER', () => {
+      it('should return own business offer', async () => {
+        prisma.offer.findUnique.mockResolvedValue({
+          ...makeOfferRow(),
+          need: { userId: OTHER_USER_ID },
+          business: { ownerUserId: USER_ID },
+        });
+
+        const result = await service.getOfferById(USER_ID, UserRole.BUSINESS_OWNER, OFFER_ID);
+        expect(result.id).toBe(OFFER_ID);
+      });
+
+      it('should throw ForbiddenException for another business offer', async () => {
+        prisma.offer.findUnique.mockResolvedValue({
+          ...makeOfferRow({ businessId: OTHER_BUSINESS_ID }),
+          need: { userId: OTHER_USER_ID },
+          business: { ownerUserId: OTHER_USER_ID },
+        });
+
+        await expect(
+          service.getOfferById(USER_ID, UserRole.BUSINESS_OWNER, OFFER_ID),
+        ).rejects.toThrow(ForbiddenException);
+      });
+    });
+  });
+
+  // ── rejectOffer ───────────────────────────────────────────────────────────
+
+  describe('rejectOffer', () => {
+    it('should reject an ACTIVE offer', async () => {
+      const updatedAt = new Date('2026-04-07T11:00:00Z');
+      prisma.offer.updateMany.mockResolvedValue({ count: 1 });
+      prisma.offer.findUnique.mockResolvedValue({ updatedAt });
+
+      const result = await service.rejectOffer(USER_ID, OFFER_ID);
+
+      expect(result.id).toBe(OFFER_ID);
+      expect(result.status).toBe(OfferStatus.REJECTED);
+    });
+
+    it('should be idempotent if already REJECTED', async () => {
+      const updatedAt = new Date('2026-04-07T11:00:00Z');
+      prisma.offer.updateMany.mockResolvedValue({ count: 0 });
+      prisma.offer.findUnique.mockResolvedValue({
+        status: OfferStatus.REJECTED,
+        need: { userId: USER_ID },
+        updatedAt,
+      });
+
+      const result = await service.rejectOffer(USER_ID, OFFER_ID);
+      expect(result.status).toBe(OfferStatus.REJECTED);
+    });
+
+    it('should throw NotFoundException if offer not found', async () => {
+      prisma.offer.updateMany.mockResolvedValue({ count: 0 });
+      prisma.offer.findUnique.mockResolvedValue(null);
+
+      await expect(service.rejectOffer(USER_ID, OFFER_ID)).rejects.toThrow(NotFoundException);
+    });
+
+    it('should throw NotFoundException if need belongs to another user', async () => {
+      prisma.offer.updateMany.mockResolvedValue({ count: 0 });
+      prisma.offer.findUnique.mockResolvedValue({
+        status: OfferStatus.ACTIVE,
+        need: { userId: OTHER_USER_ID },
+        updatedAt: new Date(),
+      });
+
+      await expect(service.rejectOffer(USER_ID, OFFER_ID)).rejects.toThrow(NotFoundException);
+    });
+
+    it('should throw BadRequestException for ACCEPTED offer', async () => {
+      prisma.offer.updateMany.mockResolvedValue({ count: 0 });
+      prisma.offer.findUnique.mockResolvedValue({
+        status: OfferStatus.ACCEPTED,
+        need: { userId: USER_ID },
+        updatedAt: new Date(),
+      });
+
+      await expect(service.rejectOffer(USER_ID, OFFER_ID)).rejects.toThrow(BadRequestException);
+    });
+
+    it('should throw BadRequestException for CANCELLED offer', async () => {
+      prisma.offer.updateMany.mockResolvedValue({ count: 0 });
+      prisma.offer.findUnique.mockResolvedValue({
+        status: OfferStatus.CANCELLED,
+        need: { userId: USER_ID },
+        updatedAt: new Date(),
+      });
+
+      await expect(service.rejectOffer(USER_ID, OFFER_ID)).rejects.toThrow(BadRequestException);
+    });
+
+    it('should run inside $transaction', async () => {
+      prisma.offer.updateMany.mockResolvedValue({ count: 1 });
+      prisma.offer.findUnique.mockResolvedValue({ updatedAt: new Date() });
+
+      await service.rejectOffer(USER_ID, OFFER_ID);
+
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // ── cancelOffer ───────────────────────────────────────────────────────────
+
+  describe('cancelOffer', () => {
+    it('should cancel an ACTIVE offer', async () => {
+      const updatedAt = new Date('2026-04-07T11:00:00Z');
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.offer.updateMany.mockResolvedValue({ count: 1 });
+      prisma.offer.findUnique.mockResolvedValue({ updatedAt });
+
+      const result = await service.cancelOffer(USER_ID, OFFER_ID);
+
+      expect(result.id).toBe(OFFER_ID);
+      expect(result.status).toBe(OfferStatus.CANCELLED);
+    });
+
+    it('should be idempotent if already CANCELLED', async () => {
+      const updatedAt = new Date();
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.offer.updateMany.mockResolvedValue({ count: 0 });
+      prisma.offer.findUnique.mockResolvedValue({
+        businessId: BUSINESS_ID,
+        status: OfferStatus.CANCELLED,
+        updatedAt,
+      });
+
+      const result = await service.cancelOffer(USER_ID, OFFER_ID);
+      expect(result.status).toBe(OfferStatus.CANCELLED);
+    });
+
+    it('should throw NotFoundException if offer not found', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.offer.updateMany.mockResolvedValue({ count: 0 });
+      prisma.offer.findUnique.mockResolvedValue(null);
+
+      await expect(service.cancelOffer(USER_ID, OFFER_ID)).rejects.toThrow(NotFoundException);
+    });
+
+    it('should throw NotFoundException if business not found', async () => {
+      prisma.business.findUnique.mockResolvedValue(null);
+
+      await expect(service.cancelOffer(USER_ID, OFFER_ID)).rejects.toThrow(NotFoundException);
+    });
+
+    it('should throw BadRequestException for ACCEPTED offer', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.offer.updateMany.mockResolvedValue({ count: 0 });
+      prisma.offer.findUnique.mockResolvedValue({
+        businessId: BUSINESS_ID,
+        status: OfferStatus.ACCEPTED,
+        updatedAt: new Date(),
+      });
+
+      await expect(service.cancelOffer(USER_ID, OFFER_ID)).rejects.toThrow(BadRequestException);
+    });
+
+    it('should run inside $transaction', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.offer.updateMany.mockResolvedValue({ count: 1 });
+      prisma.offer.findUnique.mockResolvedValue({ updatedAt: new Date() });
+
+      await service.cancelOffer(USER_ID, OFFER_ID);
+
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // ── acceptOffer ───────────────────────────────────────────────────────────
+
+  describe('acceptOffer', () => {
+    const offerLock = {
+      id: OFFER_ID,
+      needId: NEED_ID,
+      status: OfferStatus.ACTIVE,
+      businessId: BUSINESS_ID,
+    };
+    const needLock = { id: NEED_ID, userId: USER_ID, status: NeedStatus.OPEN };
+
+    beforeEach(() => {
+      prisma.$queryRaw.mockResolvedValueOnce([offerLock]).mockResolvedValueOnce([needLock]);
+      prisma.need.update = jest.fn().mockResolvedValue({});
+      prisma.offer.updateMany.mockResolvedValue({ count: 1 });
+      prisma.offer.update.mockResolvedValue({
+        id: OFFER_ID,
+        status: OfferStatus.ACCEPTED,
+        businessId: BUSINESS_ID,
+      });
+      prisma.business.update.mockResolvedValue({});
+    });
+
+    it('should accept offer, close need and reject other offers', async () => {
+      const result = await service.acceptOffer(USER_ID, OFFER_ID);
+
+      expect(result.id).toBe(OFFER_ID);
+      expect(result.needStatus).toBe(NeedStatus.CLOSED);
+      expect(prisma.need.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ status: NeedStatus.CLOSED, selectedOfferId: OFFER_ID }),
+        }),
+      );
+      expect(prisma.offer.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            needId: NEED_ID,
+            status: OfferStatus.ACTIVE,
+            id: { not: OFFER_ID },
+          }),
+          data: { status: OfferStatus.REJECTED },
+        }),
+      );
+    });
+
+    it('should increment acceptedOffersCount on the business', async () => {
+      await service.acceptOffer(USER_ID, OFFER_ID);
+
+      expect(prisma.business.update).toHaveBeenCalledWith({
+        where: { id: BUSINESS_ID },
+        data: { acceptedOffersCount: { increment: 1 } },
+      });
+    });
+
+    it('should throw NotFoundException if offer not found', async () => {
+      prisma.$queryRaw.mockReset().mockResolvedValueOnce([]);
+
+      await expect(service.acceptOffer(USER_ID, OFFER_ID)).rejects.toThrow(NotFoundException);
+    });
+
+    it('should throw NotFoundException if need not found', async () => {
+      prisma.$queryRaw.mockReset().mockResolvedValueOnce([offerLock]).mockResolvedValueOnce([]);
+
+      await expect(service.acceptOffer(USER_ID, OFFER_ID)).rejects.toThrow(NotFoundException);
+    });
+
+    it('should throw ForbiddenException if need belongs to another user', async () => {
+      prisma.$queryRaw
+        .mockReset()
+        .mockResolvedValueOnce([offerLock])
+        .mockResolvedValueOnce([{ ...needLock, userId: OTHER_USER_ID }]);
+
+      await expect(service.acceptOffer(USER_ID, OFFER_ID)).rejects.toThrow(ForbiddenException);
+    });
+
+    it('should throw BadRequestException if need is not OPEN', async () => {
+      prisma.$queryRaw
+        .mockReset()
+        .mockResolvedValueOnce([offerLock])
+        .mockResolvedValueOnce([{ ...needLock, status: NeedStatus.CLOSED }]);
+
+      await expect(service.acceptOffer(USER_ID, OFFER_ID)).rejects.toThrow(BadRequestException);
+    });
+
+    it('should throw BadRequestException if offer is not ACTIVE', async () => {
+      prisma.$queryRaw
+        .mockReset()
+        .mockResolvedValueOnce([{ ...offerLock, status: OfferStatus.CANCELLED }])
+        .mockResolvedValueOnce([needLock]);
+
+      await expect(service.acceptOffer(USER_ID, OFFER_ID)).rejects.toThrow(BadRequestException);
+    });
+
+    it('should throw ConflictException on P2002 race condition', async () => {
+      prisma.offer.update.mockRejectedValue(makePrismaError('P2002'));
+
+      await expect(service.acceptOffer(USER_ID, OFFER_ID)).rejects.toThrow(ConflictException);
+    });
+
+    it('should run all operations inside $transaction', async () => {
+      await service.acceptOffer(USER_ID, OFFER_ID);
+
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    });
+  });
+});

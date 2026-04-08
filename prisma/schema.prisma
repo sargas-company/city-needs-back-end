@@ -43,6 +43,7 @@ model User {
   chatParticipants            ChatParticipant[]
   sentMessages                Message[]
   chats                       Chat[]
+  needs                       Need[]
 
   @@map("users")
 }
@@ -81,6 +82,7 @@ model Business {
   status                      BusinessStatus         @default(PENDING)
   ratingAvg                   Float                  @default(0)
   ratingCount                 Int                    @default(0)
+  acceptedOffersCount         Int                    @default(0)
   categoryId                  String
   verificationGraceDeadlineAt DateTime?
   timeZone                    String                 @default("America/Regina")
@@ -108,6 +110,7 @@ model Business {
   businessVideo BusinessVideo?
   topPickItems              TopPickItem[]
   chats                     Chat[]
+  offers                    Offer[]      @relation("BusinessOffers")
 
   @@index([categoryId])
   @@index([status, categoryId])
@@ -273,6 +276,7 @@ model Category {
   gracePeriodHours     Int?
   businesses           Business[]     @relation("BusinessCategory")
   userCategories       UserCategory[]
+  needs                Need[]         @relation("NeedCategory")
 
   @@map("categories")
 }
@@ -849,6 +853,9 @@ enum NotificationType {
   BOOKING_REMINDER
   REEL_FROM_SAVED_BUSINESS
   GAMIFICATION_LEVEL_UP
+  NEED_CREATED_NEARBY
+  OFFER_CREATED
+  OFFER_ACCEPTED
 }
 
 enum ReelStatus {
@@ -1145,6 +1152,78 @@ model Message {
 }
 
 // ==================== Gamification ====================
+
+enum NeedUrgency {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum NeedStatus {
+  OPEN
+  CLOSED
+  CANCELLED
+  EXPIRED
+}
+
+enum OfferStatus {
+  ACTIVE
+  ACCEPTED
+  REJECTED
+  CANCELLED
+  EXPIRED
+}
+
+model Need {
+  id              String     @id @default(uuid())
+  userId          String
+  categoryId      String
+  description     String
+  price           Int?
+  urgency         NeedUrgency?
+  lat             Float
+  lng             Float
+  status          NeedStatus @default(OPEN)
+  expiresAt       DateTime
+  selectedOfferId String?    @unique
+
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category      Category  @relation("NeedCategory", fields: [categoryId], references: [id], onDelete: Restrict)
+  offers        Offer[]   @relation("NeedOffers")
+  selectedOffer Offer?    @relation("SelectedOffer", fields: [selectedOfferId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([createdAt, id])
+  @@index([status, createdAt])
+  @@index([status, expiresAt])
+  @@index([userId])
+  @@index([userId, createdAt])
+  @@index([categoryId, status])
+  @@map("needs")
+}
+
+model Offer {
+  id         String      @id @default(uuid())
+  needId     String
+  businessId String
+  price      Int
+  message    String?
+  status     OfferStatus @default(ACTIVE)
+
+  need        Need     @relation("NeedOffers", fields: [needId], references: [id], onDelete: Cascade)
+  business    Business @relation("BusinessOffers", fields: [businessId], references: [id], onDelete: Cascade)
+  selectedFor Need?    @relation("SelectedOffer")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([createdAt, id])
+  @@index([needId, status])
+  @@index([businessId])
+  @@map("offers")
+}
 
 enum GamificationEventType {
   COMPLETED_BOOKING

@@ -2,10 +2,12 @@ import { ExpressAdapter } from '@bull-board/express';
 import { BullBoardModule } from '@bull-board/nestjs';
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { ScheduleModule } from '@nestjs/schedule';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
 import basicAuth from 'express-basic-auth';
 
 import { BusinessVerificationGuard } from './common/guards/business-verification.guard';
@@ -29,6 +31,8 @@ import { MapPointsModule } from './modules/map-points/map-points.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { OnboardingModule } from './modules/onboarding/onboarding.module';
 import { ChatModule } from './modules/chat/chat.module';
+import { NeedModule } from './modules/needs/need.module';
+import { OfferModule } from './modules/offers/offer.module';
 import { PoisModule } from './modules/pois/pois.module';
 import { QueueModule } from './modules/queue/queue.module';
 import { ReelAnalyticsModule } from './modules/reel-analytics/reel-analytics.module';
@@ -53,6 +57,16 @@ import { StorageModule } from './storage/storage.module';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    ThrottlerModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        throttlers: [{ name: 'default', ttl: 60_000, limit: 60 }],
+        storage: new ThrottlerStorageRedisService({
+          host: config.get<string>('REDIS_HOST', 'localhost'),
+          port: config.get<number>('REDIS_PORT', 6379),
+        }),
+      }),
+    }),
     EventEmitterModule.forRoot(),
     ScheduleModule.forRoot(),
     BullModule.forRoot({
@@ -113,6 +127,8 @@ import { StorageModule } from './storage/storage.module';
     MapPointsModule,
     PoisModule,
     ChatModule,
+    NeedModule,
+    OfferModule,
   ],
   providers: [
     LogRetentionService,

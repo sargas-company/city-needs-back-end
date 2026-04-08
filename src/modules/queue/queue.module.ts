@@ -12,6 +12,9 @@ import { Module } from '@nestjs/common';
     BullModule.registerQueue({
       name: 'gamification',
     }),
+    BullModule.registerQueue({
+      name: 'need-expiration',
+    }),
   ],
   providers: [],
   exports: [BullModule],

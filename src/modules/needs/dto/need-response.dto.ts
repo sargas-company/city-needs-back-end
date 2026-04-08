@@ -1,0 +1,104 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { NeedStatus, NeedUrgency } from '@prisma/client';
+
+export class NeedCursorMetaDto {
+  @ApiProperty({
+    nullable: true,
+    example: 'eyJpZCI6ImExYjJjM2Q0IiwiY3JlYXRlZEF0IjoiMjAyNi0wNC0wMlQxMDowMDowMC4wMDBaIn0=',
+  })
+  nextCursor!: string | null;
+
+  @ApiProperty({ example: true })
+  hasNextPage!: boolean;
+}
+
+export class NeedResponseDto {
+  @ApiProperty({ example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890' })
+  id!: string;
+
+  @ApiProperty({ example: 'f7b9c7a2-8b1e-4e7c-9a92-1c8f9d4a1b23' })
+  userId!: string;
+
+  @ApiProperty({ example: 'c1d2e3f4-a5b6-7890-abcd-123456789abc' })
+  categoryId!: string;
+
+  @ApiProperty({ example: 'I need a plumber to fix a leaking pipe under my kitchen sink.' })
+  description!: string;
+
+  @ApiPropertyOptional({ nullable: true, example: 15000, description: 'Price in cents' })
+  price!: number | null;
+
+  @ApiPropertyOptional({ enum: NeedUrgency, nullable: true, example: NeedUrgency.MEDIUM })
+  urgency!: NeedUrgency | null;
+
+  @ApiProperty({ example: 51.5074 })
+  lat!: number;
+
+  @ApiProperty({ example: -0.1278 })
+  lng!: number;
+
+  @ApiProperty({ enum: NeedStatus, example: NeedStatus.OPEN })
+  status!: NeedStatus;
+
+  @ApiPropertyOptional({ nullable: true, example: null })
+  selectedOfferId!: string | null;
+
+  @ApiProperty({ example: '2026-04-03T10:00:00.000Z' })
+  expiresAt!: string;
+
+  @ApiProperty({ example: '2026-04-02T10:00:00.000Z' })
+  createdAt!: string;
+
+  @ApiProperty({ example: '2026-04-02T10:00:00.000Z' })
+  updatedAt!: string;
+}
+
+export class CancelNeedResponseDto {
+  @ApiProperty({ example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890' })
+  id!: string;
+
+  @ApiProperty({ enum: NeedStatus, example: NeedStatus.CANCELLED })
+  status!: NeedStatus;
+
+  @ApiProperty({ example: '2026-04-06T10:00:00.000Z' })
+  updatedAt!: string;
+}
+
+export class NearbyNeedDto {
+  @ApiProperty({ example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890' })
+  id!: string;
+
+  @ApiProperty({ example: 'I need a plumber to fix a leaking pipe under my kitchen sink.' })
+  description!: string;
+
+  @ApiPropertyOptional({ nullable: true, example: 15000, description: 'Price in cents' })
+  price!: number | null;
+
+  @ApiProperty({ example: 51.5074 })
+  lat!: number;
+
+  @ApiProperty({ example: -0.1278 })
+  lng!: number;
+
+  @ApiProperty({ example: '2026-04-02T10:00:00.000Z' })
+  createdAt!: string;
+
+  @ApiProperty({ example: 1.2, description: 'Distance in km' })
+  distance!: number;
+}
+
+export class NearbyNeedListResponseDto {
+  @ApiProperty({ type: [NearbyNeedDto] })
+  data!: NearbyNeedDto[];
+
+  @ApiProperty({ type: NeedCursorMetaDto })
+  meta!: NeedCursorMetaDto;
+}
+
+export class NeedListResponseDto {
+  @ApiProperty({ type: [NeedResponseDto] })
+  data!: NeedResponseDto[];
+
+  @ApiProperty({ type: NeedCursorMetaDto })
+  meta!: NeedCursorMetaDto;
+}

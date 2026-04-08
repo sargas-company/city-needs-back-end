@@ -13,6 +13,13 @@ interface SendToUserOptions {
   data?: Record<string, string>;
 }
 
+interface SendNeedCreatedOptions {
+  needId: string;
+  lat: number;
+  lng: number;
+  categoryId: string;
+}
+
 @Injectable()
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
@@ -179,6 +186,30 @@ export class NotificationsService {
       } catch (error: unknown) {
         this.logger.error(`Failed to remove reminder job ${jobId}: ${String(error)}`);
       }
+    }
+  }
+
+  async sendNeedCreatedNotification(options: SendNeedCreatedOptions): Promise<void> {
+    const { needId, lat, lng, categoryId } = options;
+
+    try {
+      await this.notificationQueue.add(
+        'need-created-dispatch',
+        { needId, lat, lng, categoryId },
+        {
+          jobId: `need-created-dispatch-${needId}`,
+          attempts: 3,
+          backoff: { type: 'exponential', delay: 3000 },
+          removeOnComplete: true,
+          removeOnFail: 1000,
+        },
+      );
+
+      this.logger.log(`Need created dispatch queued for need ${needId}`);
+    } catch (error: unknown) {
+      this.logger.error(
+        `Failed to queue need created dispatch for need ${needId}: ${String(error)}`,
+      );
     }
   }
 
