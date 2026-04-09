@@ -247,6 +247,10 @@ export class NeedService {
       createdAt: Date;
       distance: number;
       offersCount: bigint;
+      userId: string;
+      username: string | null;
+      avatarId: string | null;
+      avatarUrl: string | null;
     };
 
     const rows = await this.prisma.$queryRaw<NearbyNeedRow[]>`
@@ -268,8 +272,14 @@ export class NeedService {
         (
           SELECT COUNT(*) FROM offers o
           WHERE o."needId" = n.id AND o.status = ${OfferStatus.ACTIVE}
-        ) AS "offersCount"
+        ) AS "offersCount",
+        u.id AS "userId",
+        u.username AS username,
+        f.id AS "avatarId",
+        f.url AS "avatarUrl"
       FROM needs n
+      JOIN users u ON u.id = n."userId"
+      LEFT JOIN files f ON f."userId" = n."userId"
       WHERE n.status = ${NeedStatus.OPEN}
         AND n."categoryId" = ${categoryId}
         AND n.lat IS NOT NULL
@@ -310,6 +320,14 @@ export class NeedService {
         distance: Number(row.distance),
         offersCount: Number(row.offersCount),
         category,
+        user: {
+          id: row.userId,
+          username: row.username,
+          avatar:
+            row.avatarId !== null && row.avatarUrl !== null
+              ? { id: row.avatarId, url: row.avatarUrl }
+              : null,
+        },
       })),
       meta: { nextCursor, hasNextPage },
     };

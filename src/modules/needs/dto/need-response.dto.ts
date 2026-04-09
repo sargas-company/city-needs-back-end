@@ -96,6 +96,25 @@ export class CancelNeedResponseDto {
   updatedAt!: string;
 }
 
+export class NearbyNeedUserAvatarDto {
+  @ApiProperty({ example: 'f1e2d3c4-b5a6-7890-abcd-ef1234567890' })
+  id!: string;
+
+  @ApiProperty({ example: 'https://example.com/avatar.png' })
+  url!: string;
+}
+
+export class NearbyNeedUserDto {
+  @ApiProperty({ example: 'f7b9c7a2-8b1e-4e7c-9a92-1c8f9d4a1b23' })
+  id!: string;
+
+  @ApiPropertyOptional({ nullable: true, example: 'john_doe' })
+  username!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, type: NearbyNeedUserAvatarDto })
+  avatar!: NearbyNeedUserAvatarDto | null;
+}
+
 export class NearbyNeedDto {
   @ApiProperty({ example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890' })
   id!: string;
@@ -123,6 +142,9 @@ export class NearbyNeedDto {
 
   @ApiProperty({ type: NeedCategoryDto })
   category!: NeedCategoryDto;
+
+  @ApiProperty({ type: NearbyNeedUserDto })
+  user!: NearbyNeedUserDto;
 }
 
 export class NearbyNeedListResponseDto {
