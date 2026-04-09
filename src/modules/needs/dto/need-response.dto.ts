@@ -1,6 +1,32 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { NeedStatus, NeedUrgency } from '@prisma/client';
 
+export class NeedCategoryDto {
+  @ApiProperty({ example: 'c1d2e3f4-a5b6-7890-abcd-123456789abc' })
+  id!: string;
+
+  @ApiProperty({ example: 'Plumbing' })
+  title!: string;
+
+  @ApiProperty({ example: 'plumbing' })
+  slug!: string;
+
+  @ApiPropertyOptional({ nullable: true, example: 'Fix pipes and drains' })
+  description!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, example: 'https://example.com/icon.png' })
+  imageUrl!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, example: '#FF5733' })
+  bgColor!: string | null;
+
+  @ApiProperty({ example: false })
+  requiresVerification!: boolean;
+
+  @ApiPropertyOptional({ nullable: true, example: 24 })
+  gracePeriodHours!: number | null;
+}
+
 export class NeedCursorMetaDto {
   @ApiProperty({
     nullable: true,
@@ -21,6 +47,9 @@ export class NeedResponseDto {
 
   @ApiProperty({ example: 'c1d2e3f4-a5b6-7890-abcd-123456789abc' })
   categoryId!: string;
+
+  @ApiProperty({ type: NeedCategoryDto })
+  category!: NeedCategoryDto;
 
   @ApiProperty({ example: 'I need a plumber to fix a leaking pipe under my kitchen sink.' })
   description!: string;
@@ -85,6 +114,9 @@ export class NearbyNeedDto {
 
   @ApiProperty({ example: 1.2, description: 'Distance in km' })
   distance!: number;
+
+  @ApiProperty({ type: NeedCategoryDto })
+  category!: NeedCategoryDto;
 }
 
 export class NearbyNeedListResponseDto {

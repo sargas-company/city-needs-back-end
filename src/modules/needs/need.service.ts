@@ -22,10 +22,22 @@ import type { PaginationCursor } from 'src/common/utils/cursor.util';
 // Prisma select
 // ---------------------------------------------------------------------------
 
+const CATEGORY_SELECT = {
+  id: true,
+  title: true,
+  slug: true,
+  description: true,
+  imageUrl: true,
+  bgColor: true,
+  requiresVerification: true,
+  gracePeriodHours: true,
+} satisfies Prisma.CategorySelect;
+
 const NEED_SELECT = {
   id: true,
   userId: true,
   categoryId: true,
+  category: { select: CATEGORY_SELECT },
   description: true,
   price: true,
   urgency: true,
@@ -276,6 +288,11 @@ export class NeedService {
     const nextCursor =
       hasNextPage && last !== undefined ? encodeCursor(last.id, last.createdAt) : null;
 
+    const category = await this.prisma.category.findUniqueOrThrow({
+      where: { id: categoryId },
+      select: CATEGORY_SELECT,
+    });
+
     return {
       data: data.map((row) => ({
         id: row.id,
@@ -285,6 +302,7 @@ export class NeedService {
         lng: row.lng,
         createdAt: row.createdAt.toISOString(),
         distance: Number(row.distance),
+        category,
       })),
       meta: { nextCursor, hasNextPage },
     };
@@ -331,6 +349,7 @@ export class NeedService {
       id: need.id,
       userId: need.userId,
       categoryId: need.categoryId,
+      category: need.category,
       description: need.description,
       price: need.price,
       urgency: need.urgency,
