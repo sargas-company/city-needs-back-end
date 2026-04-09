@@ -72,6 +72,9 @@ export class NeedResponseDto {
   @ApiPropertyOptional({ nullable: true, example: null })
   selectedOfferId!: string | null;
 
+  @ApiProperty({ example: 3, description: 'Number of active offers for this need' })
+  offersCount!: number;
+
   @ApiProperty({ example: '2026-04-03T10:00:00.000Z' })
   expiresAt!: string;
 
@@ -114,6 +117,9 @@ export class NearbyNeedDto {
 
   @ApiProperty({ example: 1.2, description: 'Distance in km' })
   distance!: number;
+
+  @ApiProperty({ example: 3, description: 'Number of active offers for this need' })
+  offersCount!: number;
 
   @ApiProperty({ type: NeedCategoryDto })
   category!: NeedCategoryDto;

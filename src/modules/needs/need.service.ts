@@ -48,6 +48,7 @@ const NEED_SELECT = {
   selectedOfferId: true,
   createdAt: true,
   updatedAt: true,
+  _count: { select: { offers: { where: { status: OfferStatus.ACTIVE } } } },
 } satisfies Prisma.NeedSelect;
 
 type NeedRow = Prisma.NeedGetPayload<{ select: typeof NEED_SELECT }>;
@@ -245,6 +246,7 @@ export class NeedService {
       lng: number;
       createdAt: Date;
       distance: number;
+      offersCount: bigint;
     };
 
     const rows = await this.prisma.$queryRaw<NearbyNeedRow[]>`
@@ -262,7 +264,11 @@ export class NeedService {
               sin(radians(${lat})) * sin(radians(n.lat))
             ))
           )
-        ) AS distance
+        ) AS distance,
+        (
+          SELECT COUNT(*) FROM offers o
+          WHERE o."needId" = n.id AND o.status = ${OfferStatus.ACTIVE}
+        ) AS "offersCount"
       FROM needs n
       WHERE n.status = ${NeedStatus.OPEN}
         AND n."categoryId" = ${categoryId}
@@ -302,6 +308,7 @@ export class NeedService {
         lng: row.lng,
         createdAt: row.createdAt.toISOString(),
         distance: Number(row.distance),
+        offersCount: Number(row.offersCount),
         category,
       })),
       meta: { nextCursor, hasNextPage },
@@ -357,6 +364,7 @@ export class NeedService {
       lng: need.lng,
       status: need.status,
       selectedOfferId: need.selectedOfferId,
+      offersCount: need._count.offers,
       expiresAt: need.expiresAt!.toISOString(),
       createdAt: need.createdAt.toISOString(),
       updatedAt: need.updatedAt.toISOString(),
