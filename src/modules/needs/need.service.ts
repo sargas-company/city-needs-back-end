@@ -201,6 +201,7 @@ export class NeedService {
     const business = await this.prisma.business.findUnique({
       where: { ownerUserId: userId },
       select: {
+        id: true,
         categoryId: true,
         location: { select: { lat: true, lng: true } },
       },
@@ -215,7 +216,7 @@ export class NeedService {
     }
 
     const { lat, lng } = business.location;
-    const { categoryId } = business;
+    const { id: businessId, categoryId } = business;
 
     // [2] categoryId = NULL → comparison always false, bail early
     if (!categoryId) {
@@ -251,6 +252,7 @@ export class NeedService {
       username: string | null;
       avatarId: string | null;
       avatarUrl: string | null;
+      myOfferId: string | null;
     };
 
     const rows = await this.prisma.$queryRaw<NearbyNeedRow[]>`
@@ -273,6 +275,11 @@ export class NeedService {
           SELECT COUNT(*) FROM offers o
           WHERE o."needId" = n.id AND o.status = ${OfferStatus.ACTIVE}
         ) AS "offersCount",
+        (
+          SELECT o.id FROM offers o
+          WHERE o."needId" = n.id AND o."businessId" = ${businessId}
+          LIMIT 1
+        ) AS "myOfferId",
         u.id AS "userId",
         u.username AS username,
         f.id AS "avatarId",
@@ -319,6 +326,8 @@ export class NeedService {
         createdAt: row.createdAt.toISOString(),
         distance: Number(row.distance),
         offersCount: Number(row.offersCount),
+        myOfferId: row.myOfferId,
+        hasMyOffer: row.myOfferId !== null,
         category,
         user: {
           id: row.userId,

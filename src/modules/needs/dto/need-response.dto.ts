@@ -140,6 +140,12 @@ export class NearbyNeedDto {
   @ApiProperty({ example: 3, description: 'Number of active offers for this need' })
   offersCount!: number;
 
+  @ApiProperty({ example: false })
+  hasMyOffer!: boolean;
+
+  @ApiPropertyOptional({ nullable: true, example: null })
+  myOfferId!: string | null;
+
   @ApiProperty({ type: NeedCategoryDto })
   category!: NeedCategoryDto;
 
