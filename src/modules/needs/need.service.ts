@@ -187,8 +187,7 @@ export class NeedService {
       return NeedService.toDto(need);
     }
 
-    // BUSINESS_OWNER: visible only if need is OPEN
-    if (!need || need.status !== NeedStatus.OPEN) {
+    if (!need) {
       throw new NotFoundException('Need not found');
     }
 
@@ -196,6 +195,19 @@ export class NeedService {
       where: { ownerUserId: userId },
       select: { id: true },
     });
+
+    // BUSINESS_OWNER: visible if need is OPEN, or they have any offer on it
+    if (need.status !== NeedStatus.OPEN) {
+      const hasOffer =
+        business !== null &&
+        (await this.prisma.offer.count({
+          where: { needId, businessId: business.id },
+        })) > 0;
+
+      if (!hasOffer) {
+        throw new NotFoundException('Need not found');
+      }
+    }
 
     let hasMyOffer = false;
     let myOfferId: string | null = null;
