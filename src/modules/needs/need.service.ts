@@ -184,14 +184,34 @@ export class NeedService {
       if (!need || need.userId !== userId) {
         throw new NotFoundException('Need not found');
       }
-    } else {
-      // BUSINESS_OWNER: visible only if need is OPEN
-      if (!need || need.status !== NeedStatus.OPEN) {
-        throw new NotFoundException('Need not found');
+      return NeedService.toDto(need);
+    }
+
+    // BUSINESS_OWNER: visible only if need is OPEN
+    if (!need || need.status !== NeedStatus.OPEN) {
+      throw new NotFoundException('Need not found');
+    }
+
+    const business = await this.prisma.business.findUnique({
+      where: { ownerUserId: userId },
+      select: { id: true },
+    });
+
+    let hasMyOffer = false;
+    let myOfferId: string | null = null;
+
+    if (business) {
+      const offer = await this.prisma.offer.findFirst({
+        where: { needId, businessId: business.id },
+        select: { id: true },
+      });
+      if (offer) {
+        hasMyOffer = true;
+        myOfferId = offer.id;
       }
     }
 
-    return NeedService.toDto(need);
+    return NeedService.toDto(need, { hasMyOffer, myOfferId });
   }
 
   async getNearbyNeeds(
@@ -378,7 +398,10 @@ export class NeedService {
     return { id: needId, status: NeedStatus.CANCELLED, updatedAt: updatedAt.toISOString() };
   }
 
-  private static toDto(need: NeedRow): NeedResponseDto {
+  private static toDto(
+    need: NeedRow,
+    extras: { hasMyOffer: boolean; myOfferId: string | null } = { hasMyOffer: false, myOfferId: null },
+  ): NeedResponseDto {
     return {
       id: need.id,
       userId: need.userId,
@@ -392,6 +415,8 @@ export class NeedService {
       status: need.status,
       selectedOfferId: need.selectedOfferId,
       offersCount: need._count.offers,
+      hasMyOffer: extras.hasMyOffer,
+      myOfferId: extras.myOfferId,
       expiresAt: need.expiresAt!.toISOString(),
       createdAt: need.createdAt.toISOString(),
       updatedAt: need.updatedAt.toISOString(),
