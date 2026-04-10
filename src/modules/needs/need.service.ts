@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { NeedStatus, OfferStatus, Prisma, UserRole } from '@prisma/client';
+import { NeedStatus, NeedUrgency, OfferStatus, Prisma, UserRole } from '@prisma/client';
 import { decodeCursor, encodeCursor } from 'src/common/utils/cursor.util';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -275,6 +275,7 @@ export class NeedService {
       id: string;
       description: string;
       price: number | bigint | null;
+      urgency: string | null;
       lat: number;
       lng: number;
       createdAt: Date;
@@ -292,6 +293,7 @@ export class NeedService {
         n.id,
         n.description,
         n.price,
+        n.urgency,
         n.lat,
         n.lng,
         n."createdAt",
@@ -353,6 +355,7 @@ export class NeedService {
         id: row.id,
         description: row.description,
         price: row.price !== null ? Number(row.price) : null,
+        urgency: row.urgency as NeedUrgency | null,
         lat: row.lat,
         lng: row.lng,
         createdAt: row.createdAt.toISOString(),

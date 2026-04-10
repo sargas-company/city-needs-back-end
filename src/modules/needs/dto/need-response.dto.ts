@@ -131,6 +131,9 @@ export class NearbyNeedDto {
   @ApiPropertyOptional({ nullable: true, example: 15000, description: 'Price in cents' })
   price!: number | null;
 
+  @ApiPropertyOptional({ enum: NeedUrgency, nullable: true, example: NeedUrgency.MEDIUM })
+  urgency!: NeedUrgency | null;
+
   @ApiProperty({ example: 51.5074 })
   lat!: number;
 
