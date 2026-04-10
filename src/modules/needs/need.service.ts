@@ -202,7 +202,7 @@ export class NeedService {
 
     if (business) {
       const offer = await this.prisma.offer.findFirst({
-        where: { needId, businessId: business.id },
+        where: { needId, businessId: business.id, status: OfferStatus.ACTIVE },
         select: { id: true },
       });
       if (offer) {
@@ -297,7 +297,7 @@ export class NeedService {
         ) AS "offersCount",
         (
           SELECT o.id FROM offers o
-          WHERE o."needId" = n.id AND o."businessId" = ${businessId}
+          WHERE o."needId" = n.id AND o."businessId" = ${businessId} AND o.status = ${OfferStatus.ACTIVE}
           LIMIT 1
         ) AS "myOfferId",
         u.id AS "userId",
