@@ -1,0 +1,440 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { NeedStatus, NeedUrgency, OfferStatus, Prisma, UserRole } from '@prisma/client';
+import { decodeCursor, encodeCursor } from 'src/common/utils/cursor.util';
+import { NotificationsService } from 'src/modules/notifications/notifications.service';
+import { PrismaService } from 'src/prisma/prisma.service';
+
+const NEARBY_RADIUS_KM = 3;
+
+import { CreateNeedDto } from './dto/create-need.dto';
+import { GetMyNeedsQueryDto } from './dto/get-my-needs-query.dto';
+import { GetNearbyNeedsQueryDto } from './dto/get-nearby-needs-query.dto';
+import {
+  CancelNeedResponseDto,
+  NearbyNeedListResponseDto,
+  NeedListResponseDto,
+  NeedResponseDto,
+} from './dto/need-response.dto';
+
+import type { PaginationCursor } from 'src/common/utils/cursor.util';
+
+// ---------------------------------------------------------------------------
+// Prisma select
+// ---------------------------------------------------------------------------
+
+const CATEGORY_SELECT = {
+  id: true,
+  title: true,
+  slug: true,
+  description: true,
+  imageUrl: true,
+  bgColor: true,
+  requiresVerification: true,
+  gracePeriodHours: true,
+} satisfies Prisma.CategorySelect;
+
+const NEED_SELECT = {
+  id: true,
+  userId: true,
+  categoryId: true,
+  category: { select: CATEGORY_SELECT },
+  description: true,
+  price: true,
+  urgency: true,
+  lat: true,
+  lng: true,
+  status: true,
+  expiresAt: true,
+  selectedOfferId: true,
+  createdAt: true,
+  updatedAt: true,
+  _count: { select: { offers: { where: { status: OfferStatus.ACTIVE } } } },
+} satisfies Prisma.NeedSelect;
+
+type NeedRow = Prisma.NeedGetPayload<{ select: typeof NEED_SELECT }>;
+
+// ---------------------------------------------------------------------------
+// Service
+// ---------------------------------------------------------------------------
+
+@Injectable()
+export class NeedService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notificationsService: NotificationsService,
+  ) {}
+
+  async createNeed(userId: string, dto: CreateNeedDto): Promise<NeedResponseDto> {
+    const { categoryId, description, price, urgency, lat, lng } = dto;
+
+    const hasLat = lat !== undefined;
+    const hasLng = lng !== undefined;
+
+    if (hasLat !== hasLng) {
+      throw new BadRequestException('lat and lng must be provided together');
+    }
+
+    let resolvedLat: number;
+    let resolvedLng: number;
+
+    if (hasLat) {
+      resolvedLat = lat!;
+      resolvedLng = lng!;
+    } else {
+      const userLocation = await this.prisma.location.findUnique({
+        where: { userId },
+        select: { lat: true, lng: true },
+      });
+
+      if (!userLocation) {
+        throw new BadRequestException(
+          'Location is required. Provide lat/lng in the request or set your profile location first.',
+        );
+      }
+
+      resolvedLat = userLocation.lat;
+      resolvedLng = userLocation.lng;
+    }
+
+    const openCount = await this.prisma.need.count({
+      where: { userId, status: NeedStatus.OPEN },
+    });
+
+    if (openCount >= 5) {
+      throw new BadRequestException('You cannot have more than 5 open needs at the same time');
+    }
+
+    try {
+      const need = await this.prisma.need.create({
+        data: {
+          userId,
+          categoryId,
+          description,
+          price: price ?? null,
+          urgency: urgency ?? null,
+          lat: resolvedLat,
+          lng: resolvedLng,
+          status: NeedStatus.OPEN,
+          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        },
+        select: NEED_SELECT,
+      });
+
+      void this.notificationsService
+        .sendNeedCreatedNotification({
+          needId: need.id,
+          lat: resolvedLat,
+          lng: resolvedLng,
+          categoryId: need.categoryId,
+        })
+        .catch(() => {});
+
+      return NeedService.toDto(need);
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2003') {
+        throw new BadRequestException('Invalid categoryId');
+      }
+      throw e;
+    }
+  }
+
+  async getMyNeeds(userId: string, query: GetMyNeedsQueryDto): Promise<NeedListResponseDto> {
+    const limit = Math.min(query.limit ?? 10, 50);
+
+    const where: Prisma.NeedWhereInput = {
+      userId,
+      ...(query.status !== undefined && { status: query.status }),
+    };
+
+    let decoded: PaginationCursor | undefined;
+    if (query.cursor !== undefined) {
+      decoded = decodeCursor(query.cursor); // throws BadRequestException on invalid cursor/date
+    }
+
+    const items = await this.prisma.need.findMany({
+      where,
+      select: NEED_SELECT,
+      take: limit + 1,
+      ...(decoded !== undefined && {
+        cursor: { createdAt_id: { createdAt: new Date(decoded.createdAt), id: decoded.id } },
+        skip: 1,
+      }),
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+
+    const hasNextPage = items.length > limit;
+    const data = hasNextPage ? items.slice(0, limit) : items;
+    const last = data.at(-1);
+    const nextCursor =
+      hasNextPage && last !== undefined ? encodeCursor(last.id, last.createdAt) : null;
+
+    return {
+      data: data.map((item) => NeedService.toDto(item)),
+      meta: { nextCursor, hasNextPage },
+    };
+  }
+
+  async getNeedById(userId: string, userRole: UserRole, needId: string): Promise<NeedResponseDto> {
+    const need = await this.prisma.need.findUnique({
+      where: { id: needId },
+      select: NEED_SELECT,
+    });
+
+    if (userRole === UserRole.END_USER) {
+      if (!need || need.userId !== userId) {
+        throw new NotFoundException('Need not found');
+      }
+      return NeedService.toDto(need);
+    }
+
+    if (!need) {
+      throw new NotFoundException('Need not found');
+    }
+
+    const business = await this.prisma.business.findUnique({
+      where: { ownerUserId: userId },
+      select: { id: true },
+    });
+
+    // BUSINESS_OWNER: visible if need is OPEN, or they have any offer on it
+    if (need.status !== NeedStatus.OPEN) {
+      const hasOffer =
+        business !== null &&
+        (await this.prisma.offer.count({
+          where: { needId, businessId: business.id },
+        })) > 0;
+
+      if (!hasOffer) {
+        throw new NotFoundException('Need not found');
+      }
+    }
+
+    let hasMyOffer = false;
+    let myOfferId: string | null = null;
+
+    if (business) {
+      const offer = await this.prisma.offer.findFirst({
+        where: { needId, businessId: business.id, status: OfferStatus.ACTIVE },
+        select: { id: true },
+      });
+      if (offer) {
+        hasMyOffer = true;
+        myOfferId = offer.id;
+      }
+    }
+
+    return NeedService.toDto(need, { hasMyOffer, myOfferId });
+  }
+
+  async getNearbyNeeds(
+    userId: string,
+    query: GetNearbyNeedsQueryDto,
+  ): Promise<NearbyNeedListResponseDto> {
+    const business = await this.prisma.business.findUnique({
+      where: { ownerUserId: userId },
+      select: {
+        id: true,
+        categoryId: true,
+        location: { select: { lat: true, lng: true } },
+      },
+    });
+
+    if (!business) {
+      throw new NotFoundException('Business not found');
+    }
+
+    if (!business.location) {
+      throw new BadRequestException('Business location is not set');
+    }
+
+    const { lat, lng } = business.location;
+    const { id: businessId, categoryId } = business;
+
+    // [2] categoryId = NULL → comparison always false, bail early
+    if (!categoryId) {
+      throw new BadRequestException('Business category is not set');
+    }
+
+    const limit = Math.min(query.limit ?? 10, 50);
+
+    let decoded: PaginationCursor | undefined;
+    if (query.cursor !== undefined) {
+      decoded = decodeCursor(query.cursor);
+    }
+
+    const cursorCondition = decoded
+      ? Prisma.sql`AND (
+          n."createdAt" < ${new Date(decoded.createdAt)}
+          OR (n."createdAt" = ${new Date(decoded.createdAt)} AND n.id < ${decoded.id})
+        )`
+      : Prisma.empty;
+
+    // Raw type: price is INT in PostgreSQL → number in Node via pg driver.
+    // Using Number() cast to guard against bigint in edge cases.
+    type NearbyNeedRow = {
+      id: string;
+      description: string;
+      price: number | bigint | null;
+      urgency: string | null;
+      lat: number;
+      lng: number;
+      createdAt: Date;
+      distance: number;
+      offersCount: bigint;
+      userId: string;
+      username: string | null;
+      avatarId: string | null;
+      avatarUrl: string | null;
+      myOfferId: string | null;
+    };
+
+    const rows = await this.prisma.$queryRaw<NearbyNeedRow[]>`
+      SELECT
+        n.id,
+        n.description,
+        n.price,
+        n.urgency,
+        n.lat,
+        n.lng,
+        n."createdAt",
+        (
+          6371 * acos(
+            LEAST(1.0, GREATEST(-1.0,
+              cos(radians(${lat})) * cos(radians(n.lat)) * cos(radians(n.lng) - radians(${lng})) +
+              sin(radians(${lat})) * sin(radians(n.lat))
+            ))
+          )
+        ) AS distance,
+        (
+          SELECT COUNT(*) FROM offers o
+          WHERE o."needId" = n.id AND o.status = ${OfferStatus.ACTIVE}
+        ) AS "offersCount",
+        (
+          SELECT o.id FROM offers o
+          WHERE o."needId" = n.id AND o."businessId" = ${businessId} AND o.status = ${OfferStatus.ACTIVE}
+          LIMIT 1
+        ) AS "myOfferId",
+        u.id AS "userId",
+        u.username AS username,
+        f.id AS "avatarId",
+        f.url AS "avatarUrl"
+      FROM needs n
+      JOIN users u ON u.id = n."userId"
+      LEFT JOIN files f ON f."userId" = n."userId"
+      WHERE n.status = ${NeedStatus.OPEN}
+        AND n."categoryId" = ${categoryId}
+        AND n.lat IS NOT NULL
+        AND n.lng IS NOT NULL
+        AND (n."expiresAt" IS NULL OR n."expiresAt" > NOW())
+        AND (
+          6371 * acos(
+            LEAST(1.0, GREATEST(-1.0,
+              cos(radians(${lat})) * cos(radians(n.lat)) * cos(radians(n.lng) - radians(${lng})) +
+              sin(radians(${lat})) * sin(radians(n.lat))
+            ))
+          )
+        ) <= ${NEARBY_RADIUS_KM}
+        ${cursorCondition}
+      ORDER BY n."createdAt" DESC, n.id DESC
+      LIMIT ${limit + 1}
+    `;
+
+    const hasNextPage = rows.length > limit;
+    const data = hasNextPage ? rows.slice(0, limit) : rows;
+    const last = data.at(-1);
+    const nextCursor =
+      hasNextPage && last !== undefined ? encodeCursor(last.id, last.createdAt) : null;
+
+    const category = await this.prisma.category.findUniqueOrThrow({
+      where: { id: categoryId },
+      select: CATEGORY_SELECT,
+    });
+
+    return {
+      data: data.map((row) => ({
+        id: row.id,
+        description: row.description,
+        price: row.price !== null ? Number(row.price) : null,
+        urgency: row.urgency as NeedUrgency | null,
+        lat: row.lat,
+        lng: row.lng,
+        createdAt: row.createdAt.toISOString(),
+        distance: Number(row.distance),
+        offersCount: Number(row.offersCount),
+        myOfferId: row.myOfferId,
+        hasMyOffer: row.myOfferId !== null,
+        category,
+        user: {
+          id: row.userId,
+          username: row.username,
+          avatar:
+            row.avatarId !== null && row.avatarUrl !== null
+              ? { id: row.avatarId, url: row.avatarUrl }
+              : null,
+        },
+      })),
+      meta: { nextCursor, hasNextPage },
+    };
+  }
+
+  async cancelNeed(userId: string, needId: string): Promise<CancelNeedResponseDto> {
+    const updatedAt = await this.prisma.$transaction(async (tx) => {
+      const updatedAt = new Date();
+      const result = await tx.need.updateMany({
+        where: { id: needId, userId, status: NeedStatus.OPEN },
+        data: { status: NeedStatus.CANCELLED, updatedAt },
+      });
+
+      if (result.count === 0) {
+        const need = await tx.need.findUnique({
+          where: { id: needId },
+          select: { userId: true, status: true, updatedAt: true },
+        });
+
+        if (!need || need.userId !== userId) {
+          throw new NotFoundException('Need not found');
+        }
+
+        if (need.status === NeedStatus.CANCELLED) {
+          return need.updatedAt; // already cancelled — idempotent
+        }
+
+        throw new BadRequestException(`Need cannot be cancelled: status is ${need.status}`);
+      }
+
+      await tx.offer.updateMany({
+        where: { needId, status: OfferStatus.ACTIVE },
+        data: { status: OfferStatus.REJECTED },
+      });
+
+      return updatedAt;
+    });
+
+    return { id: needId, status: NeedStatus.CANCELLED, updatedAt: updatedAt.toISOString() };
+  }
+
+  private static toDto(
+    need: NeedRow,
+    extras: { hasMyOffer: boolean; myOfferId: string | null } = { hasMyOffer: false, myOfferId: null },
+  ): NeedResponseDto {
+    return {
+      id: need.id,
+      userId: need.userId,
+      categoryId: need.categoryId,
+      category: need.category,
+      description: need.description,
+      price: need.price,
+      urgency: need.urgency,
+      lat: need.lat,
+      lng: need.lng,
+      status: need.status,
+      selectedOfferId: need.selectedOfferId,
+      offersCount: need._count.offers,
+      hasMyOffer: extras.hasMyOffer,
+      myOfferId: extras.myOfferId,
+      expiresAt: need.expiresAt!.toISOString(),
+      createdAt: need.createdAt.toISOString(),
+      updatedAt: need.updatedAt.toISOString(),
+    };
+  }
+}

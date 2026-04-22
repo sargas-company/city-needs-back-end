@@ -25,4 +25,16 @@ export const NOTIFICATION_TEMPLATES: Record<NotificationType, { title: string; b
     title: 'Level up!',
     body: 'Congratulations! You have reached a new level',
   },
+  NEED_CREATED_NEARBY: {
+    title: 'New need in your area',
+    body: 'Someone nearby needs a service in your category',
+  },
+  OFFER_CREATED: {
+    title: 'New offer',
+    body: 'You received a new offer for your need',
+  },
+  OFFER_ACCEPTED: {
+    title: 'Offer accepted',
+    body: 'Your offer has been accepted',
+  },
 };

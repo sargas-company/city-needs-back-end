@@ -1,0 +1,515 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { NeedStatus, OfferStatus, Prisma, UserRole } from '@prisma/client';
+import { NotificationType } from '@prisma/client';
+import { decodeCursor, encodeCursor, PaginationCursor } from 'src/common/utils/cursor.util';
+import { NotificationsService } from 'src/modules/notifications/notifications.service';
+import { PrismaService } from 'src/prisma/prisma.service';
+
+import { CreateOfferDto } from './dto/create-offer.dto';
+import { GetMyOffersQueryDto } from './dto/get-my-offers-query.dto';
+import { GetOffersByNeedQueryDto } from './dto/get-offers-by-need-query.dto';
+import {
+  AcceptOfferResponseDto,
+  CancelOfferResponseDto,
+  OfferResponseDto,
+  RejectOfferResponseDto,
+} from './dto/offer-response.dto';
+import { OfferWithBusinessDto, OfferWithBusinessListDto } from './dto/offer-with-business.dto';
+import { OfferWithNeedDto, OfferWithNeedListDto } from './dto/offer-with-need.dto';
+
+// ---------------------------------------------------------------------------
+// Prisma selects
+// ---------------------------------------------------------------------------
+
+const OFFER_SELECT = {
+  id: true,
+  needId: true,
+  businessId: true,
+  price: true,
+  message: true,
+  status: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.OfferSelect;
+
+type OfferRow = Prisma.OfferGetPayload<{ select: typeof OFFER_SELECT }>;
+
+const OFFER_WITH_NEED_SELECT = {
+  id: true,
+  price: true,
+  message: true,
+  status: true,
+  createdAt: true,
+  need: {
+    select: {
+      id: true,
+      description: true,
+      categoryId: true,
+      category: { select: { id: true, title: true } },
+      price: true,
+      urgency: true,
+      status: true,
+    },
+  },
+} satisfies Prisma.OfferSelect;
+
+// NOTE: resolves correctly after `prisma migrate dev`
+type OfferWithNeedRow = Prisma.OfferGetPayload<{ select: typeof OFFER_WITH_NEED_SELECT }>;
+
+// ---------------------------------------------------------------------------
+// Service
+// ---------------------------------------------------------------------------
+
+@Injectable()
+export class OfferService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notificationsService: NotificationsService,
+  ) {}
+
+  // ---------------------------------------------------------------------------
+  // Private helpers
+  // ---------------------------------------------------------------------------
+
+  // NOTE: Can be optimized later by caching businessId in the auth token (JWT / session).
+  private async getBusinessIdOrThrow(userId: string): Promise<string> {
+    const business = await this.prisma.business.findUnique({
+      where: { ownerUserId: userId },
+      select: { id: true },
+    });
+
+    if (!business) {
+      throw new NotFoundException('Business not found for this user');
+    }
+
+    return business.id;
+  }
+
+  private static makeOfferCursor(decoded: PaginationCursor): Prisma.OfferWhereUniqueInput {
+    return {
+      createdAt_id: { createdAt: new Date(decoded.createdAt), id: decoded.id },
+    } as unknown as Prisma.OfferWhereUniqueInput;
+  }
+
+  private static toDto(offer: OfferRow): OfferResponseDto {
+    return {
+      id: offer.id,
+      needId: offer.needId,
+      businessId: offer.businessId,
+      price: offer.price,
+      message: offer.message,
+      status: offer.status,
+      createdAt: offer.createdAt.toISOString(),
+      updatedAt: offer.updatedAt.toISOString(),
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Public methods
+  // ---------------------------------------------------------------------------
+
+  async createOffer(userId: string, dto: CreateOfferDto): Promise<OfferResponseDto> {
+    const { needId, price, message } = dto;
+
+    const businessId = await this.getBusinessIdOrThrow(userId);
+
+    type NeedLock = { id: string; userId: string; status: string };
+
+    try {
+      const cleanMessage = message?.trim();
+
+      const offer = await this.prisma.$transaction(async (tx) => {
+        const [need] = await tx.$queryRaw<NeedLock[]>`
+          SELECT id, "userId", status FROM needs WHERE id = ${needId} FOR UPDATE
+        `;
+
+        if (!need) {
+          throw new NotFoundException('Need not found');
+        }
+
+        if (need.status !== NeedStatus.OPEN) {
+          throw new BadRequestException('Cannot submit offer: need is not open');
+        }
+
+        const created = await tx.offer.create({
+          data: {
+            needId,
+            businessId,
+            price,
+            message: cleanMessage ? cleanMessage : null,
+            status: OfferStatus.ACTIVE,
+          },
+          select: OFFER_SELECT,
+        });
+
+        void this.notificationsService
+          .sendToUser({
+            userId: need.userId,
+            type: NotificationType.OFFER_CREATED,
+            data: { offerId: created.id, needId },
+          })
+          .catch(() => {});
+
+        return created;
+      });
+
+      return OfferService.toDto(offer);
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError) {
+        if (e.code === 'P2002') {
+          throw new ConflictException('You already have an active offer for this need');
+        }
+        if (e.code === 'P2003') {
+          throw new BadRequestException('Invalid needId');
+        }
+      }
+      throw e;
+    }
+  }
+
+  async getOffersForNeed(
+    userId: string,
+    needId: string,
+    query: GetOffersByNeedQueryDto,
+  ): Promise<OfferWithBusinessListDto> {
+    const need = await this.prisma.need.findUnique({
+      where: { id: needId },
+      select: { userId: true },
+    });
+
+    if (!need) {
+      throw new NotFoundException('Need not found');
+    }
+
+    if (need.userId !== userId) {
+      throw new ForbiddenException('You do not have access to this need');
+    }
+
+    const limit = Math.min(query.limit ?? 10, 50);
+
+    let decoded: PaginationCursor | undefined;
+    if (query.cursor !== undefined) {
+      decoded = decodeCursor(query.cursor);
+    }
+
+    const items = await this.prisma.offer.findMany({
+      where: {
+        needId,
+        ...(query.status !== undefined && { status: query.status }),
+      },
+      select: {
+        id: true,
+        price: true,
+        message: true,
+        status: true,
+        createdAt: true,
+        business: {
+          select: {
+            id: true,
+            name: true,
+            ratingAvg: true,
+            ratingCount: true,
+            logo: { select: { id: true, url: true } },
+          },
+        },
+      },
+      take: limit + 1,
+      ...(decoded !== undefined && {
+        cursor: OfferService.makeOfferCursor(decoded),
+        skip: 1,
+      }),
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+
+    const hasNextPage = items.length > limit;
+    const data = hasNextPage ? items.slice(0, limit) : items;
+    const last = data.at(-1);
+    const nextCursor =
+      hasNextPage && last !== undefined ? encodeCursor(last.id, last.createdAt) : null;
+
+    return {
+      data: data.map(
+        (o): OfferWithBusinessDto => ({
+          id: o.id,
+          price: o.price,
+          message: o.message,
+          status: o.status,
+          createdAt: o.createdAt.toISOString(),
+          business: {
+            id: o.business.id,
+            name: o.business.name,
+            ratingAvg: o.business.ratingAvg ?? null,
+            ratingCount: o.business.ratingCount,
+            logo: o.business.logo ?? null,
+          },
+        }),
+      ),
+      meta: { nextCursor, hasNextPage },
+    };
+  }
+
+  async getMyOffers(userId: string, query: GetMyOffersQueryDto): Promise<OfferWithNeedListDto> {
+    const businessId = await this.getBusinessIdOrThrow(userId);
+
+    const limit = Math.min(query.limit ?? 10, 50);
+
+    const where: Prisma.OfferWhereInput = {
+      businessId,
+      ...(query.status !== undefined && { status: query.status }),
+    };
+
+    let decoded: PaginationCursor | undefined;
+    if (query.cursor !== undefined) {
+      decoded = decodeCursor(query.cursor);
+    }
+
+    // Cast is safe: OFFER_WITH_NEED_SELECT defines the exact shape.
+    // OfferCursor and OfferWithNeedRow resolve correctly after `prisma migrate dev`.
+    const items = (await this.prisma.offer.findMany({
+      where,
+      select: OFFER_WITH_NEED_SELECT,
+      take: limit + 1,
+      ...(decoded !== undefined && {
+        cursor: OfferService.makeOfferCursor(decoded),
+        skip: 1,
+      }),
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    })) as OfferWithNeedRow[];
+
+    const hasNextPage = items.length > limit;
+    const data = hasNextPage ? items.slice(0, limit) : items;
+    const last = data.at(-1);
+    const nextCursor =
+      hasNextPage && last !== undefined ? encodeCursor(last.id, last.createdAt) : null;
+
+    return {
+      data: data.map(
+        (o): OfferWithNeedDto => ({
+          id: o.id,
+          price: o.price,
+          message: o.message,
+          status: o.status,
+          createdAt: o.createdAt.toISOString(),
+          need: {
+            id: o.need.id,
+            description: o.need.description,
+            categoryId: o.need.categoryId,
+            category: o.need.category,
+            price: o.need.price,
+            urgency: o.need.urgency,
+            status: o.need.status,
+          },
+        }),
+      ),
+      meta: { nextCursor, hasNextPage },
+    };
+  }
+
+  async getOfferById(
+    userId: string,
+    userRole: UserRole,
+    offerId: string,
+  ): Promise<OfferResponseDto> {
+    const offer = await this.prisma.offer.findUnique({
+      where: { id: offerId },
+      select: {
+        ...OFFER_SELECT,
+        need: { select: { userId: true } },
+        business: { select: { ownerUserId: true } },
+      },
+    });
+
+    if (!offer) {
+      throw new NotFoundException('Offer not found');
+    }
+
+    if (userRole === UserRole.END_USER) {
+      if (offer.need.userId !== userId) {
+        throw new NotFoundException('Need not found');
+      }
+    } else {
+      // BUSINESS_OWNER
+      if (offer.business?.ownerUserId !== userId) {
+        throw new ForbiddenException('You do not have access to this offer');
+      }
+    }
+
+    return OfferService.toDto(offer);
+  }
+
+  async rejectOffer(userId: string, offerId: string): Promise<RejectOfferResponseDto> {
+    const updatedAt = await this.prisma.$transaction(async (tx) => {
+      const updatedAt = new Date();
+      const result = await tx.offer.updateMany({
+        where: { id: offerId, status: OfferStatus.ACTIVE, need: { userId } },
+        data: { status: OfferStatus.REJECTED, updatedAt },
+      });
+
+      if (result.count === 0) {
+        const offer = await tx.offer.findUnique({
+          where: { id: offerId },
+          select: { status: true, need: { select: { userId: true } }, updatedAt: true },
+        });
+
+        if (!offer || offer.need.userId !== userId) {
+          throw new NotFoundException('Offer not found');
+        }
+
+        if (offer.status === OfferStatus.REJECTED) {
+          return offer.updatedAt; // already rejected — idempotent
+        }
+
+        throw new BadRequestException(`Offer cannot be rejected: status is ${offer.status}`);
+      }
+
+      return updatedAt;
+    });
+
+    return { id: offerId, status: OfferStatus.REJECTED, updatedAt: updatedAt.toISOString() };
+  }
+
+  async cancelOffer(userId: string, offerId: string): Promise<CancelOfferResponseDto> {
+    const businessId = await this.getBusinessIdOrThrow(userId);
+
+    const updatedAt = await this.prisma.$transaction(async (tx) => {
+      const updatedAt = new Date();
+      const result = await tx.offer.updateMany({
+        where: { id: offerId, businessId, status: OfferStatus.ACTIVE },
+        data: { status: OfferStatus.CANCELLED, updatedAt },
+      });
+
+      if (result.count === 0) {
+        const offer = await tx.offer.findUnique({
+          where: { id: offerId },
+          select: { businessId: true, status: true, updatedAt: true },
+        });
+
+        if (!offer || offer.businessId !== businessId) {
+          throw new NotFoundException('Offer not found');
+        }
+
+        if (offer.status === OfferStatus.CANCELLED) {
+          return offer.updatedAt; // already cancelled — idempotent
+        }
+
+        throw new BadRequestException(`Offer cannot be cancelled: status is ${offer.status}`);
+      }
+
+      return updatedAt;
+    });
+
+    return { id: offerId, status: OfferStatus.CANCELLED, updatedAt: updatedAt.toISOString() };
+  }
+
+  async acceptOffer(userId: string, offerId: string): Promise<AcceptOfferResponseDto> {
+    // NOTE:
+    // Row-level locking (SELECT FOR UPDATE) ensures that concurrent accept requests
+    // on the same need are serialized.
+    // Combined with the partial unique index (only one ACCEPTED per need),
+    // this prevents double-accept race conditions.
+
+    // Raw types for SELECT FOR UPDATE results.
+    // $queryRaw returns plain pg driver values — status is a string, not a TypeScript enum.
+    // Comparisons with OfferStatus/NeedStatus still work because they are string enums.
+    type OfferLock = { id: string; needId: string; status: string };
+    type NeedLock = { id: string; userId: string; status: string };
+
+    try {
+      let ownerUserId: string | null = null;
+
+      const result = await this.prisma.$transaction(async (tx) => {
+        // Lock offer row first to serialise concurrent accept requests on the same offer.
+        const [offer] = await tx.$queryRaw<OfferLock[]>`
+          SELECT id, "needId", status FROM offers WHERE id = ${offerId} FOR UPDATE
+        `;
+
+        if (!offer) {
+          throw new NotFoundException('Offer not found');
+        }
+
+        // Lock need row to prevent concurrent status changes on the same need.
+        const [need] = await tx.$queryRaw<NeedLock[]>`
+          SELECT id, "userId", status FROM needs WHERE id = ${offer.needId} FOR UPDATE
+        `;
+
+        if (!need) {
+          // Defensive: offer.needId references a non-existent need — data integrity issue.
+          throw new NotFoundException('Need not found');
+        }
+
+        if (need.userId !== userId) {
+          throw new ForbiddenException('You do not have access to this need');
+        }
+
+        if (need.status !== NeedStatus.OPEN) {
+          throw new BadRequestException('Need is not open');
+        }
+
+        if (offer.status !== OfferStatus.ACTIVE) {
+          throw new BadRequestException('Offer is not active');
+        }
+
+        // Update need first — if offer update fails, need stays OPEN (recoverable).
+        // Reverse order would leave offer ACCEPTED with need still OPEN (unrecoverable).
+        await tx.need.update({
+          where: { id: need.id },
+          data: { status: NeedStatus.CLOSED, selectedOfferId: offerId },
+        });
+
+        // Reject all other ACTIVE offers for this need so business owners know they lost,
+        // and the partial unique index per (needId, businessId) is freed for future use.
+        await tx.offer.updateMany({
+          where: { needId: need.id, status: OfferStatus.ACTIVE, id: { not: offerId } },
+          data: { status: OfferStatus.REJECTED },
+        });
+
+        const accepted = await tx.offer.update({
+          where: { id: offerId },
+          data: { status: OfferStatus.ACCEPTED },
+          select: { id: true, status: true, businessId: true },
+        });
+
+        await tx.business.update({
+          where: { id: accepted.businessId },
+          data: { acceptedOffersCount: { increment: 1 } },
+        });
+
+        const business = await tx.business.findUnique({
+          where: { id: accepted.businessId },
+          select: { ownerUserId: true },
+        });
+
+        ownerUserId = business?.ownerUserId ?? null;
+
+        return { ...accepted, needId: need.id, needStatus: NeedStatus.CLOSED };
+      });
+
+      if (ownerUserId) {
+        void this.notificationsService
+          .sendToUser({
+            userId: ownerUserId,
+            type: NotificationType.OFFER_ACCEPTED,
+          })
+          .catch(() => {});
+      }
+
+      return result;
+    } catch (e) {
+      // Safety net: DB partial unique index fires if two transactions race past the FOR UPDATE.
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+        throw new ConflictException('This need already has an accepted offer');
+      }
+      // Defensive: catch PostgreSQL deadlock detection.
+      if (e instanceof Error && 'code' in e && (e as { code: string }).code === '40P01') {
+        throw new ConflictException('Request conflict, please try again');
+      }
+      throw e;
+    }
+  }
+}

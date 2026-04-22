@@ -35,6 +35,18 @@ export interface ReelBatchJobPayload {
   userIds: string[];
 }
 
+export interface NeedCreatedDispatchJobPayload {
+  needId: string;
+  lat: number;
+  lng: number;
+  categoryId: string;
+}
+
+export interface NeedCreatedBatchJobPayload {
+  needId: string;
+  ownerUserIds: string[];
+}
+
 @Processor('notifications', {
   concurrency: 5,
 })
@@ -57,6 +69,8 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
       | BookingReminderJobPayload
       | ReelDispatchJobPayload
       | ReelBatchJobPayload
+      | NeedCreatedDispatchJobPayload
+      | NeedCreatedBatchJobPayload
     >,
   ): Promise<void> {
     switch (job.name) {
@@ -68,6 +82,12 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
         return;
       case 'reel-notification-batch':
         await this.processReelBatch(job as Job<ReelBatchJobPayload>);
+        return;
+      case 'need-created-dispatch':
+        await this.processNeedCreatedDispatch(job as Job<NeedCreatedDispatchJobPayload>);
+        return;
+      case 'need-created-batch':
+        await this.processNeedCreatedBatch(job as Job<NeedCreatedBatchJobPayload>);
         return;
       default:
         break;
@@ -242,6 +262,94 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
     }
 
     this.logger.log(`Reel batch completed: ${eligibleUserIds.length} user(s) for reel ${reelId}`);
+  }
+
+  private async processNeedCreatedDispatch(job: Job<NeedCreatedDispatchJobPayload>): Promise<void> {
+    const { needId, lat, lng, categoryId } = job.data;
+
+    type NearbyBusinessRow = { ownerUserId: string };
+
+    const rows = await this.prisma.$queryRaw<NearbyBusinessRow[]>`
+      SELECT b."ownerUserId"
+      FROM businesses b
+      JOIN locations l ON l."businessId" = b.id
+      WHERE b."categoryId" = ${categoryId}
+        AND b.status = 'ACTIVE'
+        AND (
+          6371 * acos(
+            LEAST(1.0, GREATEST(-1.0,
+              cos(radians(${lat})) * cos(radians(l.lat)) * cos(radians(l.lng) - radians(${lng})) +
+              sin(radians(${lat})) * sin(radians(l.lat))
+            ))
+          )
+        ) <= 3
+    `;
+
+    if (rows.length === 0) {
+      this.logger.log(`No nearby businesses found for need ${needId}`);
+      return;
+    }
+
+    const ownerUserIds = rows.map((r) => r.ownerUserId);
+    const batches = chunkArray(ownerUserIds, 100);
+
+    for (let i = 0; i < batches.length; i++) {
+      try {
+        await this.notificationQueue.add(
+          'need-created-batch',
+          { needId, ownerUserIds: batches[i] } satisfies NeedCreatedBatchJobPayload,
+          {
+            jobId: `need-created-${needId}-batch-${i}`,
+            attempts: 3,
+            backoff: { type: 'exponential', delay: 3000 },
+            removeOnComplete: true,
+            removeOnFail: 1000,
+          },
+        );
+      } catch (error: unknown) {
+        this.logger.error(
+          `Failed to create need-created batch job ${i} for need ${needId}: ${String(error)}`,
+        );
+      }
+    }
+
+    this.logger.log(
+      `Need ${needId}: dispatched ${batches.length} batch(es) for ${ownerUserIds.length} business owner(s)`,
+    );
+  }
+
+  private async processNeedCreatedBatch(job: Job<NeedCreatedBatchJobPayload>): Promise<void> {
+    const { needId, ownerUserIds } = job.data;
+    const template = NOTIFICATION_TEMPLATES[NotificationType.NEED_CREATED_NEARBY];
+
+    for (const userId of ownerUserIds) {
+      try {
+        await this.prisma.notification.create({
+          data: {
+            userId,
+            type: NotificationType.NEED_CREATED_NEARBY,
+            title: template.title,
+            body: template.body,
+            data: { needId },
+          },
+        });
+
+        await this.sendPush(userId, {
+          title: template.title,
+          body: template.body,
+          type: NotificationType.NEED_CREATED_NEARBY,
+          data: { needId },
+        });
+      } catch (error: unknown) {
+        this.logger.error(
+          `Failed to notify business owner ${userId} for need ${needId}: ${String(error)}`,
+        );
+      }
+    }
+
+    this.logger.log(
+      `Need created batch completed: ${ownerUserIds.length} business owner(s) for need ${needId}`,
+    );
   }
 
   private async sendPush(

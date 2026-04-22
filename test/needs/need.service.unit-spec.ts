@@ -1,0 +1,542 @@
+import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { Test, TestingModule } from '@nestjs/testing';
+import { NeedStatus, NeedUrgency, OfferStatus, Prisma, UserRole } from '@prisma/client';
+
+import { NeedService } from '../../src/modules/needs/need.service';
+import { NotificationsService } from '../../src/modules/notifications/notifications.service';
+import { PrismaService } from '../../src/prisma/prisma.service';
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+const makePrismaError = (code: string) =>
+  Object.assign(new Prisma.PrismaClientKnownRequestError('error', { code, clientVersion: '0' }), {
+    code,
+  });
+
+const NEED_ID = 'need-uuid-1';
+const USER_ID = 'user-uuid-1';
+const OTHER_USER_ID = 'user-uuid-2';
+const CATEGORY_ID = 'cat-uuid-1';
+const BUSINESS_ID = 'biz-uuid-1';
+const EXPIRES_AT = new Date('2026-04-08T10:00:00.000Z');
+const CREATED_AT = new Date('2026-04-07T10:00:00.000Z');
+const UPDATED_AT = new Date('2026-04-07T10:00:00.000Z');
+
+const makeNeedRow = (overrides = {}) => ({
+  id: NEED_ID,
+  userId: USER_ID,
+  categoryId: CATEGORY_ID,
+  description: 'I need a plumber to fix a leaking pipe under my kitchen sink.',
+  price: 15000,
+  urgency: NeedUrgency.MEDIUM,
+  lat: 51.5074,
+  lng: -0.1278,
+  status: NeedStatus.OPEN,
+  selectedOfferId: null,
+  expiresAt: EXPIRES_AT,
+  createdAt: CREATED_AT,
+  updatedAt: UPDATED_AT,
+  ...overrides,
+});
+
+const makeNeedDto = (overrides = {}) => ({
+  categoryId: CATEGORY_ID,
+  description: 'I need a plumber to fix a leaking pipe under my kitchen sink.',
+  price: 15000,
+  urgency: NeedUrgency.MEDIUM,
+  lat: 51.5074,
+  lng: -0.1278,
+  ...overrides,
+});
+
+// ---------------------------------------------------------------------------
+// Suite
+// ---------------------------------------------------------------------------
+
+describe('NeedService', () => {
+  let service: NeedService;
+  let prisma: {
+    $transaction: jest.Mock;
+    $queryRaw: jest.Mock;
+    need: {
+      create: jest.Mock;
+      findMany: jest.Mock;
+      findUnique: jest.Mock;
+      updateMany: jest.Mock;
+      count: jest.Mock;
+    };
+    offer: { updateMany: jest.Mock };
+    location: { findUnique: jest.Mock };
+    business: { findUnique: jest.Mock };
+  };
+  let notificationsService: { sendNeedCreatedNotification: jest.Mock };
+
+  const setupTransaction = () => {
+    prisma.$transaction.mockImplementation((cb: (tx: typeof prisma) => Promise<unknown>) =>
+      cb(prisma),
+    );
+  };
+
+  beforeEach(async () => {
+    prisma = {
+      $transaction: jest.fn(),
+      $queryRaw: jest.fn(),
+      need: {
+        create: jest.fn(),
+        findMany: jest.fn(),
+        findUnique: jest.fn(),
+        updateMany: jest.fn(),
+        count: jest.fn(),
+      },
+      offer: { updateMany: jest.fn() },
+      location: { findUnique: jest.fn() },
+      business: { findUnique: jest.fn() },
+    };
+
+    notificationsService = {
+      sendNeedCreatedNotification: jest.fn().mockResolvedValue(undefined),
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        NeedService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: NotificationsService, useValue: notificationsService },
+      ],
+    }).compile();
+
+    service = module.get<NeedService>(NeedService);
+    setupTransaction();
+    prisma.need.count.mockResolvedValue(0);
+  });
+
+  // ── createNeed ────────────────────────────────────────────────────────────
+
+  describe('createNeed', () => {
+    it('should create need with explicit lat/lng', async () => {
+      const need = makeNeedRow();
+      prisma.need.create.mockResolvedValue(need);
+
+      const result = await service.createNeed(USER_ID, makeNeedDto());
+
+      expect(result.id).toBe(NEED_ID);
+      expect(result.status).toBe(NeedStatus.OPEN);
+      expect(prisma.need.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            userId: USER_ID,
+            categoryId: CATEGORY_ID,
+            lat: 51.5074,
+            lng: -0.1278,
+            status: NeedStatus.OPEN,
+          }),
+        }),
+      );
+    });
+
+    it('should set expiresAt to +24h from now', async () => {
+      const now = Date.now();
+      prisma.need.create.mockResolvedValue(makeNeedRow());
+
+      await service.createNeed(USER_ID, makeNeedDto());
+
+      const { expiresAt } = prisma.need.create.mock.calls[0][0].data as { expiresAt: Date };
+      const diff = expiresAt.getTime() - now;
+      expect(diff).toBeGreaterThanOrEqual(24 * 60 * 60 * 1000 - 100);
+      expect(diff).toBeLessThanOrEqual(24 * 60 * 60 * 1000 + 100);
+    });
+
+    it('should fallback to profile location when lat/lng not provided', async () => {
+      const need = makeNeedRow();
+      prisma.location.findUnique.mockResolvedValue({ lat: 48.8566, lng: 2.3522 });
+      prisma.need.create.mockResolvedValue(need);
+
+      await service.createNeed(USER_ID, makeNeedDto({ lat: undefined, lng: undefined }));
+
+      expect(prisma.location.findUnique).toHaveBeenCalledWith({
+        where: { userId: USER_ID },
+        select: { lat: true, lng: true },
+      });
+      expect(prisma.need.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ lat: 48.8566, lng: 2.3522 }),
+        }),
+      );
+    });
+
+    it('should throw BadRequestException if no lat/lng and no profile location', async () => {
+      prisma.location.findUnique.mockResolvedValue(null);
+
+      await expect(
+        service.createNeed(USER_ID, makeNeedDto({ lat: undefined, lng: undefined })),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('should throw BadRequestException if lat provided without lng', async () => {
+      await expect(service.createNeed(USER_ID, makeNeedDto({ lng: undefined }))).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('should throw BadRequestException if lng provided without lat', async () => {
+      await expect(service.createNeed(USER_ID, makeNeedDto({ lat: undefined }))).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('should throw BadRequestException for invalid categoryId (P2003)', async () => {
+      prisma.need.create.mockRejectedValue(makePrismaError('P2003'));
+
+      await expect(service.createNeed(USER_ID, makeNeedDto())).rejects.toThrow(BadRequestException);
+    });
+
+    it('should rethrow unknown errors', async () => {
+      prisma.need.create.mockRejectedValue(new Error('db crash'));
+
+      await expect(service.createNeed(USER_ID, makeNeedDto())).rejects.toThrow('db crash');
+    });
+
+    it('should fire-and-forget sendNeedCreatedNotification after create', async () => {
+      const need = makeNeedRow();
+      prisma.need.create.mockResolvedValue(need);
+
+      const result = await service.createNeed(USER_ID, makeNeedDto());
+
+      expect(notificationsService.sendNeedCreatedNotification).toHaveBeenCalledWith({
+        needId: need.id,
+        lat: need.lat,
+        lng: need.lng,
+        categoryId: need.categoryId,
+      });
+      expect(result.id).toBe(NEED_ID);
+    });
+
+    it('should return the created need even if notification throws', async () => {
+      prisma.need.create.mockResolvedValue(makeNeedRow());
+      notificationsService.sendNeedCreatedNotification.mockRejectedValue(new Error('push failed'));
+
+      const result = await service.createNeed(USER_ID, makeNeedDto());
+      expect(result.id).toBe(NEED_ID);
+    });
+
+    it('should map expiresAt to ISO string in response', async () => {
+      prisma.need.create.mockResolvedValue(makeNeedRow({ expiresAt: EXPIRES_AT }));
+
+      const result = await service.createNeed(USER_ID, makeNeedDto());
+
+      expect(result.expiresAt).toBe(EXPIRES_AT.toISOString());
+    });
+
+    it('should throw BadRequestException when open needs limit is reached', async () => {
+      prisma.need.count.mockResolvedValue(5);
+
+      await expect(service.createNeed(USER_ID, makeNeedDto())).rejects.toThrow(BadRequestException);
+      expect(prisma.need.create).not.toHaveBeenCalled();
+    });
+  });
+
+  // ── getMyNeeds ────────────────────────────────────────────────────────────
+
+  describe('getMyNeeds', () => {
+    it('should return paginated needs without cursor', async () => {
+      const needs = [makeNeedRow({ id: 'n1' }), makeNeedRow({ id: 'n2' })];
+      prisma.need.findMany.mockResolvedValue(needs);
+
+      const result = await service.getMyNeeds(USER_ID, { limit: 10 });
+
+      expect(result.data).toHaveLength(2);
+      expect(result.meta.hasNextPage).toBe(false);
+      expect(result.meta.nextCursor).toBeNull();
+    });
+
+    it('should set hasNextPage and nextCursor when more items exist', async () => {
+      const needs = Array.from({ length: 11 }, (_, i) =>
+        makeNeedRow({ id: `n${i}`, createdAt: new Date(Date.now() - i * 1000) }),
+      );
+      prisma.need.findMany.mockResolvedValue(needs);
+
+      const result = await service.getMyNeeds(USER_ID, { limit: 10 });
+
+      expect(result.data).toHaveLength(10);
+      expect(result.meta.hasNextPage).toBe(true);
+      expect(result.meta.nextCursor).not.toBeNull();
+    });
+
+    it('should filter by status when provided', async () => {
+      prisma.need.findMany.mockResolvedValue([]);
+
+      await service.getMyNeeds(USER_ID, { status: NeedStatus.CANCELLED });
+
+      expect(prisma.need.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ status: NeedStatus.CANCELLED }),
+        }),
+      );
+    });
+
+    it('should return empty list when no needs found', async () => {
+      prisma.need.findMany.mockResolvedValue([]);
+
+      const result = await service.getMyNeeds(USER_ID, {});
+
+      expect(result.data).toHaveLength(0);
+      expect(result.meta.hasNextPage).toBe(false);
+    });
+  });
+
+  // ── getNeedById ───────────────────────────────────────────────────────────
+
+  describe('getNeedById', () => {
+    describe('END_USER', () => {
+      it('should return own need', async () => {
+        prisma.need.findUnique.mockResolvedValue(makeNeedRow());
+
+        const result = await service.getNeedById(USER_ID, UserRole.END_USER, NEED_ID);
+
+        expect(result.id).toBe(NEED_ID);
+      });
+
+      it('should throw NotFoundException for another user need', async () => {
+        prisma.need.findUnique.mockResolvedValue(makeNeedRow({ userId: OTHER_USER_ID }));
+
+        await expect(service.getNeedById(USER_ID, UserRole.END_USER, NEED_ID)).rejects.toThrow(
+          NotFoundException,
+        );
+      });
+
+      it('should throw NotFoundException when need not found', async () => {
+        prisma.need.findUnique.mockResolvedValue(null);
+
+        await expect(service.getNeedById(USER_ID, UserRole.END_USER, NEED_ID)).rejects.toThrow(
+          NotFoundException,
+        );
+      });
+    });
+
+    describe('BUSINESS_OWNER', () => {
+      it('should return OPEN need', async () => {
+        prisma.need.findUnique.mockResolvedValue(makeNeedRow({ status: NeedStatus.OPEN }));
+
+        const result = await service.getNeedById(USER_ID, UserRole.BUSINESS_OWNER, NEED_ID);
+
+        expect(result.id).toBe(NEED_ID);
+      });
+
+      it('should throw NotFoundException for CLOSED need', async () => {
+        prisma.need.findUnique.mockResolvedValue(makeNeedRow({ status: NeedStatus.CLOSED }));
+
+        await expect(
+          service.getNeedById(USER_ID, UserRole.BUSINESS_OWNER, NEED_ID),
+        ).rejects.toThrow(NotFoundException);
+      });
+
+      it('should throw NotFoundException for CANCELLED need', async () => {
+        prisma.need.findUnique.mockResolvedValue(makeNeedRow({ status: NeedStatus.CANCELLED }));
+
+        await expect(
+          service.getNeedById(USER_ID, UserRole.BUSINESS_OWNER, NEED_ID),
+        ).rejects.toThrow(NotFoundException);
+      });
+
+      it('should throw NotFoundException for EXPIRED need', async () => {
+        prisma.need.findUnique.mockResolvedValue(makeNeedRow({ status: NeedStatus.EXPIRED }));
+
+        await expect(
+          service.getNeedById(USER_ID, UserRole.BUSINESS_OWNER, NEED_ID),
+        ).rejects.toThrow(NotFoundException);
+      });
+
+      it('should throw NotFoundException when need not found', async () => {
+        prisma.need.findUnique.mockResolvedValue(null);
+
+        await expect(
+          service.getNeedById(USER_ID, UserRole.BUSINESS_OWNER, NEED_ID),
+        ).rejects.toThrow(NotFoundException);
+      });
+    });
+  });
+
+  // ── getNearbyNeeds ────────────────────────────────────────────────────────
+
+  describe('getNearbyNeeds', () => {
+    const nearbyRow = {
+      id: NEED_ID,
+      description: 'Need a plumber',
+      price: 15000,
+      lat: 51.51,
+      lng: -0.13,
+      createdAt: CREATED_AT,
+      distance: 0.5,
+    };
+
+    const businessWithLocation = {
+      categoryId: CATEGORY_ID,
+      location: { lat: 51.5074, lng: -0.1278 },
+    };
+
+    it('should throw NotFoundException if business not found', async () => {
+      prisma.business.findUnique.mockResolvedValue(null);
+
+      await expect(service.getNearbyNeeds(USER_ID, {})).rejects.toThrow(NotFoundException);
+    });
+
+    it('should throw BadRequestException if business has no location', async () => {
+      prisma.business.findUnique.mockResolvedValue({ ...businessWithLocation, location: null });
+
+      await expect(service.getNearbyNeeds(USER_ID, {})).rejects.toThrow(BadRequestException);
+    });
+
+    it('should throw BadRequestException if business has no category', async () => {
+      prisma.business.findUnique.mockResolvedValue({
+        ...businessWithLocation,
+        categoryId: null,
+      });
+
+      await expect(service.getNearbyNeeds(USER_ID, {})).rejects.toThrow(BadRequestException);
+    });
+
+    it('should return nearby needs with distance', async () => {
+      prisma.business.findUnique.mockResolvedValue(businessWithLocation);
+      prisma.$queryRaw.mockResolvedValue([nearbyRow]);
+
+      const result = await service.getNearbyNeeds(USER_ID, {});
+
+      expect(result.data).toHaveLength(1);
+      expect(result.data[0].id).toBe(NEED_ID);
+      expect(result.data[0].distance).toBe(0.5);
+      expect(result.meta.hasNextPage).toBe(false);
+    });
+
+    it('should return empty list when no nearby needs', async () => {
+      prisma.business.findUnique.mockResolvedValue(businessWithLocation);
+      prisma.$queryRaw.mockResolvedValue([]);
+
+      const result = await service.getNearbyNeeds(USER_ID, {});
+
+      expect(result.data).toHaveLength(0);
+      expect(result.meta.hasNextPage).toBe(false);
+    });
+
+    it('should set hasNextPage and nextCursor when more items exist', async () => {
+      prisma.business.findUnique.mockResolvedValue(businessWithLocation);
+      const rows = Array.from({ length: 11 }, (_, i) => ({
+        ...nearbyRow,
+        id: `n${i}`,
+        createdAt: new Date(Date.now() - i * 1000),
+      }));
+      prisma.$queryRaw.mockResolvedValue(rows);
+
+      const result = await service.getNearbyNeeds(USER_ID, { limit: 10 });
+
+      expect(result.data).toHaveLength(10);
+      expect(result.meta.hasNextPage).toBe(true);
+      expect(result.meta.nextCursor).not.toBeNull();
+    });
+
+    it('should cast bigint price to number', async () => {
+      prisma.business.findUnique.mockResolvedValue(businessWithLocation);
+      prisma.$queryRaw.mockResolvedValue([{ ...nearbyRow, price: BigInt(15000) }]);
+
+      const result = await service.getNearbyNeeds(USER_ID, {});
+
+      expect(typeof result.data[0].price).toBe('number');
+      expect(result.data[0].price).toBe(15000);
+    });
+
+    it('should return null price when price is null', async () => {
+      prisma.business.findUnique.mockResolvedValue(businessWithLocation);
+      prisma.$queryRaw.mockResolvedValue([{ ...nearbyRow, price: null }]);
+
+      const result = await service.getNearbyNeeds(USER_ID, {});
+
+      expect(result.data[0].price).toBeNull();
+    });
+  });
+
+  // ── cancelNeed ────────────────────────────────────────────────────────────
+
+  describe('cancelNeed', () => {
+    it('should cancel OPEN need and reject ACTIVE offers', async () => {
+      const updatedAt = new Date('2026-04-07T11:00:00Z');
+      prisma.need.updateMany.mockResolvedValue({ count: 1 });
+      prisma.offer.updateMany.mockResolvedValue({ count: 2 });
+      prisma.need.findUnique.mockResolvedValue({ updatedAt });
+
+      const result = await service.cancelNeed(USER_ID, NEED_ID);
+
+      expect(result.id).toBe(NEED_ID);
+      expect(result.status).toBe(NeedStatus.CANCELLED);
+      expect(prisma.offer.updateMany).toHaveBeenCalledWith({
+        where: { needId: NEED_ID, status: OfferStatus.ACTIVE },
+        data: { status: OfferStatus.REJECTED },
+      });
+    });
+
+    it('should be idempotent if need is already CANCELLED', async () => {
+      const updatedAt = new Date('2026-04-07T11:00:00Z');
+      prisma.need.updateMany.mockResolvedValue({ count: 0 });
+      prisma.need.findUnique.mockResolvedValue({
+        userId: USER_ID,
+        status: NeedStatus.CANCELLED,
+        updatedAt,
+      });
+
+      const result = await service.cancelNeed(USER_ID, NEED_ID);
+
+      expect(result.status).toBe(NeedStatus.CANCELLED);
+      expect(prisma.offer.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('should throw NotFoundException when need not found', async () => {
+      prisma.need.updateMany.mockResolvedValue({ count: 0 });
+      prisma.need.findUnique.mockResolvedValue(null);
+
+      await expect(service.cancelNeed(USER_ID, NEED_ID)).rejects.toThrow(NotFoundException);
+    });
+
+    it('should throw NotFoundException when need belongs to another user', async () => {
+      prisma.need.updateMany.mockResolvedValue({ count: 0 });
+      prisma.need.findUnique.mockResolvedValue({
+        userId: OTHER_USER_ID,
+        status: NeedStatus.OPEN,
+        updatedAt: new Date(),
+      });
+
+      await expect(service.cancelNeed(USER_ID, NEED_ID)).rejects.toThrow(NotFoundException);
+    });
+
+    it('should throw BadRequestException for CLOSED need', async () => {
+      prisma.need.updateMany.mockResolvedValue({ count: 0 });
+      prisma.need.findUnique.mockResolvedValue({
+        userId: USER_ID,
+        status: NeedStatus.CLOSED,
+        updatedAt: new Date(),
+      });
+
+      await expect(service.cancelNeed(USER_ID, NEED_ID)).rejects.toThrow(BadRequestException);
+    });
+
+    it('should throw BadRequestException for EXPIRED need', async () => {
+      prisma.need.updateMany.mockResolvedValue({ count: 0 });
+      prisma.need.findUnique.mockResolvedValue({
+        userId: USER_ID,
+        status: NeedStatus.EXPIRED,
+        updatedAt: new Date(),
+      });
+
+      await expect(service.cancelNeed(USER_ID, NEED_ID)).rejects.toThrow(BadRequestException);
+    });
+
+    it('should run all operations inside $transaction', async () => {
+      prisma.need.updateMany.mockResolvedValue({ count: 1 });
+      prisma.offer.updateMany.mockResolvedValue({ count: 0 });
+      prisma.need.findUnique.mockResolvedValue({ updatedAt: new Date() });
+
+      await service.cancelNeed(USER_ID, NEED_ID);
+
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    });
+  });
+});
