@@ -25,12 +25,12 @@ import {
 import convert from 'heic-convert';
 import sharp from 'sharp';
 import { BusinessHoursService } from 'src/modules/business-hours/business-hours.service';
+import { MAX_BUSINESS_VIDEO_DURATION_SECONDS } from 'src/modules/video-processing/ffmpeg.utils';
 import { VideoProcessingService } from 'src/modules/video-processing/video-processing.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { StorageService } from 'src/storage/storage.service';
 
 const execFileAsync = promisify(execFile);
-const MAX_VIDEO_DURATION_SECONDS = 60;
 
 import { BusinessProfileDto } from './dto/business-profile.dto';
 import { BusinessPublicResponseDto } from './dto/business-public-response.dto';
@@ -478,9 +478,9 @@ export class BusinessService {
         throw new BadRequestException('Unable to read video duration. File may be corrupted.');
       }
 
-      if (duration > MAX_VIDEO_DURATION_SECONDS) {
+      if (duration > MAX_BUSINESS_VIDEO_DURATION_SECONDS) {
         throw new BadRequestException(
-          `Video duration ${Math.round(duration)}s exceeds max ${MAX_VIDEO_DURATION_SECONDS}s`,
+          `Video duration ${Math.round(duration)}s exceeds max ${MAX_BUSINESS_VIDEO_DURATION_SECONDS}s`,
         );
       }
     } catch (err) {

@@ -28,6 +28,7 @@ import { UploadFileDto } from './dto/upload-file.dto';
 import { UploadSessionDto, UploadSessionFileDto } from './dto/upload-session.dto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../../storage/storage.service';
+import { MAX_BUSINESS_VIDEO_DURATION_SECONDS } from '../video-processing/ffmpeg.utils';
 import { VideoProcessingService } from '../video-processing/video-processing.service';
 
 type DraftSessionLoaded = Prisma.UploadSessionGetPayload<{
@@ -35,7 +36,6 @@ type DraftSessionLoaded = Prisma.UploadSessionGetPayload<{
 }>;
 
 const execFileAsync = promisify(execFile);
-const MAX_VIDEO_DURATION_SECONDS = 60;
 
 @Injectable()
 export class UploadSessionsService {
@@ -431,9 +431,9 @@ export class UploadSessionsService {
         throw new BadRequestException('Unable to read video duration. File may be corrupted.');
       }
 
-      if (duration > MAX_VIDEO_DURATION_SECONDS) {
+      if (duration > MAX_BUSINESS_VIDEO_DURATION_SECONDS) {
         throw new BadRequestException(
-          `Video duration ${Math.round(duration)}s exceeds max ${MAX_VIDEO_DURATION_SECONDS}s`,
+          `Video duration ${Math.round(duration)}s exceeds max ${MAX_BUSINESS_VIDEO_DURATION_SECONDS}s`,
         );
       }
     } catch (err) {

@@ -10,7 +10,7 @@ import { VideoProcessingStatus } from '@prisma/client';
 import { Job, Queue } from 'bullmq';
 
 import { PermanentProcessingError } from './errors/permanent-processing.error';
-import { MAX_DURATION_SECONDS, generateThumbnail, probe, transcode } from './ffmpeg.utils';
+import { MAX_BUSINESS_VIDEO_DURATION_SECONDS, generateThumbnail, probe, transcode } from './ffmpeg.utils';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../../storage/storage.service';
 
@@ -172,7 +172,7 @@ export class VideoProcessingService {
         throw new PermanentProcessingError('Invalid video stream');
       }
 
-      if (originalProbe.duration > MAX_DURATION_SECONDS) {
+      if (originalProbe.duration > MAX_BUSINESS_VIDEO_DURATION_SECONDS) {
         throw new PermanentProcessingError('Video exceeds max duration');
       }
 
