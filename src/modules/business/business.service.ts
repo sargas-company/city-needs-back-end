@@ -1,5 +1,9 @@
 // src/modules/business/business.service.ts
+import { execFile } from 'child_process';
 import { randomUUID } from 'crypto';
+import { createReadStream } from 'fs';
+import { unlink } from 'fs/promises';
+import { promisify } from 'util';
 
 import {
   BadRequestException,
@@ -21,8 +25,12 @@ import {
 import convert from 'heic-convert';
 import sharp from 'sharp';
 import { BusinessHoursService } from 'src/modules/business-hours/business-hours.service';
+import { VideoProcessingService } from 'src/modules/video-processing/video-processing.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { StorageService } from 'src/storage/storage.service';
+
+const execFileAsync = promisify(execFile);
+const MAX_VIDEO_DURATION_SECONDS = 60;
 
 import { BusinessProfileDto } from './dto/business-profile.dto';
 import { BusinessPublicResponseDto } from './dto/business-public-response.dto';
@@ -34,6 +42,7 @@ export class BusinessService {
     private readonly prisma: PrismaService,
     private readonly businessHoursService: BusinessHoursService,
     private readonly storageService: StorageService,
+    private readonly videoProcessing: VideoProcessingService,
   ) {}
 
   async getBusinessOrThrow(user: User): Promise<Business> {
@@ -163,6 +172,327 @@ export class BusinessService {
       await this.storageService.deleteObject(uploaded.storageKey).catch(() => undefined);
       throw err;
     }
+  }
+
+  async getMyPhotos(user: User) {
+    const business = await this.getBusinessOrThrow(user);
+
+    const photos = await this.prisma.file.findMany({
+      where: { businessId: business.id, type: FileType.BUSINESS_PHOTO },
+      select: { id: true, url: true, createdAt: true },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    return { photos };
+  }
+
+  async addPhoto(user: User, file: Express.Multer.File) {
+    if (!file) {
+      throw new BadRequestException('File is required');
+    }
+
+    const allowedMimeTypes = new Set([
+      'image/jpeg',
+      'image/png',
+      'image/webp',
+      'image/heic',
+      'image/heif',
+    ]);
+    if (!allowedMimeTypes.has(file.mimetype)) {
+      throw new BadRequestException('Invalid photo file type');
+    }
+
+    const business = await this.getBusinessOrThrow(user);
+
+    const photoCount = await this.prisma.file.count({
+      where: { businessId: business.id, type: FileType.BUSINESS_PHOTO },
+    });
+
+    if (photoCount >= 15) {
+      throw new BadRequestException('Max 15 photos allowed');
+    }
+
+    let processBuffer = file.buffer;
+
+    if (file.mimetype === 'image/heic' || file.mimetype === 'image/heif') {
+      try {
+        const jpegBuffer = await convert({
+          buffer: file.buffer as unknown as ArrayBufferLike,
+          format: 'JPEG',
+          quality: 1,
+        });
+        processBuffer = Buffer.from(jpegBuffer);
+      } catch {
+        void 0;
+      }
+    }
+
+    const webpBuffer = await sharp(processBuffer)
+      .webp({ quality: 85 })
+      .resize(1600, 1600, { fit: 'inside', withoutEnlargement: true })
+      .toBuffer()
+      .catch(() => {
+        throw new BadRequestException(
+          'Unable to process image. Please use JPEG, PNG, WebP, HEIC, or HEIF format.',
+        );
+      });
+
+    const storageKey = `public/business/${business.id}/photos/${randomUUID()}.webp`;
+
+    const uploaded = await this.storageService.uploadPublic({
+      storageKey,
+      contentType: 'image/webp',
+      body: webpBuffer,
+    });
+
+    try {
+      const newFile = await this.prisma.file.create({
+        data: {
+          url: uploaded.publicUrl,
+          storageKey: uploaded.storageKey,
+          type: FileType.BUSINESS_PHOTO,
+          mimeType: 'image/webp',
+          sizeBytes: webpBuffer.length,
+          originalName: file.originalname,
+          businessId: business.id,
+        },
+      });
+
+      return { id: newFile.id, url: uploaded.publicUrl };
+    } catch (err) {
+      await this.storageService.deleteObject(uploaded.storageKey).catch(() => undefined);
+      throw err;
+    }
+  }
+
+  async deletePhoto(user: User, fileId: string) {
+    const business = await this.getBusinessOrThrow(user);
+
+    const photo = await this.prisma.file.findUnique({
+      where: { id: fileId },
+      select: { id: true, businessId: true, type: true, storageKey: true },
+    });
+
+    if (!photo || photo.businessId !== business.id || photo.type !== FileType.BUSINESS_PHOTO) {
+      throw new NotFoundException('Photo not found');
+    }
+
+    const photoCount = await this.prisma.file.count({
+      where: { businessId: business.id, type: FileType.BUSINESS_PHOTO },
+    });
+
+    if (photoCount <= 1) {
+      throw new BadRequestException('Cannot delete the last photo');
+    }
+
+    await this.prisma.file.delete({ where: { id: fileId } });
+
+    if (photo.storageKey) {
+      this.storageService.deleteObject(photo.storageKey).catch(() => undefined);
+    }
+
+    return { deleted: true };
+  }
+
+  async getMyVideo(user: User) {
+    const business = await this.getBusinessOrThrow(user);
+
+    const video = await this.prisma.businessVideo.findUnique({
+      where: { businessId: business.id },
+      select: {
+        id: true,
+        processingStatus: true,
+        status: true,
+        processedUrl: true,
+        thumbnailUrl: true,
+        durationSeconds: true,
+        width: true,
+        height: true,
+        rejectionReason: true,
+        resubmissionReason: true,
+        submittedAt: true,
+        reviewedAt: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+
+    return { video };
+  }
+
+  async uploadVideo(user: User, file: Express.Multer.File) {
+    if (!file) {
+      throw new BadRequestException('File is required');
+    }
+
+    const allowedMimeTypes = new Set(['video/mp4', 'video/quicktime']);
+    if (!allowedMimeTypes.has(file.mimetype)) {
+      throw new BadRequestException('Invalid video file type. Allowed: mp4, mov');
+    }
+
+    if (file.size > 100 * 1024 * 1024) {
+      throw new BadRequestException('Max video file size is 100MB');
+    }
+
+    await this.validateVideoDuration(file.path);
+
+    const business = await this.getBusinessOrThrow(user);
+
+    const existingVideo = await this.prisma.businessVideo.findUnique({
+      where: { businessId: business.id },
+      select: { processingStatus: true },
+    });
+
+    if (
+      existingVideo &&
+      existingVideo.processingStatus !== VideoProcessingStatus.READY &&
+      existingVideo.processingStatus !== VideoProcessingStatus.FAILED
+    ) {
+      throw new ConflictException('Current video is still being processed. Please wait.');
+    }
+
+    const ext = file.mimetype === 'video/quicktime' ? 'mov' : 'mp4';
+    const storageKey = `public/business/${business.id}/videos/${randomUUID()}.${ext}`;
+
+    const uploaded = await this.storageService
+      .uploadPublic({
+        storageKey,
+        contentType: file.mimetype,
+        body: createReadStream(file.path),
+      })
+      .finally(() => unlink(file.path).catch(() => undefined));
+
+    const oldS3Keys: string[] = [];
+    let createdVideoId: string;
+
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        const oldVideo = await tx.businessVideo.findUnique({
+          where: { businessId: business.id },
+          include: { videoFile: { select: { id: true, storageKey: true } } },
+        });
+
+        if (oldVideo) {
+          if (oldVideo.processedUrl) {
+            const key = this.extractStorageKey(oldVideo.processedUrl);
+            if (key) oldS3Keys.push(key);
+          }
+          if (oldVideo.thumbnailUrl) {
+            const key = this.extractStorageKey(oldVideo.thumbnailUrl);
+            if (key) oldS3Keys.push(key);
+          }
+          if (oldVideo.videoFile.storageKey) {
+            oldS3Keys.push(oldVideo.videoFile.storageKey);
+          }
+
+          await tx.businessVideo.delete({ where: { id: oldVideo.id } });
+          await tx.file.delete({ where: { id: oldVideo.videoFile.id } });
+        }
+
+        const newFile = await tx.file.create({
+          data: {
+            url: uploaded.publicUrl,
+            storageKey: uploaded.storageKey,
+            type: FileType.BUSINESS_VIDEO,
+            mimeType: file.mimetype,
+            sizeBytes: file.size,
+            originalName: file.originalname,
+            businessId: business.id,
+          },
+        });
+
+        const newVideo = await tx.businessVideo.create({
+          data: {
+            businessId: business.id,
+            videoFileId: newFile.id,
+            processingStatus: VideoProcessingStatus.UPLOADED,
+          },
+        });
+
+        createdVideoId = newVideo.id;
+      });
+
+      if (oldS3Keys.length > 0) {
+        Promise.allSettled(
+          oldS3Keys.map((k) => this.storageService.deleteObject(k).catch(() => undefined)),
+        ).catch(() => undefined);
+      }
+
+      this.videoProcessing.enqueue(createdVideoId!).catch(() => undefined);
+
+      return { id: createdVideoId!, processingStatus: VideoProcessingStatus.UPLOADED };
+    } catch (err) {
+      await this.storageService.deleteObject(uploaded.storageKey).catch(() => undefined);
+      throw err;
+    }
+  }
+
+  async deleteMyVideo(user: User) {
+    const business = await this.getBusinessOrThrow(user);
+
+    const video = await this.prisma.businessVideo.findUnique({
+      where: { businessId: business.id },
+      include: { videoFile: { select: { id: true, storageKey: true } } },
+    });
+
+    if (!video) {
+      throw new NotFoundException('Video not found');
+    }
+
+    const s3Keys: string[] = [];
+    if (video.videoFile.storageKey) s3Keys.push(video.videoFile.storageKey);
+    if (video.processedUrl) {
+      const key = this.extractStorageKey(video.processedUrl);
+      if (key) s3Keys.push(key);
+    }
+    if (video.thumbnailUrl) {
+      const key = this.extractStorageKey(video.thumbnailUrl);
+      if (key) s3Keys.push(key);
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.businessVideo.delete({ where: { id: video.id } });
+      await tx.file.delete({ where: { id: video.videoFile.id } });
+    });
+
+    Promise.allSettled(
+      s3Keys.map((k) => this.storageService.deleteObject(k).catch(() => undefined)),
+    ).catch(() => undefined);
+
+    return { deleted: true };
+  }
+
+  private async validateVideoDuration(filePath: string): Promise<void> {
+    try {
+      const { stdout } = await execFileAsync('ffprobe', [
+        '-v', 'quiet',
+        '-print_format', 'json',
+        '-show_format',
+        filePath,
+      ]);
+
+      const data = JSON.parse(stdout) as { format?: { duration?: string } };
+      const duration = Number(data.format?.duration);
+
+      if (!Number.isFinite(duration) || duration <= 0) {
+        throw new BadRequestException('Unable to read video duration. File may be corrupted.');
+      }
+
+      if (duration > MAX_VIDEO_DURATION_SECONDS) {
+        throw new BadRequestException(
+          `Video duration ${Math.round(duration)}s exceeds max ${MAX_VIDEO_DURATION_SECONDS}s`,
+        );
+      }
+    } catch (err) {
+      if (err instanceof BadRequestException) throw err;
+      throw new BadRequestException('Unable to read video file. Ensure it is a valid video.');
+    }
+  }
+
+  private extractStorageKey(publicUrl: string): string | null {
+    const idx = publicUrl.indexOf('public/');
+    if (idx === -1) return null;
+    return decodeURI(publicUrl.slice(idx));
   }
 
   async updateProfile(user: User, dto: UpdateBusinessProfileDto): Promise<BusinessProfileDto> {

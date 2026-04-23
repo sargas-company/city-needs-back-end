@@ -1,4 +1,6 @@
 // src/modules/business/business.controller.ts
+import { tmpdir } from 'os';
+
 import {
   Body,
   Controller,
@@ -16,7 +18,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiBody, ApiTags } from '@nestjs/swagger';
 import { User } from '@prisma/client';
-import { memoryStorage } from 'multer';
+import { diskStorage, memoryStorage } from 'multer';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
 import { DbUserAuthGuard } from 'src/common/guards/db-user-auth.guard';
 import { successResponse } from 'src/common/utils/response.util';
@@ -24,6 +26,12 @@ import { successResponse } from 'src/common/utils/response.util';
 import { SwaggerUpdateMyBusinessProfile } from './business-profile.swagger';
 import { BusinessService } from './business.service';
 import {
+  SwaggerAddBusinessPhoto,
+  SwaggerDeleteBusinessPhoto,
+  SwaggerGetMyBusinessPhotos,
+  SwaggerGetMyVideo,
+  SwaggerUploadMyVideo,
+  SwaggerDeleteMyVideo,
   SwaggerDeleteVerificationFile,
   SwaggerGetBusinessById,
   SwaggerGetBusinessBookings,
@@ -68,6 +76,79 @@ export class BusinessController {
   )
   async updateBusinessLogo(@CurrentUser() user: User, @UploadedFile() file: Express.Multer.File) {
     const result = await this.businessService.updateLogo(user, file);
+    return successResponse(result);
+  }
+
+  @Get('me/photos')
+  @SwaggerGetMyBusinessPhotos()
+  async getMyBusinessPhotos(@CurrentUser() user: User) {
+    const result = await this.businessService.getMyPhotos(user);
+    return successResponse(result);
+  }
+
+  @Post('me/photos')
+  @SwaggerAddBusinessPhoto()
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['file'],
+      properties: { file: { type: 'string', format: 'binary' } },
+    },
+  })
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: 15 * 1024 * 1024, files: 1 },
+    }),
+  )
+  async addBusinessPhoto(@CurrentUser() user: User, @UploadedFile() file: Express.Multer.File) {
+    const result = await this.businessService.addPhoto(user, file);
+    return successResponse(result, 201);
+  }
+
+  @Delete('me/photos/:fileId')
+  @SwaggerDeleteBusinessPhoto()
+  async deleteBusinessPhoto(@CurrentUser() user: User, @Param('fileId') fileId: string) {
+    const result = await this.businessService.deletePhoto(user, fileId);
+    return successResponse(result);
+  }
+
+  @Get('me/video')
+  @SwaggerGetMyVideo()
+  async getMyVideo(@CurrentUser() user: User) {
+    const result = await this.businessService.getMyVideo(user);
+    return successResponse(result);
+  }
+
+  @Post('me/video')
+  @SwaggerUploadMyVideo()
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['file'],
+      properties: { file: { type: 'string', format: 'binary' } },
+    },
+  })
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: diskStorage({
+        destination: tmpdir(),
+        filename: (_req, file, cb) => cb(null, `${Date.now()}-${file.originalname}`),
+      }),
+      limits: { fileSize: 100 * 1024 * 1024, files: 1 },
+    }),
+  )
+  async uploadMyVideo(@CurrentUser() user: User, @UploadedFile() file: Express.Multer.File) {
+    const result = await this.businessService.uploadVideo(user, file);
+    return successResponse(result, 201);
+  }
+
+  @Delete('me/video')
+  @SwaggerDeleteMyVideo()
+  async deleteMyVideo(@CurrentUser() user: User) {
+    const result = await this.businessService.deleteMyVideo(user);
     return successResponse(result);
   }
 

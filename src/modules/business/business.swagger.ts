@@ -5,6 +5,7 @@ import {
   ApiBadRequestResponse,
   ApiBody,
   ApiConsumes,
+  ApiCreatedResponse,
   ApiExtraModels,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
@@ -23,6 +24,209 @@ import { BusinessPublicResponseDto } from './dto/business-public-response.dto';
 import { SubmitVerificationResponseDto } from './dto/submit-verification.dto';
 import { UpdateBusinessLogoDto } from './dto/update-business-logo.dto';
 import { BusinessBookingItemDto } from '../booking/dto/business-booking-item.dto';
+
+const videoShape = {
+  type: 'object',
+  nullable: true,
+  properties: {
+    id: { type: 'string' },
+    processingStatus: { type: 'string', enum: ['UPLOADED', 'PROCESSING', 'READY', 'FAILED'] },
+    status: { type: 'string', enum: ['PENDING', 'APPROVED', 'REJECTED', 'RESUBMISSION'] },
+    processedUrl: { type: 'string', nullable: true },
+    thumbnailUrl: { type: 'string', nullable: true },
+    durationSeconds: { type: 'number', nullable: true },
+    width: { type: 'number', nullable: true },
+    height: { type: 'number', nullable: true },
+    rejectionReason: { type: 'string', nullable: true },
+    resubmissionReason: { type: 'string', nullable: true },
+    submittedAt: { type: 'string', nullable: true },
+    reviewedAt: { type: 'string', nullable: true },
+    createdAt: { type: 'string' },
+    updatedAt: { type: 'string' },
+  },
+};
+
+export function SwaggerGetMyVideo() {
+  return applyDecorators(
+    ApiBearerAuth(),
+    ApiOperation({
+      summary: 'Get my business video',
+      description:
+        'Returns the current video with its processing and review status. ' +
+        'Returns null if no video has been uploaded. ' +
+        'Use processingStatus (UPLOADED→PROCESSING→READY/FAILED) and status (PENDING→APPROVED/REJECTED/RESUBMISSION) to display the current state.',
+    }),
+    ApiOkResponse({
+      description: 'Current video or null',
+      schema: {
+        type: 'object',
+        properties: { data: { type: 'object', properties: { video: videoShape } } },
+      },
+    }),
+    ApiForbiddenResponse({ description: 'Business not found for current user' }),
+  );
+}
+
+export function SwaggerUploadMyVideo() {
+  return applyDecorators(
+    ApiBearerAuth(),
+    ApiOperation({
+      summary: 'Upload or replace business video',
+      description:
+        'Uploads a new video for the business. If a video already exists, it is replaced. ' +
+        'Blocked if the current video is still processing (UPLOADED or PROCESSING). ' +
+        'Accepted formats: mp4, mov. Max size: 100MB. Max duration: 60s. ' +
+        'After upload the video goes through: processing (FFmpeg) → admin review → APPROVED/REJECTED.',
+    }),
+    ApiConsumes('multipart/form-data'),
+    ApiBody({
+      schema: {
+        type: 'object',
+        required: ['file'],
+        properties: { file: { type: 'string', format: 'binary' } },
+      },
+    }),
+    ApiCreatedResponse({
+      description: 'Video uploaded and enqueued for processing',
+      schema: {
+        type: 'object',
+        properties: {
+          data: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              processingStatus: { type: 'string', example: 'UPLOADED' },
+            },
+          },
+        },
+      },
+    }),
+    ApiBadRequestResponse({ description: 'Invalid file type, size/duration exceeds limit' }),
+    ApiNotFoundResponse({ description: 'Business not found for current user' }),
+    ApiForbiddenResponse({ description: 'Business not found for current user' }),
+  );
+}
+
+export function SwaggerDeleteMyVideo() {
+  return applyDecorators(
+    ApiBearerAuth(),
+    ApiOperation({
+      summary: 'Delete business video',
+      description: 'Deletes the current business video and all associated S3 files.',
+    }),
+    ApiOkResponse({
+      description: 'Video deleted',
+      schema: {
+        type: 'object',
+        properties: {
+          data: { type: 'object', properties: { deleted: { type: 'boolean', example: true } } },
+        },
+      },
+    }),
+    ApiNotFoundResponse({ description: 'Video not found' }),
+    ApiForbiddenResponse({ description: 'Business not found for current user' }),
+  );
+}
+
+export function SwaggerGetMyBusinessPhotos() {
+  return applyDecorators(
+    ApiBearerAuth(),
+    ApiOperation({
+      summary: 'Get my business photos',
+      description: 'Returns all photos belonging to the current business owner.',
+    }),
+    ApiOkResponse({
+      description: 'List of business photos',
+      schema: {
+        type: 'object',
+        properties: {
+          data: {
+            type: 'object',
+            properties: {
+              photos: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string', example: 'c3b0f9c4-6c1e-4f61-9e5b-9f9e6a1c1234' },
+                    url: { type: 'string', example: 'https://cdn.example.com/public/business/photos/photo.webp' },
+                    createdAt: { type: 'string', example: '2026-04-23T10:00:00.000Z' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    }),
+    ApiForbiddenResponse({ description: 'Business not found for current user' }),
+  );
+}
+
+export function SwaggerAddBusinessPhoto() {
+  return applyDecorators(
+    ApiBearerAuth(),
+    ApiOperation({
+      summary: 'Add business photo',
+      description:
+        'Uploads a new photo for the business. Max 15 photos allowed. ' +
+        'Accepted formats: JPEG, PNG, WebP, HEIC/HEIF. Max size: 15MB. ' +
+        'Image is converted to WebP (1600×1600 max) before storage.',
+    }),
+    ApiConsumes('multipart/form-data'),
+    ApiBody({
+      schema: {
+        type: 'object',
+        required: ['file'],
+        properties: { file: { type: 'string', format: 'binary' } },
+      },
+    }),
+    ApiCreatedResponse({
+      description: 'Photo uploaded successfully',
+      schema: {
+        type: 'object',
+        properties: {
+          data: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', example: 'c3b0f9c4-6c1e-4f61-9e5b-9f9e6a1c1234' },
+              url: { type: 'string', example: 'https://cdn.example.com/public/business/photos/photo.webp' },
+            },
+          },
+        },
+      },
+    }),
+    ApiBadRequestResponse({ description: 'Invalid file type, size exceeds limit, or max 15 photos reached' }),
+    ApiForbiddenResponse({ description: 'Business not found for current user' }),
+  );
+}
+
+export function SwaggerDeleteBusinessPhoto() {
+  return applyDecorators(
+    ApiBearerAuth(),
+    ApiOperation({
+      summary: 'Delete business photo',
+      description:
+        'Deletes a business photo by ID. ' +
+        'Cannot delete the last remaining photo (minimum 1 required).',
+    }),
+    ApiOkResponse({
+      description: 'Photo deleted successfully',
+      schema: {
+        type: 'object',
+        properties: {
+          data: {
+            type: 'object',
+            properties: { deleted: { type: 'boolean', example: true } },
+          },
+        },
+      },
+    }),
+    ApiNotFoundResponse({ description: 'Photo not found or does not belong to this business' }),
+    ApiBadRequestResponse({ description: 'Cannot delete the last photo' }),
+    ApiForbiddenResponse({ description: 'Business not found for current user' }),
+  );
+}
 
 export function SwaggerUpdateMyBusinessLogo() {
   return applyDecorators(

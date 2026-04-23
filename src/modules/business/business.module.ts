@@ -15,6 +15,7 @@ import { BusinessServicesService } from './services/business-services.service';
 import { AvailabilityModule } from '../availability/availability.module';
 import { BookingModule } from '../booking/booking.module';
 import { VerificationFilesModule } from '../verification-files/verification-files.module';
+import { VideoProcessingModule } from '../video-processing/video-processing.module';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { VerificationFilesModule } from '../verification-files/verification-file
     AvailabilityModule,
     BookingModule,
     VerificationFilesModule,
+    VideoProcessingModule,
   ],
   controllers: [
     BusinessController,
