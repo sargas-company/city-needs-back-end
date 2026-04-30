@@ -3,7 +3,7 @@ import { MapPointType, Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../prisma/prisma.service';
 
-const MAX_RESULTS = 500;
+const MAX_RESULTS = 120;
 
 @Injectable()
 export class MapPointsService {
@@ -22,7 +22,7 @@ export class MapPointsService {
     }
 
     // ~20km bounding box limit to prevent heavy queries
-    const MAX_DELTA = 0.01;
+    const MAX_DELTA = 0.025;
     if (maxLat - minLat > MAX_DELTA || maxLng - minLng > MAX_DELTA) {
       throw new BadRequestException('Bounding box too large');
     }

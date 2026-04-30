@@ -11,7 +11,7 @@ import type { DedupeCandidate, PoiCreateInput } from './poi.types';
 @Injectable()
 export class PoisService {
   private readonly logger = new Logger(PoisService.name);
-  private readonly BOUNDS_MAX_DELTA = 0.01; // ~5.5km
+  private readonly BOUNDS_MAX_DELTA = 0.025; // ~2.8km
 
   constructor(private readonly prisma: PrismaService) {}
 
