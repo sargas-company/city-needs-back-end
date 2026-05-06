@@ -14,7 +14,7 @@ import { Server, Socket } from 'socket.io';
 import { FirebaseService } from 'src/firebase/firebase.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 
-@WebSocketGateway({ namespace: '/chat', cors: { origin: '*' } })
+@WebSocketGateway({ cors: { origin: '*' } })
 export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
   server!: Server;
@@ -64,20 +64,20 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.logger.debug(`Client disconnected: ${client.id}`);
   }
 
-  @SubscribeMessage('join_chat')
+  @SubscribeMessage('join_room')
   async handleJoinChat(
     @ConnectedSocket() client: Socket,
-    @MessageBody() payload: { chatId: string },
+    @MessageBody() payload: { roomId: string },
   ): Promise<void> {
     const userId = client.data.userId as string | undefined;
     if (!userId) {
       throw new WsException('Not authenticated');
     }
 
-    const { chatId } = payload;
+    const chatId = payload.roomId;
 
     if (!chatId || typeof chatId !== 'string') {
-      throw new WsException('chatId is required');
+      throw new WsException('roomId is required');
     }
 
     if (client.rooms.has(chatId)) return;
@@ -124,15 +124,19 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   emitNewMessage(chatId: string, message: Message): void {
     this.server.to(chatId).emit('new_message', {
-      id: message.id,
-      chatId: message.chatId,
-      senderId: message.senderId,
-      text: message.text,
-      createdAt: message.createdAt.toISOString(),
+      roomId: chatId,
+      message: {
+        id: message.id,
+        roomId: message.chatId,
+        senderId: message.senderId,
+        text: message.text,
+        status: 'sent',
+        createdAt: message.createdAt.toISOString(),
+      },
     });
   }
 
   emitMessagesRead(chatId: string, userId: string): void {
-    this.server.to(chatId).emit('messages_read', { chatId, userId });
+    this.server.to(chatId).emit('messages_read', { roomId: chatId, userId });
   }
 }

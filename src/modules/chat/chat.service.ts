@@ -62,7 +62,7 @@ export class ChatService {
     }
   }
 
-  async sendMessage(chatId: string, senderId: string, text: string): Promise<Message> {
+  async sendMessage(chatId: string, senderId: string, text: string): Promise<Message & { status: 'sent' | 'read' }> {
     const trimmed = text.trim();
 
     if (trimmed.length === 0) {
@@ -114,7 +114,7 @@ export class ChatService {
       this.logger.error(`Failed to emit new_message for chat ${chatId}`, error);
     }
 
-    return message;
+    return { ...message, status: 'sent' as const };
   }
 
   async getMessages(
@@ -122,7 +122,15 @@ export class ChatService {
     userId: string,
     cursor?: { createdAt: string; id: string },
     limit = 20,
-  ): Promise<{ items: Message[]; nextCursor: { createdAt: string; id: string } | null }> {
+  ): Promise<{
+    data: (Message & { status: 'sent' | 'read' })[];
+    meta: {
+      nextCursor: string | null;
+      totalCount: number;
+      totalPages: number;
+      hasNextPage: boolean;
+    };
+  }> {
     const participant = await this.prisma.chatParticipant.findUnique({
       where: { chatId_userId: { chatId, userId } },
     });
@@ -138,40 +146,75 @@ export class ChatService {
     const take = Math.min(Math.max(limit, 1), 50);
     const cursorDate = cursor ? new Date(cursor.createdAt) : null;
 
-    const messages = await this.prisma.message.findMany({
-      where: {
-        chatId,
-        ...(cursorDate && {
-          OR: [
-            { createdAt: { lt: cursorDate } },
-            { createdAt: cursorDate, id: { lt: cursor!.id } },
-          ],
-        }),
+    const [messages, totalCount, otherParticipant] = await Promise.all([
+      this.prisma.message.findMany({
+        where: {
+          chatId,
+          ...(cursorDate && {
+            OR: [
+              { createdAt: { lt: cursorDate } },
+              { createdAt: cursorDate, id: { lt: cursor!.id } },
+            ],
+          }),
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take,
+      }),
+      this.prisma.message.count({ where: { chatId } }),
+      this.prisma.chatParticipant.findFirst({
+        where: { chatId, userId: { not: userId } },
+        select: { lastReadAt: true },
+      }),
+    ]);
+
+    const otherLastReadAt = otherParticipant?.lastReadAt ?? null;
+
+    const hasNextPage = messages.length === take;
+    const oldest = messages[messages.length - 1];
+    const nextCursorRaw = hasNextPage && oldest
+      ? { createdAt: oldest.createdAt.toISOString(), id: oldest.id }
+      : null;
+    const nextCursor = nextCursorRaw
+      ? Buffer.from(JSON.stringify(nextCursorRaw)).toString('base64')
+      : null;
+
+    return {
+      data: messages.map((message) => ({
+        ...message,
+        status: (otherLastReadAt && otherLastReadAt >= message.createdAt ? 'read' : 'sent') as 'sent' | 'read',
+      })),
+      meta: {
+        nextCursor,
+        totalCount,
+        totalPages: Math.ceil(totalCount / take),
+        hasNextPage,
       },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      take,
-    });
-
-    messages.reverse();
-
-    const nextCursor =
-      messages.length === take
-        ? { createdAt: messages[0].createdAt.toISOString(), id: messages[0].id }
-        : null;
-
-    return { items: messages, nextCursor };
+    };
   }
 
-  async getChats(userId: string): Promise<
-    {
+  async getChats(userId: string): Promise<{
+    data: {
       id: string;
-      lastMessageText: string | null;
-      lastMessageAt: string | null;
+      participantId: string;
+      participantName: string | null;
+      participantAvatar: null;
+      participantRole: UserRole | null;
+      businessId: string;
+      businessName: string;
+      lastMessage: string | null;
+      lastMessageTime: string | null;
       unreadCount: number;
-      business: { id: string; name: string; logoId: string | null };
-      counterpartUser: { id: string; username: string | null };
-    }[]
-  > {
+      isOnline: null;
+      createdAt: string;
+      updatedAt: string;
+    }[];
+    meta: {
+      nextCursor: null;
+      totalCount: number;
+      totalPages: number;
+      hasNextPage: boolean;
+    };
+  }> {
     const participants = await this.prisma.chatParticipant.findMany({
       where: { userId },
       orderBy: { chat: { lastMessageAt: { sort: 'desc', nulls: 'last' } } },
@@ -179,13 +222,15 @@ export class ChatService {
         chat: {
           include: {
             business: { select: { id: true, name: true, logoId: true } },
-            user: { select: { id: true, username: true } },
+            user: { select: { id: true, username: true, role: true } },
           },
         },
       },
     });
 
-    if (participants.length === 0) return [];
+    if (participants.length === 0) {
+      return { data: [], meta: { nextCursor: null, totalCount: 0, totalPages: 0, hasNextPage: false } };
+    }
 
     const unreadRows = await this.prisma.$queryRaw<{ chatId: string; unreadCount: number }[]>`
       SELECT
@@ -202,24 +247,34 @@ export class ChatService {
 
     const unreadMap = new Map(unreadRows.map((r) => [r.chatId, r.unreadCount]));
 
-    return participants.map(({ chat }) => ({
+    const data = participants.map(({ chat }) => ({
       id: chat.id,
-      lastMessageText: chat.lastMessageText,
-      lastMessageAt: chat.lastMessageAt ? chat.lastMessageAt.toISOString() : null,
+      participantId: chat.user.id,
+      participantName: chat.user.username,
+      participantAvatar: null,
+      participantRole: chat.user.role,
+      businessId: chat.business.id,
+      businessName: chat.business.name,
+      lastMessage: chat.lastMessageText,
+      lastMessageTime: chat.lastMessageAt ? chat.lastMessageAt.toISOString() : null,
       unreadCount: unreadMap.get(chat.id) ?? 0,
-      business: {
-        id: chat.business.id,
-        name: chat.business.name,
-        logoId: chat.business.logoId,
-      },
-      counterpartUser: {
-        id: chat.user.id,
-        username: chat.user.username,
-      },
+      isOnline: null,
+      createdAt: chat.createdAt.toISOString(),
+      updatedAt: chat.updatedAt.toISOString(),
     }));
+
+    return {
+      data,
+      meta: {
+        nextCursor: null,
+        totalCount: data.length,
+        totalPages: 1,
+        hasNextPage: false,
+      },
+    };
   }
 
-  async markAsRead(chatId: string, userId: string): Promise<void> {
+  async markAsRead(chatId: string, userId: string, messageIds: string[]): Promise<void> {
     const participant = await this.prisma.chatParticipant.findUnique({
       where: { chatId_userId: { chatId, userId } },
     });
@@ -228,9 +283,19 @@ export class ChatService {
       throw new ForbiddenException('You are not a participant of this chat');
     }
 
+    const latest = await this.prisma.message.findFirst({
+      where: { id: { in: messageIds }, chatId },
+      select: { createdAt: true },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!latest) return;
+
+    if (participant.lastReadAt && participant.lastReadAt >= latest.createdAt) return;
+
     await this.prisma.chatParticipant.update({
       where: { chatId_userId: { chatId, userId } },
-      data: { lastReadAt: new Date() },
+      data: { lastReadAt: latest.createdAt },
     });
 
     try {

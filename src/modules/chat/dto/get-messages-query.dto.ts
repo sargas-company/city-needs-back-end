@@ -4,11 +4,7 @@ import { IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 export class GetMessagesQueryDto {
   @IsOptional()
   @IsString()
-  cursorCreatedAt?: string;
-
-  @IsOptional()
-  @IsString()
-  cursorId?: string;
+  cursor?: string;
 
   @IsOptional()
   @Type(() => Number)

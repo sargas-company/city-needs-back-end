@@ -81,9 +81,18 @@ export function SwaggerMarkAsRead() {
   return applyDecorators(
     ApiTags('Chats'),
     ApiBearerAuth(),
-    ApiOperation({ summary: 'Mark a chat as read' }),
+    ApiOperation({ summary: 'Mark specific messages as read' }),
     ApiParam({ name: 'id', description: 'Chat ID' }),
-    ApiOkResponse({ description: 'Chat marked as read' }),
+    ApiBody({
+      schema: {
+        type: 'object',
+        properties: {
+          messageIds: { type: 'array', items: { type: 'string', format: 'uuid' } },
+        },
+        required: ['messageIds'],
+      },
+    }),
+    ApiOkResponse({ description: 'Messages marked as read' }),
     ApiUnauthorizedResponse({ description: 'Unauthorized' }),
     ApiForbiddenResponse({ description: 'You are not a participant of this chat' }),
   );

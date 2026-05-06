@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { User } from '@prisma/client';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
 import { DbUserAuthGuard } from 'src/common/guards/db-user-auth.guard';
@@ -14,6 +14,7 @@ import {
 } from './chat.swagger';
 import { CreateChatDto } from './dto/create-chat.dto';
 import { GetMessagesQueryDto } from './dto/get-messages-query.dto';
+import { MarkAsReadDto } from './dto/mark-as-read.dto';
 import { SendMessageDto } from './dto/send-message.dto';
 
 @UseGuards(DbUserAuthGuard)
@@ -35,8 +36,9 @@ export class ChatController {
     @CurrentUser() user: User,
     @Body() dto: SendMessageDto,
   ) {
-    const data = await this.chatService.sendMessage(chatId, user.id, dto.text);
-    return successResponse({ data, message: 'Message sent' });
+    const message = await this.chatService.sendMessage(chatId, user.id, dto.text);
+    const { chatId: _cid, ...rest } = message;
+    return successResponse({ data: { ...rest, roomId: _cid }, message: 'Message sent' });
   }
 
   @SwaggerGetMessages()
@@ -46,26 +48,40 @@ export class ChatController {
     @CurrentUser() user: User,
     @Query() query: GetMessagesQueryDto,
   ) {
-    const cursor =
-      query.cursorCreatedAt && query.cursorId
-        ? { createdAt: query.cursorCreatedAt, id: query.cursorId }
-        : undefined;
+    let cursor: { createdAt: string; id: string } | undefined;
+    if (query.cursor) {
+      try {
+        cursor = JSON.parse(Buffer.from(query.cursor, 'base64').toString('utf-8')) as {
+          createdAt: string;
+          id: string;
+        };
+      } catch {
+        throw new BadRequestException('Invalid cursor');
+      }
+    }
 
-    const data = await this.chatService.getMessages(chatId, user.id, cursor, query.limit);
-    return successResponse({ data, message: 'Messages retrieved' });
+    const result = await this.chatService.getMessages(chatId, user.id, cursor, query.limit);
+    return successResponse({
+      data: result.data.map(({ chatId: cId, ...rest }) => ({ ...rest, roomId: cId })),
+      meta: result.meta,
+    });
   }
 
   @SwaggerGetChats()
   @Get()
   async getChats(@CurrentUser() user: User) {
-    const data = await this.chatService.getChats(user.id);
-    return successResponse({ data, message: 'Chats retrieved' });
+    const result = await this.chatService.getChats(user.id);
+    return successResponse(result);
   }
 
   @SwaggerMarkAsRead()
-  @Patch(':id/read')
-  async markAsRead(@Param('id') chatId: string, @CurrentUser() user: User) {
-    await this.chatService.markAsRead(chatId, user.id);
+  @Post(':id/read')
+  async markAsRead(
+    @Param('id') chatId: string,
+    @CurrentUser() user: User,
+    @Body() dto: MarkAsReadDto,
+  ) {
+    await this.chatService.markAsRead(chatId, user.id, dto.messageIds);
     return successResponse({ data: null, message: 'Chat marked as read' });
   }
 }
