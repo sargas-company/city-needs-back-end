@@ -21,10 +21,18 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   private readonly logger = new Logger(ChatGateway.name);
 
+  // userId → set of active socketIds (supports multiple tabs/devices)
+  private readonly onlineUsers = new Map<string, Set<string>>();
+
   constructor(
     private readonly firebaseService: FirebaseService,
     private readonly prisma: PrismaService,
   ) {}
+
+  isOnline(userId: string): boolean {
+    const sockets = this.onlineUsers.get(userId);
+    return !!sockets && sockets.size > 0;
+  }
 
   async handleConnection(client: Socket): Promise<void> {
     const token = client.handshake.auth?.token as string | undefined;
@@ -57,10 +65,65 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
 
     client.data.userId = user.id;
+
+    const chatRows = await this.prisma.chatParticipant.findMany({
+      where: { userId: user.id },
+      select: {
+        chatId: true,
+        chat: {
+          select: {
+            participants: {
+              where: { userId: { not: user.id } },
+              select: { userId: true },
+            },
+          },
+        },
+      },
+    });
+
+    const chatIds = chatRows.map((r) => r.chatId);
+    client.data.chatIds = chatIds;
+
+    if (!this.onlineUsers.has(user.id)) {
+      this.onlineUsers.set(user.id, new Set());
+    }
+    this.onlineUsers.get(user.id)!.add(client.id);
+
+    for (const chatId of chatIds) {
+      this.server.to(chatId).emit('user_online', { userId: user.id, isOnline: true });
+    }
+
+    const partnerIds = new Set<string>();
+    for (const row of chatRows) {
+      for (const p of row.chat.participants) {
+        partnerIds.add(p.userId);
+      }
+    }
+
+    for (const partnerId of partnerIds) {
+      client.emit('user_online', { userId: partnerId, isOnline: this.isOnline(partnerId) });
+    }
+
     this.logger.debug(`Client connected: ${client.id} (userId=${user.id})`);
   }
 
   handleDisconnect(client: Socket): void {
+    const userId = client.data.userId as string | undefined;
+
+    if (userId) {
+      const sockets = this.onlineUsers.get(userId);
+      if (sockets) {
+        sockets.delete(client.id);
+        if (sockets.size === 0) {
+          this.onlineUsers.delete(userId);
+          const chatIds = (client.data.chatIds as string[]) ?? [];
+          for (const chatId of chatIds) {
+            this.server.to(chatId).emit('user_online', { userId, isOnline: false });
+          }
+        }
+      }
+    }
+
     this.logger.debug(`Client disconnected: ${client.id}`);
   }
 

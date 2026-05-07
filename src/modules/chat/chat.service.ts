@@ -204,7 +204,7 @@ export class ChatService {
       lastMessage: string | null;
       lastMessageTime: string | null;
       unreadCount: number;
-      isOnline: null;
+      isOnline: boolean;
       createdAt: string;
       updatedAt: string;
     }[];
@@ -221,7 +221,7 @@ export class ChatService {
       include: {
         chat: {
           include: {
-            business: { select: { id: true, name: true, logoId: true } },
+            business: { select: { id: true, name: true, logoId: true, ownerUserId: true } },
             user: { select: { id: true, username: true, role: true } },
           },
         },
@@ -258,7 +258,9 @@ export class ChatService {
       lastMessage: chat.lastMessageText,
       lastMessageTime: chat.lastMessageAt ? chat.lastMessageAt.toISOString() : null,
       unreadCount: unreadMap.get(chat.id) ?? 0,
-      isOnline: null,
+      isOnline: this.chatGateway.isOnline(
+        userId === chat.user.id ? chat.business.ownerUserId : chat.user.id,
+      ),
       createdAt: chat.createdAt.toISOString(),
       updatedAt: chat.updatedAt.toISOString(),
     }));
