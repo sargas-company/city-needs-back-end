@@ -276,6 +276,56 @@ export class ChatService {
     };
   }
 
+  async editMessage(
+    chatId: string,
+    messageId: string,
+    userId: string,
+    text: string,
+  ): Promise<Message> {
+    const trimmed = text.trim();
+
+    if (trimmed.length === 0) throw new BadRequestException('Message text cannot be empty');
+    if (trimmed.length > 2000) throw new BadRequestException('Message text cannot exceed 2000 characters');
+
+    const message = await this.prisma.message.findUnique({ where: { id: messageId } });
+
+    if (!message || message.chatId !== chatId) throw new NotFoundException('Message not found');
+    if (message.senderId !== userId) throw new ForbiddenException('You can only edit your own messages');
+    if (message.isDeleted) throw new BadRequestException('Cannot edit a deleted message');
+
+    const updated = await this.prisma.message.update({
+      where: { id: messageId },
+      data: { text: trimmed, isEdited: true },
+    });
+
+    try {
+      this.chatGateway.emitMessageUpdated(chatId, updated);
+    } catch (error) {
+      this.logger.error(`Failed to emit message_updated for chat ${chatId}`, error);
+    }
+
+    return updated;
+  }
+
+  async deleteMessage(chatId: string, messageId: string, userId: string): Promise<void> {
+    const message = await this.prisma.message.findUnique({ where: { id: messageId } });
+
+    if (!message || message.chatId !== chatId) throw new NotFoundException('Message not found');
+    if (message.senderId !== userId) throw new ForbiddenException('You can only delete your own messages');
+    if (message.isDeleted) return;
+
+    await this.prisma.message.update({
+      where: { id: messageId },
+      data: { isDeleted: true },
+    });
+
+    try {
+      this.chatGateway.emitMessageDeleted(chatId, messageId);
+    } catch (error) {
+      this.logger.error(`Failed to emit message_deleted for chat ${chatId}`, error);
+    }
+  }
+
   async markAsRead(chatId: string, userId: string, messageIds: string[]): Promise<void> {
     const participant = await this.prisma.chatParticipant.findUnique({
       where: { chatId_userId: { chatId, userId } },

@@ -77,6 +77,41 @@ export function SwaggerGetChats() {
   );
 }
 
+export function SwaggerEditMessage() {
+  return applyDecorators(
+    ApiTags('Chats'),
+    ApiBearerAuth(),
+    ApiOperation({ summary: 'Edit a message (sender only)' }),
+    ApiParam({ name: 'chatId', description: 'Chat ID' }),
+    ApiParam({ name: 'messageId', description: 'Message ID' }),
+    ApiBody({
+      schema: {
+        type: 'object',
+        properties: { text: { type: 'string', minLength: 1, maxLength: 2000, example: 'Updated text' } },
+        required: ['text'],
+      },
+    }),
+    ApiOkResponse({ description: 'Message updated' }),
+    ApiUnauthorizedResponse({ description: 'Unauthorized' }),
+    ApiForbiddenResponse({ description: 'Not your message' }),
+    ApiNotFoundResponse({ description: 'Message not found' }),
+  );
+}
+
+export function SwaggerDeleteMessage() {
+  return applyDecorators(
+    ApiTags('Chats'),
+    ApiBearerAuth(),
+    ApiOperation({ summary: 'Soft-delete a message (sender only)' }),
+    ApiParam({ name: 'chatId', description: 'Chat ID' }),
+    ApiParam({ name: 'messageId', description: 'Message ID' }),
+    ApiOkResponse({ description: 'Message deleted' }),
+    ApiUnauthorizedResponse({ description: 'Unauthorized' }),
+    ApiForbiddenResponse({ description: 'Not your message' }),
+    ApiNotFoundResponse({ description: 'Message not found' }),
+  );
+}
+
 export function SwaggerMarkAsRead() {
   return applyDecorators(
     ApiTags('Chats'),

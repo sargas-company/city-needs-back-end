@@ -127,6 +127,18 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.logger.debug(`Client disconnected: ${client.id}`);
   }
 
+  @SubscribeMessage('typing')
+  handleTyping(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: { roomId: string; isTyping: boolean },
+  ): void {
+    const userId = client.data.userId as string | undefined;
+    if (!userId) return;
+
+    const { roomId, isTyping } = payload;
+    client.to(roomId).emit('user_typing', { roomId, userId, isTyping });
+  }
+
   @SubscribeMessage('join_room')
   async handleJoinChat(
     @ConnectedSocket() client: Socket,
@@ -201,5 +213,22 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   emitMessagesRead(chatId: string, userId: string): void {
     this.server.to(chatId).emit('messages_read', { roomId: chatId, userId });
+  }
+
+  emitMessageUpdated(chatId: string, message: Message): void {
+    this.server.to(chatId).emit('message_updated', {
+      roomId: chatId,
+      messageId: message.id,
+      text: message.text,
+      isEdited: message.isEdited,
+    });
+  }
+
+  emitMessageDeleted(chatId: string, messageId: string): void {
+    this.server.to(chatId).emit('message_deleted', {
+      roomId: chatId,
+      messageId,
+      isDeleted: true,
+    });
   }
 }

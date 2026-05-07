@@ -1140,6 +1140,8 @@ model Message {
   chatId    String
   senderId  String
   text      String @db.VarChar(2000)
+  isEdited  Boolean  @default(false)
+  isDeleted Boolean  @default(false)
   createdAt DateTime @default(now())
 
   chat            Chat  @relation("ChatMessages", fields: [chatId], references: [id], onDelete: Cascade)

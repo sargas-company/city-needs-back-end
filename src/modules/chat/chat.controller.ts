@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { User } from '@prisma/client';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
 import { DbUserAuthGuard } from 'src/common/guards/db-user-auth.guard';
@@ -7,12 +7,15 @@ import { successResponse } from 'src/common/utils/response.util';
 import { ChatService } from './chat.service';
 import {
   SwaggerCreateChat,
+  SwaggerDeleteMessage,
+  SwaggerEditMessage,
   SwaggerGetChats,
   SwaggerGetMessages,
   SwaggerMarkAsRead,
   SwaggerSendMessage,
 } from './chat.swagger';
 import { CreateChatDto } from './dto/create-chat.dto';
+import { EditMessageDto } from './dto/edit-message.dto';
 import { GetMessagesQueryDto } from './dto/get-messages-query.dto';
 import { MarkAsReadDto } from './dto/mark-as-read.dto';
 import { SendMessageDto } from './dto/send-message.dto';
@@ -72,6 +75,30 @@ export class ChatController {
   async getChats(@CurrentUser() user: User) {
     const result = await this.chatService.getChats(user.id);
     return successResponse(result);
+  }
+
+  @SwaggerEditMessage()
+  @Patch(':chatId/messages/:messageId')
+  async editMessage(
+    @Param('chatId') chatId: string,
+    @Param('messageId') messageId: string,
+    @CurrentUser() user: User,
+    @Body() dto: EditMessageDto,
+  ) {
+    const message = await this.chatService.editMessage(chatId, messageId, user.id, dto.text);
+    const { chatId: cId, ...rest } = message;
+    return successResponse({ data: { ...rest, roomId: cId }, message: 'Message updated' });
+  }
+
+  @SwaggerDeleteMessage()
+  @Delete(':chatId/messages/:messageId')
+  async deleteMessage(
+    @Param('chatId') chatId: string,
+    @Param('messageId') messageId: string,
+    @CurrentUser() user: User,
+  ) {
+    await this.chatService.deleteMessage(chatId, messageId, user.id);
+    return successResponse({ data: null, message: 'Message deleted' });
   }
 
   @SwaggerMarkAsRead()
