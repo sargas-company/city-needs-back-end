@@ -1,4 +1,15 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { User } from '@prisma/client';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
 import { DbUserAuthGuard } from 'src/common/guards/db-user-auth.guard';
@@ -42,7 +53,12 @@ export class ChatController {
     @CurrentUser() user: User,
     @Body() dto: SendMessageDto,
   ) {
-    const message = await this.chatService.sendMessage(chatId, user.id, dto.text);
+    const message = await this.chatService.sendMessage(
+      chatId,
+      user.id,
+      dto.text,
+      dto.attachmentIds ?? [],
+    );
     const { chatId: _cid, ...rest } = message;
     return successResponse({ data: { ...rest, roomId: _cid }, message: 'Message sent' });
   }

@@ -1,15 +1,50 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { BusinessStatus, Chat, Message, NotificationType, Prisma, User, UserRole } from '@prisma/client';
+import {
+  BusinessStatus,
+  Chat,
+  FileType,
+  Message,
+  NotificationType,
+  Prisma,
+  User,
+  UserRole,
+} from '@prisma/client';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 
+import { MAX_ATTACHMENTS_PER_MESSAGE } from './chat.constants';
 import { ChatGateway } from './chat.gateway';
+import { AttachmentPayload, MessagePayload } from './chat.types';
+
+const ALLOWED_CHAT_ATTACHMENT_TYPES = new Set<FileType>([FileType.CHAT_IMAGE, FileType.CHAT_FILE]);
+
+const MESSAGE_ATTACHMENTS_INCLUDE = {
+  orderBy: { position: 'asc' as const },
+  select: {
+    id: true,
+    fileId: true,
+    position: true,
+    file: {
+      select: {
+        url: true,
+        type: true,
+        mimeType: true,
+        sizeBytes: true,
+        originalName: true,
+      },
+    },
+  },
+} as const;
+
+// Re-export for external consumers (e.g. tests, future modules)
+export type { AttachmentPayload, MessagePayload };
 
 @Injectable()
 export class ChatService {
@@ -21,7 +56,10 @@ export class ChatService {
     private readonly notificationsService: NotificationsService,
   ) {}
 
-  async createChat(currentUser: User, dto: { businessId?: string; targetUserId?: string }): Promise<Chat> {
+  async createChat(
+    currentUser: User,
+    dto: { businessId?: string; targetUserId?: string },
+  ): Promise<Chat> {
     let chatUserId: string;
     let chatBusinessId: string;
 
@@ -68,7 +106,9 @@ export class ChatService {
             throw new BadRequestException('Can only initiate chats with end users');
         }
 
-        const chat = await tx.chat.create({ data: { userId: chatUserId, businessId: chatBusinessId } });
+        const chat = await tx.chat.create({
+          data: { userId: chatUserId, businessId: chatBusinessId },
+        });
         const now = new Date();
 
         await tx.chatParticipant.createMany({
@@ -88,16 +128,30 @@ export class ChatService {
     }
   }
 
-  async sendMessage(chatId: string, senderId: string, text: string): Promise<Message & { status: 'sent' | 'read' }> {
-    const trimmed = text.trim();
+  async sendMessage(
+    chatId: string,
+    senderId: string,
+    text: string | undefined,
+    attachmentIds: string[] = [],
+  ): Promise<Message & { status: 'sent' | 'read' }> {
+    const trimmedText = text?.trim() ?? '';
+    const textValue = trimmedText.length > 0 ? trimmedText : null;
+    const hasText = textValue !== null;
+    const hasAttachments = attachmentIds.length > 0;
 
-    if (trimmed.length === 0) {
-      throw new BadRequestException('Message text cannot be empty');
+    if (!hasText && !hasAttachments) {
+      throw new BadRequestException('Message must contain text or at least one attachment');
     }
 
-    if (trimmed.length > 2000) {
+    if (textValue && textValue.length > 2000) {
       throw new BadRequestException('Message text cannot exceed 2000 characters');
     }
+
+    const preview = textValue
+      ? textValue.slice(0, 150)
+      : attachmentIds.length > 1
+        ? '📷 Photos'
+        : '📷 Photo';
 
     let message: Message;
     try {
@@ -110,11 +164,68 @@ export class ChatService {
           throw new ForbiddenException('You are not a participant of this chat');
         }
 
+        if (hasAttachments) {
+          if (attachmentIds.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+            throw new BadRequestException(
+              `Cannot attach more than ${MAX_ATTACHMENTS_PER_MESSAGE} files per message`,
+            );
+          }
+
+          if (new Set(attachmentIds).size !== attachmentIds.length) {
+            throw new BadRequestException('Duplicate attachment IDs are not allowed');
+          }
+
+          const files = await tx.file.findMany({
+            where: { id: { in: attachmentIds } },
+            select: { id: true, uploadedByUserId: true, type: true, chatId: true },
+          });
+
+          if (files.length !== attachmentIds.length) {
+            throw new NotFoundException('One or more attachments not found');
+          }
+
+          for (const file of files) {
+            if (file.uploadedByUserId !== senderId) {
+              throw new ForbiddenException('You can only attach files you uploaded');
+            }
+            if (!ALLOWED_CHAT_ATTACHMENT_TYPES.has(file.type)) {
+              throw new BadRequestException(`Unsupported attachment type: ${file.type}`);
+            }
+            if (file.chatId !== chatId) {
+              throw new ForbiddenException('Attachment does not belong to this chat');
+            }
+          }
+
+          const alreadyUsed = await tx.messageAttachment.findFirst({
+            where: { fileId: { in: attachmentIds } },
+            select: { id: true },
+          });
+
+          if (alreadyUsed) {
+            throw new ConflictException('Attachment already used in another message');
+          }
+        }
+
         const created = await tx.message.create({
-          data: { chatId, senderId, text: trimmed },
+          data: { chatId, senderId, text: textValue },
         });
 
-        const preview = trimmed.slice(0, 150);
+        if (hasAttachments) {
+          try {
+            await tx.messageAttachment.createMany({
+              data: attachmentIds.map((fileId, index) => ({
+                messageId: created.id,
+                fileId,
+                position: index,
+              })),
+            });
+          } catch (err) {
+            if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+              throw new ConflictException('Attachment already used in another message');
+            }
+            throw err;
+          }
+        }
 
         await tx.chat.update({
           where: { id: chatId },
@@ -131,11 +242,31 @@ export class ChatService {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
         throw new NotFoundException('Chat not found');
       }
+      // Handles deleteAttachment ↔ sendMessage race
+      // where the file disappears before MessageAttachment insert.
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+        throw new ConflictException('Attachment no longer exists or was already removed');
+      }
       throw error;
     }
 
+    // Attachments are loaded after transaction completion
+    // to build the WS/API payload in a single normalized format.
+    let loadedAttachments: Parameters<typeof this.serializeMessagePayload>[0]['attachments'] = [];
+    if (hasAttachments) {
+      loadedAttachments = await this.prisma.messageAttachment.findMany({
+        where: { messageId: message.id },
+        ...MESSAGE_ATTACHMENTS_INCLUDE,
+      });
+    }
+
+    const msgPayload = this.serializeMessagePayload(
+      { ...message, attachments: loadedAttachments },
+      'sent',
+    );
+
     try {
-      this.chatGateway.emitNewMessage(chatId, message);
+      this.chatGateway.emitNewMessage(chatId, msgPayload);
     } catch (error) {
       this.logger.error(`Failed to emit new_message for chat ${chatId}`, error);
     }
@@ -153,7 +284,8 @@ export class ChatService {
       ]);
 
       if (recipient && !this.chatGateway.isOnline(recipient.userId)) {
-        const preview = message.text.length > 100 ? `${message.text.slice(0, 100)}…` : message.text;
+        const rawText = message.text ?? '📷 Photo';
+        const preview = rawText.length > 100 ? `${rawText.slice(0, 100)}…` : rawText;
         await this.notificationsService.sendToUser({
           userId: recipient.userId,
           type: NotificationType.CHAT_MESSAGE,
@@ -175,7 +307,17 @@ export class ChatService {
     cursor?: { createdAt: string; id: string },
     limit = 20,
   ): Promise<{
-    data: (Message & { status: 'sent' | 'read' })[];
+    data: Array<{
+      id: string;
+      chatId: string;
+      senderId: string;
+      text: string | null;
+      isEdited: boolean;
+      isDeleted: boolean;
+      createdAt: Date;
+      status: 'sent' | 'read';
+      attachments: AttachmentPayload[];
+    }>;
     meta: {
       nextCursor: string | null;
       totalCount: number;
@@ -211,6 +353,7 @@ export class ChatService {
         },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take,
+        include: { attachments: MESSAGE_ATTACHMENTS_INCLUDE },
       }),
       this.prisma.message.count({ where: { chatId } }),
       this.prisma.chatParticipant.findFirst({
@@ -223,18 +366,18 @@ export class ChatService {
 
     const hasNextPage = messages.length === take;
     const oldest = messages[messages.length - 1];
-    const nextCursorRaw = hasNextPage && oldest
-      ? { createdAt: oldest.createdAt.toISOString(), id: oldest.id }
-      : null;
+    const nextCursorRaw =
+      hasNextPage && oldest ? { createdAt: oldest.createdAt.toISOString(), id: oldest.id } : null;
     const nextCursor = nextCursorRaw
       ? Buffer.from(JSON.stringify(nextCursorRaw)).toString('base64')
       : null;
 
     return {
-      data: messages.map((message) => ({
-        ...message,
-        status: (otherLastReadAt && otherLastReadAt >= message.createdAt ? 'read' : 'sent') as 'sent' | 'read',
-      })),
+      data: messages.map((message) => {
+        const status: 'sent' | 'read' =
+          otherLastReadAt && otherLastReadAt >= message.createdAt ? 'read' : 'sent';
+        return this.serializeMessagePayload(message, status);
+      }),
       meta: {
         nextCursor,
         totalCount,
@@ -290,10 +433,7 @@ export class ChatService {
     const [participants, totalCount] = await Promise.all([
       this.prisma.chatParticipant.findMany({
         where,
-        orderBy: [
-          { chat: { lastMessageAt: { sort: 'desc', nulls: 'last' } } },
-          { chatId: 'desc' },
-        ],
+        orderBy: [{ chat: { lastMessageAt: { sort: 'desc', nulls: 'last' } } }, { chatId: 'desc' }],
         take,
         include: {
           chat: {
@@ -310,7 +450,12 @@ export class ChatService {
     if (participants.length === 0) {
       return {
         data: [],
-        meta: { nextCursor: null, totalCount, totalPages: Math.ceil(totalCount / take) || 0, hasNextPage: false },
+        meta: {
+          nextCursor: null,
+          totalCount,
+          totalPages: Math.ceil(totalCount / take) || 0,
+          hasNextPage: false,
+        },
       };
     }
 
@@ -381,12 +526,14 @@ export class ChatService {
     const trimmed = text.trim();
 
     if (trimmed.length === 0) throw new BadRequestException('Message text cannot be empty');
-    if (trimmed.length > 2000) throw new BadRequestException('Message text cannot exceed 2000 characters');
+    if (trimmed.length > 2000)
+      throw new BadRequestException('Message text cannot exceed 2000 characters');
 
     const message = await this.prisma.message.findUnique({ where: { id: messageId } });
 
     if (!message || message.chatId !== chatId) throw new NotFoundException('Message not found');
-    if (message.senderId !== userId) throw new ForbiddenException('You can only edit your own messages');
+    if (message.senderId !== userId)
+      throw new ForbiddenException('You can only edit your own messages');
     if (message.isDeleted) throw new BadRequestException('Cannot edit a deleted message');
 
     const updated = await this.prisma.message.update({
@@ -407,7 +554,8 @@ export class ChatService {
     const message = await this.prisma.message.findUnique({ where: { id: messageId } });
 
     if (!message || message.chatId !== chatId) throw new NotFoundException('Message not found');
-    if (message.senderId !== userId) throw new ForbiddenException('You can only delete your own messages');
+    if (message.senderId !== userId)
+      throw new ForbiddenException('You can only delete your own messages');
     if (message.isDeleted) return;
 
     await this.prisma.message.update({
@@ -447,6 +595,8 @@ export class ChatService {
     });
 
     try {
+      // messages_read events are intentionally idempotent.
+      // Clients should safely handle duplicate read notifications.
       this.chatGateway.emitMessagesRead(chatId, userId);
     } catch (error) {
       this.logger.error(`Failed to emit messages_read for chat ${chatId}`, error);
@@ -479,5 +629,68 @@ export class ChatService {
       }
       throw error;
     }
+  }
+
+  private serializeMessagePayload(
+    message: {
+      id: string;
+      chatId: string;
+      senderId: string;
+      text: string | null;
+      isEdited: boolean;
+      isDeleted: boolean;
+      createdAt: Date;
+      attachments: Array<{
+        id: string;
+        fileId: string;
+        position: number;
+        file: {
+          url: string;
+          type: FileType;
+          mimeType: string | null;
+          sizeBytes: number | null;
+          originalName: string | null;
+        };
+      }>;
+    },
+    status: 'sent' | 'read',
+  ): MessagePayload {
+    return {
+      id: message.id,
+      chatId: message.chatId,
+      senderId: message.senderId,
+      text: message.text,
+      isEdited: message.isEdited,
+      isDeleted: message.isDeleted,
+      createdAt: message.createdAt,
+      status,
+      // Attachments remain stored after soft-delete.
+      // They are hidden from API responses but preserved for audit/recovery purposes.
+      attachments: message.isDeleted ? [] : message.attachments.map((a) => this.mapAttachment(a)),
+    };
+  }
+
+  private mapAttachment(attachment: {
+    id: string;
+    fileId: string;
+    position: number;
+    file: {
+      url: string;
+      type: FileType;
+      mimeType: string | null;
+      sizeBytes: number | null;
+      originalName: string | null;
+    };
+  }): AttachmentPayload {
+    return {
+      id: attachment.id,
+      fileId: attachment.fileId,
+      url: attachment.file.url,
+      type: attachment.file.type,
+      mimeType: attachment.file.mimeType,
+      sizeBytes: attachment.file.sizeBytes,
+      originalName: attachment.file.originalName,
+      position: attachment.position,
+    };
   }
 }

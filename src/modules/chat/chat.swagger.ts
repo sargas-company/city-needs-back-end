@@ -1,7 +1,10 @@
 import { applyDecorators } from '@nestjs/common';
 import {
+  ApiBadRequestResponse,
   ApiBearerAuth,
   ApiBody,
+  ApiConflictResponse,
+  ApiConsumes,
   ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
@@ -40,19 +43,27 @@ export function SwaggerSendMessage() {
   return applyDecorators(
     ApiTags('Chats'),
     ApiBearerAuth(),
-    ApiOperation({ summary: 'Send a message in a chat' }),
+    ApiOperation({ summary: 'Send a message in a chat. Requires text, attachmentIds, or both.' }),
     ApiParam({ name: 'id', description: 'Chat ID' }),
     ApiBody({
       schema: {
         type: 'object',
-        properties: { text: { type: 'string', minLength: 1, maxLength: 2000, example: 'Hello!' } },
-        required: ['text'],
+        properties: {
+          text: { type: 'string', maxLength: 2000, example: 'Hello!', nullable: true },
+          attachmentIds: {
+            type: 'array',
+            items: { type: 'string', format: 'uuid' },
+            maxItems: 10,
+            description: 'File IDs obtained from POST /uploads/chat',
+          },
+        },
       },
     }),
     ApiCreatedResponse({ description: 'Message sent' }),
     ApiUnauthorizedResponse({ description: 'Unauthorized' }),
-    ApiForbiddenResponse({ description: 'You are not a participant of this chat' }),
-    ApiNotFoundResponse({ description: 'Chat not found' }),
+    ApiForbiddenResponse({ description: 'Not a participant | attachment ownership violation' }),
+    ApiNotFoundResponse({ description: 'Chat not found | attachment not found' }),
+    ApiBadRequestResponse({ description: 'Empty message | duplicate attachments | unsupported attachment type | exceeds limit' }),
   );
 }
 
@@ -136,5 +147,43 @@ export function SwaggerMarkAsRead() {
     ApiOkResponse({ description: 'Messages marked as read' }),
     ApiUnauthorizedResponse({ description: 'Unauthorized' }),
     ApiForbiddenResponse({ description: 'You are not a participant of this chat' }),
+  );
+}
+
+export function SwaggerDeleteChatAttachment() {
+  return applyDecorators(
+    ApiTags('Chats'),
+    ApiBearerAuth(),
+    ApiOperation({ summary: 'Delete a temporary chat attachment before it is sent in a message' }),
+    ApiParam({ name: 'fileId', description: 'File ID returned from POST /uploads/chat' }),
+    ApiOkResponse({ description: 'Attachment deleted' }),
+    ApiUnauthorizedResponse({ description: 'Unauthorized' }),
+    ApiForbiddenResponse({ description: 'You can only delete your own uploads' }),
+    ApiNotFoundResponse({ description: 'Attachment not found' }),
+    ApiBadRequestResponse({ description: 'Invalid attachment type' }),
+    ApiConflictResponse({ description: 'Attachment already sent in a message' }),
+  );
+}
+
+export function SwaggerUploadChatAttachment() {
+  return applyDecorators(
+    ApiTags('Chats'),
+    ApiBearerAuth(),
+    ApiConsumes('multipart/form-data'),
+    ApiOperation({ summary: 'Upload a chat attachment image (returns fileId for use in sendMessage)' }),
+    ApiBody({
+      schema: {
+        type: 'object',
+        required: ['chatId', 'file'],
+        properties: {
+          chatId: { type: 'string', format: 'uuid', example: 'uuid' },
+          file: { type: 'string', format: 'binary' },
+        },
+      },
+    }),
+    ApiCreatedResponse({ description: 'Attachment uploaded. Returns fileId, url, mimeType, sizeBytes, originalName, type' }),
+    ApiUnauthorizedResponse({ description: 'Unauthorized' }),
+    ApiForbiddenResponse({ description: 'You are not a participant of this chat' }),
+    ApiBadRequestResponse({ description: 'file is required | unsupported type/extension | exceeds 15MB | invalid image' }),
   );
 }

@@ -44,6 +44,7 @@ model User {
   sentMessages                Message[]
   chats                       Chat[]
   needs                       Need[]
+  uploadedFiles               File[]            @relation("FileUploadedBy")
 
   @@map("users")
 }
@@ -292,25 +293,32 @@ model UserCategory {
 }
 
 model File {
-  id           String                @id @default(uuid())
-  url          String
-  storageKey   String?               @unique
-  type         FileType
-  mimeType     String?
-  sizeBytes    Int?
-  originalName String?
-  businessId   String?
-  createdAt    DateTime              @default(now())
-  updatedAt    DateTime              @updatedAt
-  userId       String?               @unique
-  verification BusinessVerification? @relation("VerificationFile")
-  logoBusiness Business?             @relation("BusinessLogo")
-  business     Business?             @relation("BusinessFiles", fields: [businessId], references: [id], onDelete: Cascade)
-  reel         Reel?                 @relation("ReelVideo")
-  sessionItems UploadSessionItem[]
-  userAvatar   User?                 @relation("UserAvatar", fields: [userId], references: [id], onDelete: Cascade)
-  businessVideo BusinessVideo? @relation("BusinessVideoFile")
+  id                String                @id @default(uuid())
+  url               String
+  storageKey        String?               @unique
+  type              FileType
+  mimeType          String?
+  sizeBytes         Int?
+  originalName      String?
+  businessId        String?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+  userId            String?               @unique
+  uploadedByUserId  String?
+  chatId            String?
+  verification      BusinessVerification? @relation("VerificationFile")
+  logoBusiness      Business?             @relation("BusinessLogo")
+  business          Business?             @relation("BusinessFiles", fields: [businessId], references: [id], onDelete: Cascade)
+  reel              Reel?                 @relation("ReelVideo")
+  sessionItems      UploadSessionItem[]
+  userAvatar        User?                 @relation("UserAvatar", fields: [userId], references: [id], onDelete: Cascade)
+  uploadedByUser    User?                 @relation("FileUploadedBy", fields: [uploadedByUserId], references: [id], onDelete: SetNull)
+  chat              Chat?                 @relation("ChatFiles", fields: [chatId], references: [id], onDelete: SetNull)
+  businessVideo     BusinessVideo?        @relation("BusinessVideoFile")
+  messageAttachments MessageAttachment[]
 
+  @@index([uploadedByUserId])
+  @@index([chatId])
   @@map("files")
 }
 
@@ -775,6 +783,10 @@ enum FileType {
   BUSINESS_VERIFICATION_DOCUMENT
   REEL_VIDEO
   BUSINESS_VIDEO
+  CHAT_IMAGE
+  CHAT_VIDEO
+  CHAT_FILE
+  CHAT_AUDIO
   OTHER
 }
 
@@ -1111,6 +1123,7 @@ model Chat {
   participants ChatParticipant[]
   messages     Message[]        @relation("ChatMessages")
   lastMessage  Message?         @relation("ChatLastMessage", fields: [lastMessageId], references: [id], onDelete: SetNull)
+  files        File[]           @relation("ChatFiles")
 
   @@unique([userId, businessId])
   @@index([userId])
@@ -1137,21 +1150,41 @@ model ChatParticipant {
 }
 
 model Message {
+  // Message IDs intentionally use cuid()
+  // to preserve stable lexicographic cursor pagination ordering.
   id        String   @id @default(cuid())
   chatId    String
   senderId  String
-  text      String @db.VarChar(2000)
+  text      String?  @db.VarChar(2000)
   isEdited  Boolean  @default(false)
   isDeleted Boolean  @default(false)
   createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  chat            Chat  @relation("ChatMessages", fields: [chatId], references: [id], onDelete: Cascade)
-  sender          User  @relation(fields: [senderId], references: [id], onDelete: Cascade)
-  referencedInChat Chat? @relation("ChatLastMessage")
+  chat             Chat               @relation("ChatMessages", fields: [chatId], references: [id], onDelete: Cascade)
+  sender           User               @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  referencedInChat Chat?              @relation("ChatLastMessage")
+  attachments      MessageAttachment[]
 
   @@index([chatId, createdAt, id])
   @@index([senderId])
   @@map("messages")
+}
+
+model MessageAttachment {
+  id        String   @id @default(uuid())
+  messageId String
+  fileId    String
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  file    File    @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, fileId])
+  @@unique([fileId])
+  @@index([messageId, position])
+  @@map("message_attachments")
 }
 
 // ==================== Gamification ====================

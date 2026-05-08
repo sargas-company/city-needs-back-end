@@ -14,6 +14,8 @@ import { Server, Socket } from 'socket.io';
 import { FirebaseService } from 'src/firebase/firebase.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 
+import { MessagePayload } from './chat.types';
+
 @WebSocketGateway({ cors: { origin: '*' } })
 export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
@@ -107,6 +109,10 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         client.emit('user_online', { userId: partnerId, isOnline: this.isOnline(partnerId) });
       }
 
+      // Auto-join all existing chat rooms so realtime events are delivered
+      // without requiring an explicit join_room call for each chat.
+      await client.join(chatIds);
+
       this.logger.debug(`Client connected: ${client.id} (userId=${user.id})`);
     } catch (err) {
       this.logger.error(`DB error during WS connection for client ${client.id}`, err);
@@ -136,14 +142,27 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   @SubscribeMessage('typing')
-  handleTyping(
+  async handleTyping(
     @ConnectedSocket() client: Socket,
     @MessageBody() payload: { roomId: string; isTyping: boolean },
-  ): void {
+  ): Promise<void> {
     const userId = client.data.userId as string | undefined;
-    if (!userId) return;
+    if (!userId) throw new WsException('Not authenticated');
 
     const { roomId, isTyping } = payload;
+
+    if (!roomId || typeof roomId !== 'string') {
+      throw new WsException('roomId is required');
+    }
+
+    const participant = await this.prisma.chatParticipant.findUnique({
+      where: { chatId_userId: { chatId: roomId, userId } },
+    });
+
+    if (!participant) {
+      throw new WsException('You are not a participant of this chat');
+    }
+
     client.to(roomId).emit('user_typing', { roomId, userId, isTyping });
   }
 
@@ -180,14 +199,14 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @SubscribeMessage('mark_read')
   async handleMarkRead(
     @ConnectedSocket() client: Socket,
-    @MessageBody() payload: { chatId: string },
+    @MessageBody() payload: { chatId: string; messageIds: string[] },
   ): Promise<void> {
     const userId = client.data.userId as string | undefined;
     if (!userId) {
       throw new WsException('Not authenticated');
     }
 
-    const { chatId } = payload;
+    const { chatId, messageIds } = payload;
 
     const participant = await this.prisma.chatParticipant.findUnique({
       where: { chatId_userId: { chatId, userId } },
@@ -197,29 +216,36 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       throw new WsException('You are not a participant of this chat');
     }
 
+    // Mirror HTTP markAsRead semantics: advance lastReadAt to the latest
+    // createdAt among the supplied messageIds (messages must belong to this chat).
+    const latest = await this.prisma.message.findFirst({
+      where: { id: { in: messageIds }, chatId },
+      select: { createdAt: true },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!latest) return;
+
+    if (participant.lastReadAt && participant.lastReadAt >= latest.createdAt) return;
+
     await this.prisma.chatParticipant.update({
       where: { chatId_userId: { chatId, userId } },
-      data: { lastReadAt: new Date() },
+      data: { lastReadAt: latest.createdAt },
     });
 
     this.emitMessagesRead(chatId, userId);
   }
 
-  emitNewMessage(chatId: string, message: Message): void {
+  emitNewMessage(chatId: string, payload: MessagePayload): void {
     this.server.to(chatId).emit('new_message', {
       roomId: chatId,
-      message: {
-        id: message.id,
-        roomId: message.chatId,
-        senderId: message.senderId,
-        text: message.text,
-        status: 'sent',
-        createdAt: message.createdAt.toISOString(),
-      },
+      message: { ...payload, createdAt: payload.createdAt.toISOString() },
     });
   }
 
   emitMessagesRead(chatId: string, userId: string): void {
+    // messages_read events are intentionally idempotent.
+    // Clients should safely handle duplicate read notifications.
     this.server.to(chatId).emit('messages_read', { roomId: chatId, userId });
   }
 
@@ -229,6 +255,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       messageId: message.id,
       text: message.text,
       isEdited: message.isEdited,
+      updatedAt: message.updatedAt.toISOString(),
     });
   }
 
