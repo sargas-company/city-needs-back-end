@@ -3,6 +3,7 @@ import { User } from '@prisma/client';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
 import { DbUserAuthGuard } from 'src/common/guards/db-user-auth.guard';
 import { successResponse } from 'src/common/utils/response.util';
+import { Throttle } from '@nestjs/throttler';
 
 import { ChatService } from './chat.service';
 import {
@@ -33,6 +34,7 @@ export class ChatController {
     return successResponse({ data, message: 'Chat created' });
   }
 
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @SwaggerSendMessage()
   @Post(':id/messages')
   async sendMessage(
