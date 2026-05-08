@@ -17,18 +17,22 @@ export function SwaggerCreateChat() {
   return applyDecorators(
     ApiTags('Chats'),
     ApiBearerAuth(),
-    ApiOperation({ summary: 'Create a chat with a business (END_USER only)' }),
+    ApiOperation({
+      summary: 'Create a chat. END_USER provides businessId; BUSINESS_OWNER provides targetUserId.',
+    }),
     ApiBody({
       schema: {
         type: 'object',
-        properties: { businessId: { type: 'string', format: 'uuid', example: 'uuid' } },
-        required: ['businessId'],
+        properties: {
+          businessId: { type: 'string', format: 'uuid', description: 'Required for END_USER' },
+          targetUserId: { type: 'string', format: 'uuid', description: 'Required for BUSINESS_OWNER' },
+        },
       },
     }),
     ApiCreatedResponse({ description: 'Chat created or existing chat returned' }),
     ApiUnauthorizedResponse({ description: 'Unauthorized' }),
-    ApiForbiddenResponse({ description: 'Only end users can create chats' }),
-    ApiNotFoundResponse({ description: 'Business not found' }),
+    ApiForbiddenResponse({ description: 'Only end users and business owners can create chats' }),
+    ApiNotFoundResponse({ description: 'Business or user not found' }),
   );
 }
 
@@ -71,7 +75,9 @@ export function SwaggerGetChats() {
   return applyDecorators(
     ApiTags('Chats'),
     ApiBearerAuth(),
-    ApiOperation({ summary: 'Get all chats for the current user' }),
+    ApiOperation({ summary: 'Get chats for the current user (cursor pagination)' }),
+    ApiQuery({ name: 'cursor', required: false, description: 'Base64-encoded cursor from previous page meta.nextCursor' }),
+    ApiQuery({ name: 'limit', required: false, description: 'Number of chats per page (1–50, default 20)' }),
     ApiOkResponse({ description: 'Chats retrieved' }),
     ApiUnauthorizedResponse({ description: 'Unauthorized' }),
   );

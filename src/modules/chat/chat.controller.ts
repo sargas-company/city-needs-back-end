@@ -16,6 +16,7 @@ import {
 } from './chat.swagger';
 import { CreateChatDto } from './dto/create-chat.dto';
 import { EditMessageDto } from './dto/edit-message.dto';
+import { GetChatsQueryDto } from './dto/get-chats-query.dto';
 import { GetMessagesQueryDto } from './dto/get-messages-query.dto';
 import { MarkAsReadDto } from './dto/mark-as-read.dto';
 import { SendMessageDto } from './dto/send-message.dto';
@@ -28,7 +29,7 @@ export class ChatController {
   @SwaggerCreateChat()
   @Post()
   async createChat(@CurrentUser() user: User, @Body() dto: CreateChatDto) {
-    const data = await this.chatService.createChat(user.id, dto.businessId);
+    const data = await this.chatService.createChat(user, dto);
     return successResponse({ data, message: 'Chat created' });
   }
 
@@ -72,8 +73,20 @@ export class ChatController {
 
   @SwaggerGetChats()
   @Get()
-  async getChats(@CurrentUser() user: User) {
-    const result = await this.chatService.getChats(user.id);
+  async getChats(@CurrentUser() user: User, @Query() query: GetChatsQueryDto) {
+    let cursor: { lastMessageAt: string | null; id: string } | undefined;
+    if (query.cursor) {
+      try {
+        cursor = JSON.parse(Buffer.from(query.cursor, 'base64').toString('utf-8')) as {
+          lastMessageAt: string | null;
+          id: string;
+        };
+      } catch {
+        throw new BadRequestException('Invalid cursor');
+      }
+    }
+
+    const result = await this.chatService.getChats(user.id, cursor, query.limit);
     return successResponse(result);
   }
 

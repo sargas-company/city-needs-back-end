@@ -5,7 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { BusinessStatus, Chat, Message, Prisma, UserRole } from '@prisma/client';
+import { BusinessStatus, Chat, Message, Prisma, User, UserRole } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 import { ChatGateway } from './chat.gateway';
@@ -19,35 +19,59 @@ export class ChatService {
     private readonly chatGateway: ChatGateway,
   ) {}
 
-  async createChat(userId: string, businessId: string): Promise<Chat> {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { id: true, role: true },
-    });
+  async createChat(currentUser: User, dto: { businessId?: string; targetUserId?: string }): Promise<Chat> {
+    let chatUserId: string;
+    let chatBusinessId: string;
 
-    if (!user || user.role !== UserRole.END_USER) {
-      throw new ForbiddenException('Only end users can create chats');
+    if (currentUser.role === UserRole.END_USER) {
+      if (!dto.businessId) throw new BadRequestException('businessId is required');
+      chatUserId = currentUser.id;
+      chatBusinessId = dto.businessId;
+    } else if (currentUser.role === UserRole.BUSINESS_OWNER) {
+      if (!dto.targetUserId) throw new BadRequestException('targetUserId is required');
+      const ownedBusiness = await this.prisma.business.findUnique({
+        where: { ownerUserId: currentUser.id },
+        select: { id: true, status: true },
+      });
+      if (!ownedBusiness) throw new NotFoundException('Business not found');
+      if (ownedBusiness.status !== BusinessStatus.ACTIVE)
+        throw new BadRequestException('Business is not active');
+      chatUserId = dto.targetUserId;
+      chatBusinessId = ownedBusiness.id;
+    } else {
+      throw new ForbiddenException('Only end users and business owners can create chats');
     }
 
     try {
       return await this.prisma.$transaction(async (tx) => {
         const business = await tx.business.findUnique({
-          where: { id: businessId },
+          where: { id: chatBusinessId },
           select: { id: true, ownerUserId: true, status: true },
         });
 
         if (!business) throw new NotFoundException('Business not found');
-        if (business.status !== BusinessStatus.ACTIVE)
-          throw new BadRequestException('Business is not active');
-        if (userId === business.ownerUserId)
-          throw new BadRequestException('Cannot create chat with your own business');
 
-        const chat = await tx.chat.create({ data: { userId, businessId } });
+        if (currentUser.role === UserRole.END_USER) {
+          if (business.status !== BusinessStatus.ACTIVE)
+            throw new BadRequestException('Business is not active');
+          if (chatUserId === business.ownerUserId)
+            throw new BadRequestException('Cannot create chat with your own business');
+        } else {
+          const targetUser = await tx.user.findUnique({
+            where: { id: chatUserId },
+            select: { id: true, role: true },
+          });
+          if (!targetUser) throw new NotFoundException('User not found');
+          if (targetUser.role !== UserRole.END_USER)
+            throw new BadRequestException('Can only initiate chats with end users');
+        }
+
+        const chat = await tx.chat.create({ data: { userId: chatUserId, businessId: chatBusinessId } });
         const now = new Date();
 
         await tx.chatParticipant.createMany({
           data: [
-            { chatId: chat.id, userId, lastReadAt: now },
+            { chatId: chat.id, userId: chatUserId, lastReadAt: now },
             { chatId: chat.id, userId: business.ownerUserId, lastReadAt: now },
           ],
         });
@@ -56,7 +80,7 @@ export class ChatService {
       });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        return this.recoverExistingChat(userId, businessId);
+        return this.recoverExistingChat(chatUserId, chatBusinessId);
       }
       throw error;
     }
@@ -192,7 +216,11 @@ export class ChatService {
     };
   }
 
-  async getChats(userId: string): Promise<{
+  async getChats(
+    userId: string,
+    cursor?: { lastMessageAt: string | null; id: string },
+    limit = 20,
+  ): Promise<{
     data: {
       id: string;
       participantId: string;
@@ -209,43 +237,83 @@ export class ChatService {
       updatedAt: string;
     }[];
     meta: {
-      nextCursor: null;
+      nextCursor: string | null;
       totalCount: number;
       totalPages: number;
       hasNextPage: boolean;
     };
   }> {
-    const participants = await this.prisma.chatParticipant.findMany({
-      where: { userId },
-      orderBy: { chat: { lastMessageAt: { sort: 'desc', nulls: 'last' } } },
-      include: {
-        chat: {
-          include: {
-            business: { select: { id: true, name: true, logoId: true, ownerUserId: true } },
-            user: { select: { id: true, username: true, role: true } },
-          },
-        },
-      },
-    });
+    const take = Math.min(Math.max(limit, 1), 50);
+    const cursorDate = cursor?.lastMessageAt ? new Date(cursor.lastMessageAt) : null;
 
-    if (participants.length === 0) {
-      return { data: [], meta: { nextCursor: null, totalCount: 0, totalPages: 0, hasNextPage: false } };
+    const where: Prisma.ChatParticipantWhereInput = { userId };
+    if (cursor) {
+      if (cursorDate) {
+        where.OR = [
+          { chat: { lastMessageAt: { lt: cursorDate } } },
+          { chat: { lastMessageAt: cursorDate, id: { lt: cursor.id } } },
+          { chat: { lastMessageAt: null } },
+        ];
+      } else {
+        where.chat = { lastMessageAt: null, id: { lt: cursor.id } };
+      }
     }
 
-    const unreadRows = await this.prisma.$queryRaw<{ chatId: string; unreadCount: number }[]>`
-      SELECT
-        cp."chatId",
-        COUNT(m.id)::int AS "unreadCount"
-      FROM chat_participants cp
-      LEFT JOIN messages m
-        ON m."chatId" = cp."chatId"
-        AND m."senderId" != cp."userId"
-        AND (cp."lastReadAt" IS NULL OR m."createdAt" > cp."lastReadAt")
-      WHERE cp."userId" = ${userId}
-      GROUP BY cp."chatId"
-    `;
+    const [participants, totalCount] = await Promise.all([
+      this.prisma.chatParticipant.findMany({
+        where,
+        orderBy: [
+          { chat: { lastMessageAt: { sort: 'desc', nulls: 'last' } } },
+          { chatId: 'desc' },
+        ],
+        take,
+        include: {
+          chat: {
+            include: {
+              business: { select: { id: true, name: true, logoId: true, ownerUserId: true } },
+              user: { select: { id: true, username: true, role: true } },
+            },
+          },
+        },
+      }),
+      this.prisma.chatParticipant.count({ where: { userId } }),
+    ]);
+
+    if (participants.length === 0) {
+      return {
+        data: [],
+        meta: { nextCursor: null, totalCount, totalPages: Math.ceil(totalCount / take) || 0, hasNextPage: false },
+      };
+    }
+
+    const chatIds = participants.map((p) => p.chatId);
+    const unreadRows = await this.prisma.$queryRaw<{ chatId: string; unreadCount: number }[]>(
+      Prisma.sql`
+        SELECT
+          cp."chatId",
+          COUNT(m.id)::int AS "unreadCount"
+        FROM chat_participants cp
+        LEFT JOIN messages m
+          ON m."chatId" = cp."chatId"
+          AND m."senderId" != cp."userId"
+          AND (cp."lastReadAt" IS NULL OR m."createdAt" > cp."lastReadAt")
+        WHERE cp."userId" = ${userId}
+          AND cp."chatId" IN (${Prisma.join(chatIds)})
+        GROUP BY cp."chatId"
+      `,
+    );
 
     const unreadMap = new Map(unreadRows.map((r) => [r.chatId, r.unreadCount]));
+
+    const hasNextPage = participants.length === take;
+    const last = participants[participants.length - 1];
+    const nextCursorRaw =
+      hasNextPage && last
+        ? { lastMessageAt: last.chat.lastMessageAt?.toISOString() ?? null, id: last.chat.id }
+        : null;
+    const nextCursor = nextCursorRaw
+      ? Buffer.from(JSON.stringify(nextCursorRaw)).toString('base64')
+      : null;
 
     const data = participants.map(({ chat }) => ({
       id: chat.id,
@@ -268,10 +336,10 @@ export class ChatService {
     return {
       data,
       meta: {
-        nextCursor: null,
-        totalCount: data.length,
-        totalPages: 1,
-        hasNextPage: false,
+        nextCursor,
+        totalCount,
+        totalPages: Math.ceil(totalCount / take),
+        hasNextPage,
       },
     };
   }

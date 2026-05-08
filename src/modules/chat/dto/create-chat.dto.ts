@@ -1,6 +1,11 @@
-import { IsUUID } from 'class-validator';
+import { IsOptional, IsUUID } from 'class-validator';
 
 export class CreateChatDto {
+  @IsOptional()
   @IsUUID()
-  businessId!: string;
+  businessId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  targetUserId?: string;
 }
