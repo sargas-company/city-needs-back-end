@@ -856,6 +856,7 @@ enum NotificationType {
   NEED_CREATED_NEARBY
   OFFER_CREATED
   OFFER_ACCEPTED
+  CHAT_MESSAGE
 }
 
 enum ReelStatus {

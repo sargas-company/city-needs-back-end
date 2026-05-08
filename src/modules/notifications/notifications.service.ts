@@ -11,6 +11,8 @@ interface SendToUserOptions {
   userId: string;
   type: NotificationType;
   data?: Record<string, string>;
+  title?: string;
+  body?: string;
 }
 
 interface SendNeedCreatedOptions {
@@ -96,7 +98,8 @@ export class NotificationsService {
       return;
     }
 
-    const { title, body } = template;
+    const title = options.title ?? template.title;
+    const body = options.body ?? template.body;
 
     try {
       await this.prisma.notification.create({

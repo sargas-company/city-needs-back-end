@@ -37,4 +37,8 @@ export const NOTIFICATION_TEMPLATES: Record<NotificationType, { title: string; b
     title: 'Offer accepted',
     body: 'Your offer has been accepted',
   },
+  CHAT_MESSAGE: {
+    title: 'New message',
+    body: 'You have a new message',
+  },
 };

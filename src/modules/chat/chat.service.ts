@@ -5,7 +5,8 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { BusinessStatus, Chat, Message, Prisma, User, UserRole } from '@prisma/client';
+import { BusinessStatus, Chat, Message, NotificationType, Prisma, User, UserRole } from '@prisma/client';
+import { NotificationsService } from 'src/modules/notifications/notifications.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 import { ChatGateway } from './chat.gateway';
@@ -17,6 +18,7 @@ export class ChatService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly chatGateway: ChatGateway,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   async createChat(currentUser: User, dto: { businessId?: string; targetUserId?: string }): Promise<Chat> {
@@ -136,6 +138,32 @@ export class ChatService {
       this.chatGateway.emitNewMessage(chatId, message);
     } catch (error) {
       this.logger.error(`Failed to emit new_message for chat ${chatId}`, error);
+    }
+
+    try {
+      const [recipient, sender] = await Promise.all([
+        this.prisma.chatParticipant.findFirst({
+          where: { chatId, userId: { not: senderId } },
+          select: { userId: true },
+        }),
+        this.prisma.user.findUnique({
+          where: { id: senderId },
+          select: { username: true },
+        }),
+      ]);
+
+      if (recipient && !this.chatGateway.isOnline(recipient.userId)) {
+        const preview = message.text.length > 100 ? `${message.text.slice(0, 100)}…` : message.text;
+        await this.notificationsService.sendToUser({
+          userId: recipient.userId,
+          type: NotificationType.CHAT_MESSAGE,
+          title: sender?.username ?? 'New message',
+          body: preview,
+          data: { chatId, messageId: message.id },
+        });
+      }
+    } catch (error) {
+      this.logger.error(`Failed to send push notification for chat ${chatId}`, error);
     }
 
     return { ...message, status: 'sent' as const };
