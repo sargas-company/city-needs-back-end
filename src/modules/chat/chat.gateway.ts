@@ -84,6 +84,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const chatIds = chatRows.map((r) => r.chatId);
     client.data.chatIds = chatIds;
 
+    await Promise.all(chatIds.map((id) => client.join(id)));
+
     if (!this.onlineUsers.has(user.id)) {
       this.onlineUsers.set(user.id, new Set());
     }
