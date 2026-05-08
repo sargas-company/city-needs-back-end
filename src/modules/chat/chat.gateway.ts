@@ -53,60 +53,66 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return;
     }
 
-    const user = await this.prisma.user.findUnique({
-      where: { authExternalId: uid },
-      select: { id: true },
-    });
+    try {
+      const user = await this.prisma.user.findUnique({
+        where: { authExternalId: uid },
+        select: { id: true },
+      });
 
-    if (!user) {
-      client.emit('error', { message: 'User not found' });
-      client.disconnect(true);
-      return;
-    }
+      if (!user) {
+        client.emit('error', { message: 'User not found' });
+        client.disconnect(true);
+        return;
+      }
 
-    client.data.userId = user.id;
+      client.data.userId = user.id;
 
-    const chatRows = await this.prisma.chatParticipant.findMany({
-      where: { userId: user.id },
-      select: {
-        chatId: true,
-        chat: {
-          select: {
-            participants: {
-              where: { userId: { not: user.id } },
-              select: { userId: true },
+      const chatRows = await this.prisma.chatParticipant.findMany({
+        where: { userId: user.id },
+        select: {
+          chatId: true,
+          chat: {
+            select: {
+              participants: {
+                where: { userId: { not: user.id } },
+                select: { userId: true },
+              },
             },
           },
         },
-      },
-    });
+      });
 
-    const chatIds = chatRows.map((r) => r.chatId);
-    client.data.chatIds = chatIds;
+      const chatIds = chatRows.map((r) => r.chatId);
+      client.data.chatIds = chatIds;
 
-    await Promise.all(chatIds.map((id) => client.join(id)));
+      await Promise.all(chatIds.map((id) => client.join(id)));
 
-    if (!this.onlineUsers.has(user.id)) {
-      this.onlineUsers.set(user.id, new Set());
-    }
-    this.onlineUsers.get(user.id)!.add(client.id);
-
-    for (const chatId of chatIds) {
-      this.server.to(chatId).emit('user_online', { userId: user.id, isOnline: true });
-    }
-
-    const partnerIds = new Set<string>();
-    for (const row of chatRows) {
-      for (const p of row.chat.participants) {
-        partnerIds.add(p.userId);
+      if (!this.onlineUsers.has(user.id)) {
+        this.onlineUsers.set(user.id, new Set());
       }
-    }
+      this.onlineUsers.get(user.id)!.add(client.id);
 
-    for (const partnerId of partnerIds) {
-      client.emit('user_online', { userId: partnerId, isOnline: this.isOnline(partnerId) });
-    }
+      for (const chatId of chatIds) {
+        this.server.to(chatId).emit('user_online', { userId: user.id, isOnline: true });
+      }
 
-    this.logger.debug(`Client connected: ${client.id} (userId=${user.id})`);
+      const partnerIds = new Set<string>();
+      for (const row of chatRows) {
+        for (const p of row.chat.participants) {
+          partnerIds.add(p.userId);
+        }
+      }
+
+      for (const partnerId of partnerIds) {
+        client.emit('user_online', { userId: partnerId, isOnline: this.isOnline(partnerId) });
+      }
+
+      this.logger.debug(`Client connected: ${client.id} (userId=${user.id})`);
+    } catch (err) {
+      this.logger.error(`DB error during WS connection for client ${client.id}`, err);
+      client.emit('error', { message: 'Internal server error' });
+      client.disconnect(true);
+    }
   }
 
   handleDisconnect(client: Socket): void {
