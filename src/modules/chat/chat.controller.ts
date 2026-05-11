@@ -104,7 +104,7 @@ export class ChatController {
       }
     }
 
-    const result = await this.chatService.getChats(user.id, cursor, query.limit);
+    const result = await this.chatService.getChats(user, cursor, query.limit);
     return successResponse(result);
   }
 

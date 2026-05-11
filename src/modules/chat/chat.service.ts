@@ -388,7 +388,7 @@ export class ChatService {
   }
 
   async getChats(
-    userId: string,
+    currentUser: User,
     cursor?: { lastMessageAt: string | null; id: string },
     limit = 20,
   ): Promise<{
@@ -396,7 +396,7 @@ export class ChatService {
       id: string;
       participantId: string;
       participantName: string | null;
-      participantAvatar: null;
+      participantAvatar: string | null;
       participantRole: UserRole | null;
       businessId: string;
       businessName: string;
@@ -414,6 +414,7 @@ export class ChatService {
       hasNextPage: boolean;
     };
   }> {
+    const userId = currentUser.id;
     const take = Math.min(Math.max(limit, 1), 50);
     const cursorDate = cursor?.lastMessageAt ? new Date(cursor.lastMessageAt) : null;
 
@@ -438,8 +439,22 @@ export class ChatService {
         include: {
           chat: {
             include: {
-              business: { select: { id: true, name: true, logoId: true, ownerUserId: true } },
-              user: { select: { id: true, username: true, role: true } },
+              business: {
+                select: {
+                  id: true,
+                  name: true,
+                  ownerUserId: true,
+                  logo: { select: { url: true } },
+                },
+              },
+              user: {
+                select: {
+                  id: true,
+                  username: true,
+                  role: true,
+                  avatar: { select: { url: true } },
+                },
+              },
             },
           },
         },
@@ -488,11 +503,15 @@ export class ChatService {
       ? Buffer.from(JSON.stringify(nextCursorRaw)).toString('base64')
       : null;
 
+    const isEndUser = currentUser.role === UserRole.END_USER;
+
     const data = participants.map(({ chat }) => ({
       id: chat.id,
       participantId: chat.user.id,
-      participantName: chat.user.username,
-      participantAvatar: null,
+      participantName: isEndUser ? chat.business.name : (chat.user.username ?? null),
+      participantAvatar: isEndUser
+        ? (chat.business.logo?.url ?? null)
+        : (chat.user.avatar?.url ?? null),
       participantRole: chat.user.role,
       businessId: chat.business.id,
       businessName: chat.business.name,

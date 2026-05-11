@@ -4,6 +4,7 @@ import { BusinessStatus, Prisma, User, UserRole } from '@prisma/client';
 
 import { ChatGateway } from '../../src/modules/chat/chat.gateway';
 import { ChatService } from '../../src/modules/chat/chat.service';
+import { NotificationsService } from '../../src/modules/notifications/notifications.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
 
 const makePrismaError = (code: string) =>
@@ -71,6 +72,7 @@ describe('ChatService', () => {
         ChatService,
         { provide: PrismaService, useValue: prisma },
         { provide: ChatGateway, useValue: chatGateway },
+        { provide: NotificationsService, useValue: { sendToUser: jest.fn() } },
       ],
     }).compile();
 
@@ -587,6 +589,9 @@ describe('ChatService', () => {
   // ── getChats ──────────────────────────────────────────────
 
   describe('getChats', () => {
+    const currentEndUser = { id: userId, role: UserRole.END_USER } as User;
+    const currentBusinessOwner = { id: ownerId, role: UserRole.BUSINESS_OWNER } as User;
+
     const makeParticipant = (overrides: Partial<{ lastMessageAt: Date | null; lastMessageText: string | null }> = {}) => ({
       chatId,
       chat: {
@@ -595,8 +600,8 @@ describe('ChatService', () => {
         lastMessageAt: overrides.lastMessageAt !== undefined ? overrides.lastMessageAt : new Date('2024-06-01T10:00:00Z'),
         createdAt: new Date('2024-01-01'),
         updatedAt: new Date('2024-06-01'),
-        business: { id: businessId, name: 'Acme', logoId: null, ownerUserId: ownerId },
-        user: { id: userId, username: 'john', role: UserRole.END_USER },
+        business: { id: businessId, name: 'Acme', ownerUserId: ownerId, logo: null },
+        user: { id: userId, username: 'john', role: UserRole.END_USER, avatar: null },
       },
     });
 
@@ -604,26 +609,27 @@ describe('ChatService', () => {
       prisma.chatParticipant.findMany.mockResolvedValue([]);
       prisma.chatParticipant.count.mockResolvedValue(0);
 
-      const result = await service.getChats(userId);
+      const result = await service.getChats(currentEndUser);
 
       expect(result.data).toEqual([]);
       expect(result.meta.hasNextPage).toBe(false);
       expect(prisma.$queryRaw).not.toHaveBeenCalled();
     });
 
-    it('should return mapped chats with unread counts', async () => {
+    it('should return mapped chats with unread counts (END_USER sees business name/logo)', async () => {
       const lastMessageAt = new Date('2024-06-01T10:00:00Z');
       prisma.chatParticipant.findMany.mockResolvedValue([makeParticipant({ lastMessageAt })]);
       prisma.chatParticipant.count.mockResolvedValue(1);
       prisma.$queryRaw.mockResolvedValue([{ chatId, unreadCount: 3 }]);
 
-      const result = await service.getChats(userId);
+      const result = await service.getChats(currentEndUser);
 
       expect(result.data).toHaveLength(1);
       expect(result.data[0]).toMatchObject({
         id: chatId,
         participantId: userId,
-        participantName: 'john',
+        participantName: 'Acme',
+        participantAvatar: null,
         businessId,
         businessName: 'Acme',
         lastMessage: 'Hey',
@@ -633,12 +639,23 @@ describe('ChatService', () => {
       });
     });
 
+    it('should return user name/avatar for BUSINESS_OWNER', async () => {
+      prisma.chatParticipant.findMany.mockResolvedValue([makeParticipant()]);
+      prisma.chatParticipant.count.mockResolvedValue(1);
+      prisma.$queryRaw.mockResolvedValue([{ chatId, unreadCount: 0 }]);
+
+      const result = await service.getChats(currentBusinessOwner);
+
+      expect(result.data[0].participantName).toBe('john');
+      expect(result.data[0].participantAvatar).toBeNull();
+    });
+
     it('should default unreadCount to 0 for chats missing from $queryRaw result', async () => {
       prisma.chatParticipant.findMany.mockResolvedValue([makeParticipant()]);
       prisma.chatParticipant.count.mockResolvedValue(1);
       prisma.$queryRaw.mockResolvedValue([]);
 
-      const result = await service.getChats(userId);
+      const result = await service.getChats(currentEndUser);
 
       expect(result.data[0].unreadCount).toBe(0);
     });
@@ -648,7 +665,7 @@ describe('ChatService', () => {
       prisma.chatParticipant.count.mockResolvedValue(1);
       prisma.$queryRaw.mockResolvedValue([{ chatId, unreadCount: 0 }]);
 
-      const result = await service.getChats(userId);
+      const result = await service.getChats(currentEndUser);
 
       expect(result.data[0].lastMessageTime).toBeNull();
     });
@@ -658,7 +675,7 @@ describe('ChatService', () => {
       prisma.chatParticipant.count.mockResolvedValue(5);
       prisma.$queryRaw.mockResolvedValue([]);
 
-      const result = await service.getChats(userId, undefined, 20);
+      const result = await service.getChats(currentEndUser, undefined, 20);
 
       expect(result.meta.totalCount).toBe(5);
       expect(result.meta.hasNextPage).toBe(false);
