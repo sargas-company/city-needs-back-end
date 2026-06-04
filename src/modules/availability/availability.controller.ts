@@ -4,6 +4,7 @@ import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger'
 import { DbUserAuthGuard } from 'src/common/guards/db-user-auth.guard';
 
 import { AvailabilityService } from './availability.service';
+import { Public } from '../../common/decorators/public.decorator';
 
 @ApiTags('Availability')
 @ApiBearerAuth()
@@ -13,6 +14,7 @@ export class AvailabilityController {
   constructor(private readonly availabilityService: AvailabilityService) {}
 
   @Get()
+  @Public()
   @ApiOperation({
     summary: 'Get available booking slots for business and services',
   })

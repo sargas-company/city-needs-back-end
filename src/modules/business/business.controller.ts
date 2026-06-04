@@ -47,6 +47,7 @@ import {
 } from './dto/submit-verification.dto';
 import { UpdateBusinessLogoDto } from './dto/update-business-logo.dto';
 import { UpdateBusinessProfileDto } from './dto/update-business-profile.dto';
+import { Public } from '../../common/decorators/public.decorator';
 import { GetBusinessBookingsQueryDto } from '../booking/dto/get-business-bookings-query.dto';
 import { VerificationFilesService } from '../verification-files/verification-files.service';
 
@@ -219,6 +220,7 @@ export class BusinessController {
   }
 
   @Get(':id')
+  @Public()
   @SwaggerGetBusinessById()
   async getBusinessById(@Param('id') id: string) {
     const result = await this.businessService.getActiveBusinessById(id);

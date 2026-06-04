@@ -6,6 +6,7 @@ import { DbUserAuthGuard } from 'src/common/guards/db-user-auth.guard';
 import { BusinessHoursService } from './business-hours.service';
 import { BusinessHoursDayDto } from './dto/business-hours.dto';
 import { UpdateBusinessHoursDto } from './dto/update-business-hours.dto';
+import { Public } from '../../common/decorators/public.decorator';
 
 @ApiTags('BusinessHours')
 @SkipBusinessVerification()
@@ -32,6 +33,7 @@ export class BusinessHoursController {
   }
 
   @Get(':id/hours')
+  @Public()
   @ApiOkResponse({ type: BusinessHoursDayDto, isArray: true })
   async getBusinessHours(@Param('id') businessId: string): Promise<BusinessHoursDayDto[]> {
     return this.businessHoursService.getBusinessHours(businessId);

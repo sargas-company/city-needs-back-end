@@ -14,6 +14,7 @@ import {
   SwaggerGetBusinessReviews,
   SwaggerUpdateReview,
 } from './review.swagger';
+import { Public } from '../../common/decorators/public.decorator';
 
 @UseGuards(DbUserAuthGuard)
 @Controller('reviews')
@@ -59,6 +60,7 @@ export class ReviewController {
   }
 
   @Get('business/:id')
+  @Public()
   @SwaggerGetBusinessReviews()
   async getBusinessReviews(
     @Param('id') businessId: string,
