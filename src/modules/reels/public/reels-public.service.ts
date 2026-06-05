@@ -15,7 +15,8 @@ type ReelCursor = {
 export class ReelsPublicService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async getReelById(reelId: string, currentUserId: string) {
+  async getReelById(reelId: string, currentUserId: string | null) {
+    // if reelId null, just skip fetching likes, saves, and followers and return false
     const reel = await this.prisma.reel.findUnique({
       where: {
         id: reelId,
@@ -26,16 +27,18 @@ export class ReelsPublicService {
         video: {
           select: { url: true },
         },
-        likes: {
-          where: { userId: currentUserId },
-          select: { id: true },
-          take: 1,
-        },
-        saves: {
-          where: { userId: currentUserId },
-          select: { id: true },
-          take: 1,
-        },
+        ...(currentUserId && {
+          likes: {
+            where: { userId: currentUserId },
+            select: { id: true },
+            take: 1,
+          },
+          saves: {
+            where: { userId: currentUserId },
+            select: { id: true },
+            take: 1,
+          },
+        }),
         business: {
           select: {
             id: true,
@@ -64,11 +67,13 @@ export class ReelsPublicService {
             _count: {
               select: { followers: true },
             },
-            followers: {
-              where: { userId: currentUserId },
-              select: { id: true },
-              take: 1,
-            },
+            ...(currentUserId && {
+              followers: {
+                where: { userId: currentUserId },
+                select: { id: true },
+                take: 1,
+              },
+            }),
           },
         },
       },
@@ -85,8 +90,8 @@ export class ReelsPublicService {
       createdAt: reel.createdAt,
       likesCount: reel.likesCount,
       savesCount: reel.savesCount,
-      likedByCurrentUser: reel.likes.length > 0,
-      savedByCurrentUser: reel.saves.length > 0,
+      likedByCurrentUser: currentUserId && reel.likes?.length > 0,
+      savedByCurrentUser: currentUserId && reel.saves?.length > 0,
       business: {
         id: reel.business.id,
         name: reel.business.name,
@@ -101,12 +106,12 @@ export class ReelsPublicService {
         logoUrl: reel.business.logo?.url ?? null,
         address: reel.business.address,
         followersCount: reel.business._count.followers,
-        followedBusiness: reel.business.followers.length > 0,
+        followedBusiness: currentUserId && reel.business.followers?.length > 0,
       },
     };
   }
 
-  async getReels(query: GetReelsQueryDto, currentUserId: string) {
+  async getReels(query: GetReelsQueryDto, currentUserId: string | null) {
     const limit = query.limit ?? 10;
     const cursor = query.cursor ? this.decodeCursor(query.cursor) : null;
 
@@ -131,7 +136,7 @@ export class ReelsPublicService {
         ],
       }),
     };
-
+    // if reelId null, just skip fetching likes, saves, and followers and return false
     const reels = await this.prisma.reel.findMany({
       where,
       take: limit + 1,
@@ -142,16 +147,18 @@ export class ReelsPublicService {
             url: true,
           },
         },
-        likes: {
-          where: { userId: currentUserId },
-          select: { id: true },
-          take: 1,
-        },
-        saves: {
-          where: { userId: currentUserId },
-          select: { id: true },
-          take: 1,
-        },
+        ...(currentUserId && {
+          likes: {
+            where: { userId: currentUserId },
+            select: { id: true },
+            take: 1,
+          },
+          saves: {
+            where: { userId: currentUserId },
+            select: { id: true },
+            take: 1,
+          },
+        }),
         business: {
           select: {
             id: true,
@@ -182,11 +189,13 @@ export class ReelsPublicService {
             _count: {
               select: { followers: true },
             },
-            followers: {
-              where: { userId: currentUserId },
-              select: { id: true },
-              take: 1,
-            },
+            ...(currentUserId && {
+              followers: {
+                where: { userId: currentUserId },
+                select: { id: true },
+                take: 1,
+              },
+            }),
           },
         },
       },
@@ -210,8 +219,8 @@ export class ReelsPublicService {
         createdAt: r.createdAt,
         likesCount: r.likesCount,
         savesCount: r.savesCount,
-        likedByCurrentUser: r.likes.length > 0,
-        savedByCurrentUser: r.saves.length > 0,
+        likedByCurrentUser: currentUserId && r.likes?.length > 0,
+        savedByCurrentUser: currentUserId && r.saves?.length > 0,
         business: {
           id: r.business.id,
           name: r.business.name,
@@ -226,7 +235,7 @@ export class ReelsPublicService {
           logoUrl: r.business.logo?.url ?? null,
           address: r.business.address,
           followersCount: r.business._count.followers,
-          followedBusiness: r.business.followers.length > 0,
+          followedBusiness: currentUserId && r.business.followers?.length > 0,
         },
       })),
       nextCursor,

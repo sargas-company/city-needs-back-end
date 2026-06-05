@@ -12,6 +12,7 @@ import { EmailVerificationService } from './email-verification.service';
 import { MeLocationController } from './me-location.controller';
 import { MeLocationService } from './me-location.service';
 import { PasswordResetService } from './password-reset.service';
+import { OptionalAuthGuard } from '../../common/guards/optional-auth.guard';
 
 @Module({
   imports: [FirebaseModule, HttpModule, BillingModule],
@@ -21,6 +22,7 @@ import { PasswordResetService } from './password-reset.service';
     PrismaService,
     FirebaseAuthGuard,
     DbUserAuthGuard,
+    OptionalAuthGuard,
     EmailVerificationService,
     MeLocationService,
     PasswordResetService,

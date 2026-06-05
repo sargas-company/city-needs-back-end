@@ -1,12 +1,5 @@
-import {
-  CanActivate,
-  ExecutionContext,
-  ForbiddenException,
-  Injectable,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { UserStatus } from '@prisma/client';
 import { Request } from 'express';
 import * as admin from 'firebase-admin';
 import { FirebaseService } from 'src/firebase/firebase.service';
@@ -14,6 +7,8 @@ import { PrismaService } from 'src/prisma/prisma.service';
 
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { AuthedRequestGate } from '../types/request-content.type';
+import { findUser } from '../utils/find-user.utils';
+import { verifyToken } from '../utils/verify-token.util';
 
 @Injectable()
 export class DbUserAuthGuard implements CanActivate {
@@ -47,65 +42,9 @@ export class DbUserAuthGuard implements CanActivate {
       throw new UnauthorizedException('Authorization header is missing');
     }
 
-    const [scheme, token] = authHeader.split(' ');
+    const uid = await verifyToken(authHeader, request, this.firebaseService);
 
-    if (scheme !== 'Bearer' || !token) {
-      throw new UnauthorizedException('Invalid authorization header format');
-    }
-
-    let firebaseUser: admin.auth.DecodedIdToken;
-    try {
-      firebaseUser = await this.firebaseService.getAuth().verifyIdToken(token, true);
-    } catch {
-      throw new UnauthorizedException('Invalid or expired Firebase ID token');
-    }
-
-    request.firebaseUser = firebaseUser;
-
-    const uid = firebaseUser.uid;
-    if (!uid) {
-      throw new UnauthorizedException('Invalid Firebase token payload');
-    }
-
-    const dbUser = await this.prisma.user.findUnique({
-      where: { authExternalId: uid },
-      include: {
-        business: {
-          select: {
-            id: true,
-            status: true,
-            verificationGraceDeadlineAt: true,
-            category: { select: { requiresVerification: true } },
-          },
-        },
-      },
-    });
-
-    if (!dbUser) {
-      throw new UnauthorizedException('User is not synced');
-    }
-
-    if (dbUser.status === UserStatus.SUSPENDED) {
-      throw new ForbiddenException('User is suspended');
-    }
-
-    if (dbUser.status === UserStatus.DELETED) {
-      throw new ForbiddenException('User is deleted');
-    }
-
-    request.user = dbUser;
-
-    request.gate = {
-      role: dbUser.role,
-      onboardingStep: dbUser.onboardingStep,
-      business: {
-        businessId: dbUser.business?.id ?? null,
-        businessStatus: dbUser.business?.status ?? null,
-        verificationGraceDeadlineAt: dbUser.business?.verificationGraceDeadlineAt ?? null,
-        requiresVerification: dbUser.business?.category?.requiresVerification ?? null,
-      },
-    };
-
+    await findUser(uid, request, this.prisma);
     return true;
   }
 }

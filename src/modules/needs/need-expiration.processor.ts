@@ -2,7 +2,6 @@ import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { NeedStatus, OfferStatus } from '@prisma/client';
 import { Job } from 'bullmq';
-
 import { PrismaService } from 'src/prisma/prisma.service';
 
 import { NEED_EXPIRATION_JOB } from './need-expiration.scheduler';

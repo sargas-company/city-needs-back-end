@@ -57,7 +57,8 @@ export class TopPicksService {
   }
 
   private resolveCity(cityCode: string): string {
-    const city = Object.keys(CITIES).find((c) => c.toLowerCase() === cityCode.toLowerCase());
+    const city =
+      cityCode && Object.keys(CITIES).find((c) => c.toLowerCase() === cityCode.toLowerCase());
 
     if (!city) {
       throw new BadRequestException(`Invalid cityCode. Allowed: ${Object.keys(CITIES).join(', ')}`);
@@ -96,7 +97,7 @@ export class TopPicksService {
 
   async getPublicTopPicks(
     cityCode: string,
-    userId?: string,
+    userId?: string | null,
   ): Promise<{
     cityCode: string;
     source: 'GROUP' | 'FALLBACK' | 'MIXED';
