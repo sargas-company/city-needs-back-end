@@ -1,5 +1,5 @@
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiTags } from '@nestjs/swagger';
 import { User } from '@prisma/client';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
 import { successResponse } from 'src/common/utils/response.util';
@@ -10,7 +10,6 @@ import { GetBusinessesQueryDto } from './dto/get-businesses-query.dto';
 import { OptionalAuthGuard } from '../../../common/guards/optional-auth.guard';
 
 @ApiTags('Businesses')
-@ApiBearerAuth()
 @UseGuards(OptionalAuthGuard)
 @Controller('businesses')
 export class BusinessPublicController {

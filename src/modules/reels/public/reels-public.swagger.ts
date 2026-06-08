@@ -2,7 +2,6 @@
 
 import { applyDecorators } from '@nestjs/common';
 import {
-  ApiBearerAuth,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
@@ -14,8 +13,6 @@ import {
 export function SwaggerPublicReels() {
   return applyDecorators(
     ApiTags('Reels'),
-    ApiBearerAuth(),
-
     ApiOperation({
       summary: 'Get public reels feed',
       description:
@@ -119,7 +116,6 @@ export function SwaggerPublicReels() {
 export function SwaggerGetReelById() {
   return applyDecorators(
     ApiTags('Reels'),
-    ApiBearerAuth(),
     ApiOperation({
       summary: 'Get reel by ID',
       description: 'Returns a single reel by ID with current user interaction status.',

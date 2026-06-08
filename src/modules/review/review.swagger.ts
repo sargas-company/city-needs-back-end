@@ -62,7 +62,6 @@ export function SwaggerUpdateReview() {
 export function SwaggerGetBusinessReviews() {
   return applyDecorators(
     ApiTags('Reviews'),
-    ApiBearerAuth(),
     ApiOperation({
       summary: 'Get reviews for business (cursor pagination)',
     }),

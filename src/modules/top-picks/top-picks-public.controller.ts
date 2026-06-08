@@ -1,5 +1,5 @@
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiTags } from '@nestjs/swagger';
 import { User } from '@prisma/client';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
 import { SkipBusinessVerification } from 'src/common/decorators/skip-business-verification.decorator';
@@ -10,7 +10,6 @@ import { SwaggerGetPublicTopPicks } from './top-picks.swagger';
 import { OptionalAuthGuard } from '../../common/guards/optional-auth.guard';
 
 @ApiTags('Top Picks')
-@ApiBearerAuth()
 @UseGuards(OptionalAuthGuard)
 @SkipBusinessVerification()
 @Controller('top-picks')

@@ -149,7 +149,10 @@ export function SwaggerGetMyBusinessPhotos() {
                   type: 'object',
                   properties: {
                     id: { type: 'string', example: 'c3b0f9c4-6c1e-4f61-9e5b-9f9e6a1c1234' },
-                    url: { type: 'string', example: 'https://cdn.example.com/public/business/photos/photo.webp' },
+                    url: {
+                      type: 'string',
+                      example: 'https://cdn.example.com/public/business/photos/photo.webp',
+                    },
                     createdAt: { type: 'string', example: '2026-04-23T10:00:00.000Z' },
                   },
                 },
@@ -190,13 +193,18 @@ export function SwaggerAddBusinessPhoto() {
             type: 'object',
             properties: {
               id: { type: 'string', example: 'c3b0f9c4-6c1e-4f61-9e5b-9f9e6a1c1234' },
-              url: { type: 'string', example: 'https://cdn.example.com/public/business/photos/photo.webp' },
+              url: {
+                type: 'string',
+                example: 'https://cdn.example.com/public/business/photos/photo.webp',
+              },
             },
           },
         },
       },
     }),
-    ApiBadRequestResponse({ description: 'Invalid file type, size exceeds limit, or max 15 photos reached' }),
+    ApiBadRequestResponse({
+      description: 'Invalid file type, size exceeds limit, or max 15 photos reached',
+    }),
     ApiForbiddenResponse({ description: 'Business not found for current user' }),
   );
 }
@@ -250,7 +258,6 @@ export function SwaggerUpdateMyBusinessLogo() {
 
 export function SwaggerGetBusinessById() {
   return applyDecorators(
-    ApiBearerAuth(),
     ApiOperation({
       summary: 'Get active business by id',
       description:

@@ -1,13 +1,12 @@
 // src/modules/availability/availability.controller.ts
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { DbUserAuthGuard } from 'src/common/guards/db-user-auth.guard';
 
 import { AvailabilityService } from './availability.service';
 import { Public } from '../../common/decorators/public.decorator';
 
 @ApiTags('Availability')
-@ApiBearerAuth()
 @Controller('availability')
 @UseGuards(DbUserAuthGuard)
 export class AvailabilityController {

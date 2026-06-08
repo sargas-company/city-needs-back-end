@@ -96,7 +96,6 @@ export function SwaggerActivateTopPickGroup() {
 export function SwaggerGetPublicTopPicks() {
   return applyDecorators(
     ApiTags('Top Picks'),
-    ApiBearerAuth(),
     ApiOperation({
       summary: 'Get Top Picks for a city',
       description:

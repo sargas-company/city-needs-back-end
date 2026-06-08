@@ -16,7 +16,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { ApiBearerAuth, ApiConsumes, ApiBody, ApiTags } from '@nestjs/swagger';
+import { ApiConsumes, ApiBody, ApiTags } from '@nestjs/swagger';
 import { User } from '@prisma/client';
 import { diskStorage, memoryStorage } from 'multer';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
@@ -52,7 +52,6 @@ import { GetBusinessBookingsQueryDto } from '../booking/dto/get-business-booking
 import { VerificationFilesService } from '../verification-files/verification-files.service';
 
 @ApiTags('Business')
-@ApiBearerAuth()
 @UseGuards(DbUserAuthGuard)
 @Controller('business')
 export class BusinessController {

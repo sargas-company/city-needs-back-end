@@ -1,7 +1,7 @@
 // src/modules/reels/public/reels-public.controller.ts
 
 import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiTags } from '@nestjs/swagger';
 import { User } from '@prisma/client';
 
 import { GetReelsQueryDto } from './dto/get-reels-query.dto';
@@ -12,7 +12,6 @@ import { OptionalAuthGuard } from '../../../common/guards/optional-auth.guard';
 import { successResponse } from '../../../common/utils/response.util';
 
 @ApiTags('Reels')
-@ApiBearerAuth()
 @Controller('/reels')
 @UseGuards(OptionalAuthGuard)
 export class ReelsPublicController {
