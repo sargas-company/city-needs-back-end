@@ -4,6 +4,7 @@ import { ArcGisRoutesClient } from './arcgis-routes.client';
 import { ArcGisTransitClient } from './arcgis-transit.client';
 import { ArcGisFeature } from './arcgis.client';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { resolveEffectiveServiceIds } from '../transit-service.util';
 
 interface NormalizedRoute {
   externalId: number;
@@ -12,15 +13,11 @@ interface NormalizedRoute {
   color: string | null;
 }
 
-interface CalendarRecord {
-  serviceId: string;
-  startDate: string;
-  endDate: string;
-  days: boolean[];
-}
-
 const UPSERT_BATCH_SIZE = 100;
-const WEEKDAY_KEYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+// Skip stale-route cleanup unless the feed returned at least this many routes —
+// an absolute floor (like the shape/stop-time guards) that lets a healthy feed
+// prune accumulated duplicates while a partial feed can't nuke the table.
+const MIN_FEED_ROUTES_FOR_CLEANUP = 10;
 
 @Injectable()
 export class TransitRoutesIngestionService {
@@ -67,6 +64,15 @@ export class TransitRoutesIngestionService {
     }
 
     try {
+      await this.cleanupStaleRoutes(new Set(routes.map((r) => r.externalId)));
+    } catch (error) {
+      this.logger.error(
+        `Failed to clean up stale routes: ${(error as Error).message}`,
+        (error as Error).stack,
+      );
+    }
+
+    try {
       await this.computeRouteActivity(prefetchedTrips);
     } catch (error) {
       this.logger.error(
@@ -74,6 +80,28 @@ export class TransitRoutesIngestionService {
         (error as Error).stack,
       );
     }
+  }
+
+  /**
+   * Removes routes that are no longer in the current feed. The feed re-issues a
+   * route under a new externalId each season, so without cleanup the table keeps
+   * accumulating dead duplicates. Cascade drops their shapes/stop-routes/stop-times.
+   * Skipped when the feed looks partial, to avoid wiping good data.
+   * TODO(multi-city): scope deletion to the city being synced.
+   */
+  private async cleanupStaleRoutes(feedExternalIds: Set<number>): Promise<void> {
+    if (feedExternalIds.size < MIN_FEED_ROUTES_FOR_CLEANUP) {
+      this.logger.warn(
+        `Skipping route cleanup: feed returned only ${feedExternalIds.size} routes (looks partial)`,
+      );
+      return;
+    }
+
+    const { count } = await this.prisma.transitRoute.deleteMany({
+      where: { externalId: { notIn: [...feedExternalIds] } },
+    });
+
+    this.logger.log(`Cleaned up ${count} stale routes not present in current feed`);
   }
 
   private async computeRouteActivity(prefetchedTrips?: ArcGisFeature[]): Promise<void> {
@@ -101,26 +129,23 @@ export class TransitRoutesIngestionService {
     }
 
     // Step 3 — Load calendar from DB
+    // TODO(multi-city): filter calendars by city once transit tables carry it.
     const calendarRecords = await this.prisma.transitCalendar.findMany();
-    const calendarMap = new Map<string, CalendarRecord>();
-
-    for (const c of calendarRecords) {
-      calendarMap.set(c.serviceId, {
-        serviceId: c.serviceId,
-        startDate: String(c.startDate),
-        endDate: String(c.endDate),
-        days: WEEKDAY_KEYS.map((key) => (c as Record<string, unknown>)[key] === true),
-      });
-    }
 
     this.logger.log(
-      `Loaded ${routeToServices.size} route-service mappings, ${calendarMap.size} calendar records`,
+      `Loaded ${routeToServices.size} route-service mappings, ${calendarRecords.length} calendar records`,
     );
 
     // Step 4 — Determine today in America/Regina
     const now = new Date();
-    const todayStr = this.getDateStr(now);
+    const todayInt = Number(this.getDateStr(now));
     const dayOfWeek = this.getDayOfWeek(now);
+
+    // Resolve effective services (active today, or nearest period if the schedule
+    // hasn't started yet) so route activity stays consistent with arrivals.
+    const { serviceIds, mode } = resolveEffectiveServiceIds(calendarRecords, todayInt, dayOfWeek);
+    const effectiveServiceIds = new Set(serviceIds);
+    this.logger.log(`Effective services: ${effectiveServiceIds.size} (mode=${mode})`);
 
     // Step 5 — Resolve DB routes and compute isActive
     const dbRoutes = await this.prisma.transitRoute.findMany({
@@ -133,22 +158,9 @@ export class TransitRoutesIngestionService {
     for (const route of dbRoutes) {
       const serviceIds = routeToServices.get(String(route.externalId));
 
-      if (!serviceIds) {
-        inactiveIds.push(route.id);
-        continue;
-      }
-
-      let active = false;
-
-      for (const serviceId of serviceIds) {
-        const cal = calendarMap.get(serviceId);
-        if (!cal) continue;
-
-        if (this.isServiceActiveToday(cal, todayStr, dayOfWeek)) {
-          active = true;
-          break;
-        }
-      }
+      const active = serviceIds
+        ? [...serviceIds].some((serviceId) => effectiveServiceIds.has(serviceId))
+        : false;
 
       if (active) {
         activeIds.push(route.id);
@@ -175,22 +187,6 @@ export class TransitRoutesIngestionService {
     this.logger.log(
       `Route activity computed: ${activeIds.length} active, ${inactiveIds.length} inactive, ${dbRoutes.length} total`,
     );
-  }
-
-  private isServiceActiveToday(cal: CalendarRecord, todayStr: string, dayOfWeek: number): boolean {
-    if (!cal.startDate || !cal.endDate) {
-      return false;
-    }
-
-    const todayNum = Number(todayStr);
-    const start = Number(cal.startDate);
-    const end = Number(cal.endDate);
-
-    if (todayNum < start || todayNum > end) {
-      return false;
-    }
-
-    return cal.days[dayOfWeek] === true;
   }
 
   private getDateStr(now: Date): string {
