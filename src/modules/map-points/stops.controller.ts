@@ -1,15 +1,15 @@
-import { Controller, Get, Param, ParseUUIDPipe, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, ParseUUIDPipe, Query } from '@nestjs/common';
 import { ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 
 import { GetArrivalsDto } from './dto/get-arrivals.dto';
 import { StopsService } from './stops.service';
+import { Public } from '../../common/decorators/public.decorator';
 import { SkipBusinessVerification } from '../../common/decorators/skip-business-verification.decorator';
-import { DbUserAuthGuard } from '../../common/guards/db-user-auth.guard';
 import { successResponse } from '../../common/utils/response.util';
 
 @ApiTags('Stops')
 @Controller('stops')
-@UseGuards(DbUserAuthGuard)
+@Public()
 @SkipBusinessVerification()
 export class StopsController {
   constructor(private readonly stopsService: StopsService) {}

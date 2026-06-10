@@ -10,6 +10,7 @@ import { TransitRoutesIngestionService } from './ingestion/transit-routes-ingest
 import { TransitStopRoutesIngestionService } from './ingestion/transit-stop-routes-ingestion.service';
 import { TransitStopTimesIngestionService } from './ingestion/transit-stop-times-ingestion.service';
 import { MapPointsService } from './map-points.service';
+import { Public } from '../../common/decorators/public.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { SkipBusinessVerification } from '../../common/decorators/skip-business-verification.decorator';
 import { DbUserAuthGuard } from '../../common/guards/db-user-auth.guard';
@@ -30,7 +31,7 @@ export class MapPointsController {
   ) {}
 
   @Get()
-  @UseGuards(DbUserAuthGuard)
+  @Public()
   @SkipBusinessVerification()
   @ApiOperation({ summary: 'Get map points within bounding box' })
   @ApiQuery({ name: 'minLat', required: true, type: Number })
