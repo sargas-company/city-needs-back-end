@@ -1,14 +1,14 @@
-import { Controller, Get, Param, ParseUUIDPipe, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, ParseUUIDPipe } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import { RoutesService } from './routes.service';
+import { Public } from '../../common/decorators/public.decorator';
 import { SkipBusinessVerification } from '../../common/decorators/skip-business-verification.decorator';
-import { DbUserAuthGuard } from '../../common/guards/db-user-auth.guard';
 import { successResponse } from '../../common/utils/response.util';
 
 @ApiTags('Routes')
 @Controller('routes')
-@UseGuards(DbUserAuthGuard)
+@Public()
 @SkipBusinessVerification()
 export class RoutesController {
   constructor(private readonly routesService: RoutesService) {}

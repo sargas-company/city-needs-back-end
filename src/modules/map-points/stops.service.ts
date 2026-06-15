@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 
+import { resolveEffectiveServiceIds } from './transit-service.util';
 import { PrismaService } from '../../prisma/prisma.service';
 
 const DEFAULT_LIMIT = 10;
@@ -22,27 +23,40 @@ export class StopsService {
     const now = new Date();
     const nowStr = this.getTimeStr(now);
     const todayInt = this.getDateInt(now);
-    const weekday = this.getWeekday(now);
+    const weekdayIndex = this.getWeekdayIndex(now);
     const take = Math.min(limit ?? DEFAULT_LIMIT, 20);
 
-    // Load calendar records for today
+    // Resolve effective services: those active today, or — if the feed's schedule
+    // hasn't started yet (gap between published periods) — the nearest period for
+    // today's weekday, so arrivals still render instead of going blank.
+    // TODO(multi-city): filter calendars by city once transit tables carry it.
     const calendars = await this.prisma.transitCalendar.findMany({
-      where: {
-        startDate: { lte: todayInt },
-        endDate: { gte: todayInt },
-        [weekday]: true,
+      select: {
+        serviceId: true,
+        startDate: true,
+        endDate: true,
+        monday: true,
+        tuesday: true,
+        wednesday: true,
+        thursday: true,
+        friday: true,
+        saturday: true,
+        sunday: true,
       },
-      select: { serviceId: true },
     });
 
-    const activeServiceIds = calendars.map((c) => c.serviceId);
+    const { serviceIds: effectiveServiceIds } = resolveEffectiveServiceIds(
+      calendars,
+      todayInt,
+      weekdayIndex,
+    );
 
     const stopTimes = await this.prisma.transitStopTime.findMany({
       where: {
         stopId,
         routeId: { not: null },
         arrivalTime: { gte: nowStr },
-        OR: [{ serviceId: { in: activeServiceIds } }, { serviceId: null }],
+        OR: [{ serviceId: { in: effectiveServiceIds } }, { serviceId: null }],
         ...(onlyActive && { route: { isActive: true } }),
       },
       select: {
@@ -102,12 +116,22 @@ export class StopsService {
     return Number(`${year}${month}${day}`);
   }
 
-  private getWeekday(now: Date): string {
-    return new Intl.DateTimeFormat('en-US', {
+  private getWeekdayIndex(now: Date): number {
+    const weekday = new Intl.DateTimeFormat('en-US', {
       timeZone: TIMEZONE,
-      weekday: 'long',
-    })
-      .format(now)
-      .toLowerCase();
+      weekday: 'short',
+    }).format(now);
+
+    const map: Record<string, number> = {
+      Sun: 0,
+      Mon: 1,
+      Tue: 2,
+      Wed: 3,
+      Thu: 4,
+      Fri: 5,
+      Sat: 6,
+    };
+
+    return map[weekday] ?? 0;
   }
 }

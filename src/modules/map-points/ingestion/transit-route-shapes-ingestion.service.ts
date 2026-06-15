@@ -146,16 +146,32 @@ export class TransitRouteShapesIngestionService {
   ): Promise<void> {
     // Resolve TransitRoute DB IDs
     const routes = await this.prisma.transitRoute.findMany({
-      select: { id: true, externalId: true },
+      select: { id: true, externalId: true, shortName: true },
     });
-    const routeExternalToId = new Map(routes.map((r) => [String(r.externalId), r.id]));
 
-    // Build insert data
+    // The same physical route (e.g. "8") is split across multiple external IDs
+    // by the GTFS feed, and only one variant carries shape-bearing trips while a
+    // different variant may be the active one. Fan shapes out to every route row
+    // sharing the shortName so geometry reaches whichever variant the API serves.
+    const externalToShortName = new Map(routes.map((r) => [String(r.externalId), r.shortName]));
+    const shortNameToRouteIds = new Map<string, string[]>();
+    for (const r of routes) {
+      const ids = shortNameToRouteIds.get(r.shortName) ?? [];
+      ids.push(r.id);
+      shortNameToRouteIds.set(r.shortName, ids);
+    }
+
+    // Build insert data, deduping (routeId, shapeId) pairs since multiple
+    // external IDs of the same shortName can reference the same shape.
     const data: { routeId: string; shapeId: number; polyline: string }[] = [];
+    const seen = new Set<string>();
 
     for (const [routeExternalId, shapeIds] of routeToShapes) {
-      const routeDbId = routeExternalToId.get(routeExternalId);
-      if (!routeDbId) continue;
+      const shortName = externalToShortName.get(routeExternalId);
+      if (!shortName) continue;
+
+      const targetRouteIds = shortNameToRouteIds.get(shortName);
+      if (!targetRouteIds) continue;
 
       for (const shapeId of shapeIds) {
         const encoded = shapePolylines.get(shapeId);
@@ -164,11 +180,17 @@ export class TransitRouteShapesIngestionService {
         const parsedShapeId = Number(shapeId);
         if (!parsedShapeId) continue;
 
-        data.push({
-          routeId: routeDbId,
-          shapeId: parsedShapeId,
-          polyline: encoded,
-        });
+        for (const routeDbId of targetRouteIds) {
+          const key = `${routeDbId}:${parsedShapeId}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+
+          data.push({
+            routeId: routeDbId,
+            shapeId: parsedShapeId,
+            polyline: encoded,
+          });
+        }
       }
     }
 

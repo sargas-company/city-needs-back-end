@@ -7,6 +7,7 @@ export interface ArcGisFeature {
 
 interface ArcGisResponse {
   features: ArcGisFeature[];
+  exceededTransferLimit?: boolean;
 }
 
 const MAX_RETRIES = 3;
@@ -25,16 +26,31 @@ export abstract class BaseArcGisClient {
     let offset = 0;
 
     while (true) {
-      const features = await this.fetchPageWithRetry(baseUrl, outFields, offset, pageSize);
+      const { features, exceededTransferLimit } = await this.fetchPageWithRetry(
+        baseUrl,
+        outFields,
+        offset,
+        pageSize,
+      );
 
       if (features.length === 0) {
         break;
       }
 
       allFeatures.push(...features);
-      offset += pageSize;
+      // Advance by the actual number of records returned, not the requested pageSize.
+      // ArcGIS server caps responses at its own maxRecordCount (often 1000) even when
+      // a larger resultRecordCount is requested, and sets exceededTransferLimit=true.
+      // Stepping by pageSize in that case skips the overflow records silently.
+      offset += features.length;
 
-      this.logger.debug(`Fetched ${features.length} ${label} (total: ${allFeatures.length})`);
+      this.logger.debug(
+        `Fetched ${features.length} ${label} at offset ${offset - features.length} (total: ${allFeatures.length})${exceededTransferLimit ? ' [exceededTransferLimit]' : ''}`,
+      );
+
+      if (!exceededTransferLimit && features.length < pageSize) {
+        break;
+      }
     }
 
     this.logger.log(`ArcGIS fetch complete: ${allFeatures.length} total ${label}`);
@@ -46,7 +62,7 @@ export abstract class BaseArcGisClient {
     outFields: string,
     offset: number,
     pageSize: number,
-  ): Promise<ArcGisFeature[]> {
+  ): Promise<{ features: ArcGisFeature[]; exceededTransferLimit: boolean }> {
     let lastError: Error | undefined;
 
     for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
@@ -93,7 +109,7 @@ export abstract class BaseArcGisClient {
     outFields: string,
     offset: number,
     pageSize: number,
-  ): Promise<ArcGisFeature[]> {
+  ): Promise<{ features: ArcGisFeature[]; exceededTransferLimit: boolean }> {
     const url = `${baseUrl}/query`;
 
     const response = await axios.get<ArcGisResponse>(url, {
@@ -107,7 +123,10 @@ export abstract class BaseArcGisClient {
       timeout: 30_000,
     });
 
-    return response.data?.features ?? [];
+    return {
+      features: response.data?.features ?? [],
+      exceededTransferLimit: response.data?.exceededTransferLimit ?? false,
+    };
   }
 
   private sleep(ms: number): Promise<void> {
