@@ -1,5 +1,5 @@
 // src/modules/auth/auth.controller.ts
-import { Body, Controller, Get, Post, Headers, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
 import { User } from '@prisma/client';
 import * as admin from 'firebase-admin';
 import { CurrentFirebaseUser } from 'src/common/decorators/current-firebase-user.decorator';
@@ -56,14 +56,8 @@ export class AuthController {
 
   @Post('send-verification-email')
   @UseGuards(DbUserAuthGuard)
-  async sendEmailVerification(
-    @CurrentUser() user: User,
-    @Headers('authorization') authorization: string | undefined,
-  ) {
-    const authHeader = authorization ?? '';
-    const [, idToken] = authHeader.split(' ');
-
-    await this.emailVerificationService.sendVerificationEmail(user.id, idToken);
+  async sendEmailVerification(@CurrentUser() user: User) {
+    await this.emailVerificationService.sendVerificationEmail(user.id);
 
     return successResponse({
       data: null,

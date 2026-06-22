@@ -1,5 +1,6 @@
 import { ExpressAdapter } from '@bull-board/express';
 import { BullBoardModule } from '@bull-board/nestjs';
+import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -7,7 +8,6 @@ import { APP_GUARD } from '@nestjs/core';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerModule } from '@nestjs/throttler';
-import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
 import basicAuth from 'express-basic-auth';
 
 import { BusinessVerificationGuard } from './common/guards/business-verification.guard';
@@ -23,16 +23,17 @@ import { BusinessModule } from './modules/business/business.module';
 import { FollowsModule } from './modules/business/follows/follows.module';
 import { BusinessHoursModule } from './modules/business-hours/business-hours.module';
 import { CategoriesModule } from './modules/categories/categories.module';
+import { ChatModule } from './modules/chat/chat.module';
 import { DevicesModule } from './modules/devices/devices.module';
 import { GamificationModule } from './modules/gamification/gamification.module';
 import { HealthModule } from './modules/health/health.module';
 import { LocationsModule } from './modules/locations/locations.module';
+import { MailModule } from './modules/mail/mail.module';
 import { MapPointsModule } from './modules/map-points/map-points.module';
-import { NotificationsModule } from './modules/notifications/notifications.module';
-import { OnboardingModule } from './modules/onboarding/onboarding.module';
-import { ChatModule } from './modules/chat/chat.module';
 import { NeedModule } from './modules/needs/need.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
 import { OfferModule } from './modules/offers/offer.module';
+import { OnboardingModule } from './modules/onboarding/onboarding.module';
 import { PoisModule } from './modules/pois/pois.module';
 import { QueueModule } from './modules/queue/queue.module';
 import { ReelAnalyticsModule } from './modules/reel-analytics/reel-analytics.module';
@@ -121,6 +122,7 @@ import { StorageModule } from './storage/storage.module';
     DevicesModule,
     GamificationModule,
     NotificationsModule,
+    MailModule,
     TopPicksModule,
     HealthModule,
     ShareModule,

@@ -13,9 +13,10 @@ import { MeLocationController } from './me-location.controller';
 import { MeLocationService } from './me-location.service';
 import { PasswordResetService } from './password-reset.service';
 import { OptionalAuthGuard } from '../../common/guards/optional-auth.guard';
+import { MailModule } from '../mail/mail.module';
 
 @Module({
-  imports: [FirebaseModule, HttpModule, BillingModule],
+  imports: [FirebaseModule, HttpModule, BillingModule, MailModule],
   controllers: [AuthController, MeLocationController],
   providers: [
     AuthService,

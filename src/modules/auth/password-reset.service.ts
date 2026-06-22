@@ -1,25 +1,27 @@
 // src/modules/auth/password-reset.service.ts
-import { HttpService } from '@nestjs/axios';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { firstValueFrom } from 'rxjs';
+
+import { FirebaseService } from '../../firebase/firebase.service';
+import { MailService } from '../mail/mail.service';
 
 @Injectable()
 export class PasswordResetService {
   private readonly logger = new Logger(PasswordResetService.name);
 
   constructor(
-    private readonly http: HttpService,
     private readonly configService: ConfigService,
+    private readonly firebaseService: FirebaseService,
+    private readonly mailService: MailService,
   ) {}
 
-  private getFirebaseApiKey(): string {
-    const key = this.configService.get<string>('FIREBASE_API_KEY');
-    if (!key) {
-      this.logger.error('FIREBASE_API_KEY is not configured');
-      throw new BadRequestException('FIREBASE_API_KEY is not configured');
+  private getAppUrl(): string {
+    const appUrl = this.configService.get<string>('APP_URL');
+    if (!appUrl) {
+      this.logger.error('APP_URL is not configured');
+      throw new BadRequestException('APP_URL is not configured');
     }
-    return key;
+    return appUrl;
   }
 
   async requestPasswordReset(email: string): Promise<void> {
@@ -29,14 +31,7 @@ export class PasswordResetService {
       throw new BadRequestException('Email is required');
     }
 
-    const firebaseApiKey = this.getFirebaseApiKey();
-
-    const url = `https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=${firebaseApiKey}`;
-
-    const payload = {
-      requestType: 'PASSWORD_RESET',
-      email,
-    };
+    const appUrl = this.getAppUrl();
 
     this.logger.debug(
       `Sending password reset email via Firebase for email=${email}`,
@@ -44,7 +39,25 @@ export class PasswordResetService {
     );
 
     try {
-      await firstValueFrom(this.http.post(url, payload));
+      const actionCodeSettings = {
+        url: `${appUrl}/password-reset-success`,
+        handleCodeInApp: false,
+      };
+
+      try {
+        const link = await this.firebaseService
+          .getAuth()
+          .generatePasswordResetLink(email, actionCodeSettings);
+
+        await this.mailService.sendPasswordResetEmail(email, link);
+      } catch (error: unknown) {
+        if ((error as { code?: string })?.code === 'auth/user-not-found') {
+          this.logger.warn(`Password reset requested for non-existing email=${email}`);
+          return; // stay silent, same as before
+        }
+        this.logger.error(`Failed to send password reset email for email=${email}`);
+        throw new BadRequestException('Failed to send password reset email');
+      }
 
       this.logger.log(
         `Password reset email sent successfully for email=${email}`,

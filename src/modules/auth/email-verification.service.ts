@@ -1,5 +1,4 @@
 // src/modules/auth/email-verification.service.ts
-import { HttpService } from '@nestjs/axios';
 import {
   BadRequestException,
   ConflictException,
@@ -9,16 +8,19 @@ import {
   Logger,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { firstValueFrom } from 'rxjs';
+import { FirebaseService } from 'src/firebase/firebase.service';
 import { PrismaService } from 'src/prisma/prisma.service';
+
+import { MailService } from '../mail/mail.service';
 
 @Injectable()
 export class EmailVerificationService {
   private readonly logger = new Logger(EmailVerificationService.name);
 
   constructor(
-    private readonly http: HttpService,
     private readonly prisma: PrismaService,
+    private readonly firebaseService: FirebaseService,
+    private readonly mailService: MailService,
     private readonly configService: ConfigService,
   ) {}
 
@@ -31,15 +33,16 @@ export class EmailVerificationService {
     return cooldown;
   }
 
-  private getFirebaseApiKey(): string {
-    const key = this.configService.get<string>('FIREBASE_API_KEY');
-    if (!key) {
-      throw new BadRequestException('FIREBASE_API_KEY is not configured');
+  private getAppUrl(): string {
+    const appUrl = this.configService.get<string>('APP_URL');
+    if (!appUrl) {
+      this.logger.error('APP_URL is not configured');
+      throw new BadRequestException('APP_URL is not configured');
     }
-    return key;
+    return appUrl;
   }
 
-  async sendVerificationEmail(userId: string, idToken: string): Promise<void> {
+  async sendVerificationEmail(userId: string): Promise<void> {
     this.logger.debug(
       `sendVerificationEmail called for userId=${userId}`,
       EmailVerificationService.name,
@@ -72,34 +75,38 @@ export class EmailVerificationService {
       }
     }
 
-    const firebaseApiKey = this.getFirebaseApiKey();
-
-    const url = `https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=${firebaseApiKey}`;
-
-    const payload = {
-      requestType: 'VERIFY_EMAIL',
-      idToken,
-    };
-
     this.logger.debug(
       `Sending verification email via Firebase for userId=${userId}`,
       EmailVerificationService.name,
     );
 
+    const appUrl = this.getAppUrl();
+
     try {
-      await firstValueFrom(this.http.post(url, payload));
+      const actionCodeSettings = {
+        url: `${appUrl}/email-verified`,
+        handleCodeInApp: false,
+      };
 
-      await this.prisma.user.update({
-        where: { id: userId },
-        data: {
-          lastVerificationEmailSentAt: new Date(),
-        },
-      });
+      if (user && user.email) {
+        const link = await this.firebaseService
+          .getAuth()
+          .generateEmailVerificationLink(user.email, actionCodeSettings);
 
-      this.logger.log(
-        `Verification email sent and timestamp updated for userId=${userId}`,
-        EmailVerificationService.name,
-      );
+        await this.mailService.sendVerificationEmail(user.email, link);
+
+        await this.prisma.user.update({
+          where: { id: userId },
+          data: {
+            lastVerificationEmailSentAt: new Date(),
+          },
+        });
+
+        this.logger.log(
+          `Verification email sent and timestamp updated for userId=${userId}`,
+          EmailVerificationService.name,
+        );
+      }
     } catch {
       throw new BadRequestException('Failed to send verification email');
     }
