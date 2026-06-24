@@ -27,7 +27,7 @@ export class PasswordResetSuccessController {
       renderAuthRedirectPage({
         title: 'Your password has been reset',
         message: 'You can now return to the City Needs app and sign in with your new password.',
-        deepLink: getAppDeepLink(this.configService),
+        deepLink: getAppDeepLink(this.configService, 'sign-in'),
       }),
     );
   }

@@ -5,10 +5,17 @@ import { ConfigService } from '@nestjs/config';
  * Builds the mobile app deep link from MOBILE_APP_SCHEME (value without "://").
  * Used by the web landing pages Firebase redirects to after the user taps
  * "Continue" on its hosted email-verification / password-reset screens.
+ *
+ * Expo deep links use the `<scheme>://path` form (two slashes). Route groups
+ * like `(auth)` are omitted from the URL, so the sign-in screen is `sign-in`.
+ *
+ * @param path Optional in-app route to open, e.g. "sign-in". Omit for app root.
  */
-export function getAppDeepLink(configService: ConfigService): string {
+export function getAppDeepLink(configService: ConfigService, path = ''): string {
   const scheme = configService.get<string>('MOBILE_APP_SCHEME') ?? 'cityneedsfrontend';
-  return `${scheme.replace(/:\/\/$/, '')}://`;
+  const normalizedScheme = scheme.replace(/:\/\/$/, '');
+  const normalizedPath = path.replace(/^\/+/, '');
+  return `${normalizedScheme}://${normalizedPath}`;
 }
 
 interface AuthRedirectPageOptions {
