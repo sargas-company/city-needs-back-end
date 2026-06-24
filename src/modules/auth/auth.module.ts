@@ -12,13 +12,19 @@ import { EmailVerificationService } from './email-verification.service';
 import { EmailVerifiedController } from './email-verified.controller';
 import { MeLocationController } from './me-location.controller';
 import { MeLocationService } from './me-location.service';
+import { PasswordResetSuccessController } from './password-reset-success.controller';
 import { PasswordResetService } from './password-reset.service';
 import { OptionalAuthGuard } from '../../common/guards/optional-auth.guard';
 import { MailModule } from '../mail/mail.module';
 
 @Module({
   imports: [FirebaseModule, HttpModule, BillingModule, MailModule],
-  controllers: [AuthController, MeLocationController, EmailVerifiedController],
+  controllers: [
+    AuthController,
+    MeLocationController,
+    EmailVerifiedController,
+    PasswordResetSuccessController,
+  ],
   providers: [
     AuthService,
     PrismaService,
