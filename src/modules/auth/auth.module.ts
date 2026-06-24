@@ -9,6 +9,7 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { EmailVerificationService } from './email-verification.service';
+import { EmailVerifiedController } from './email-verified.controller';
 import { MeLocationController } from './me-location.controller';
 import { MeLocationService } from './me-location.service';
 import { PasswordResetService } from './password-reset.service';
@@ -17,7 +18,7 @@ import { MailModule } from '../mail/mail.module';
 
 @Module({
   imports: [FirebaseModule, HttpModule, BillingModule, MailModule],
-  controllers: [AuthController, MeLocationController],
+  controllers: [AuthController, MeLocationController, EmailVerifiedController],
   providers: [
     AuthService,
     PrismaService,
