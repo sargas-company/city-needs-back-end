@@ -27,6 +27,7 @@ import { ChatModule } from './modules/chat/chat.module';
 import { DevicesModule } from './modules/devices/devices.module';
 import { GamificationModule } from './modules/gamification/gamification.module';
 import { HealthModule } from './modules/health/health.module';
+import { LaunchProgramModule } from './modules/launch-program/launch-program.module';
 import { LocationsModule } from './modules/locations/locations.module';
 import { MailModule } from './modules/mail/mail.module';
 import { MapPointsModule } from './modules/map-points/map-points.module';
@@ -94,6 +95,7 @@ import { StorageModule } from './storage/storage.module';
     UsersModule,
     StatusModule,
     FirebaseModule,
+    LaunchProgramModule,
     AuthModule,
     BusinessHoursModule,
     CategoriesModule,

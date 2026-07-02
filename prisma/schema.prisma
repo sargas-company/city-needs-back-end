@@ -872,6 +872,7 @@ enum NotificationType {
   OFFER_CREATED
   OFFER_ACCEPTED
   CHAT_MESSAGE
+  BUSINESS_TRIAL_EXPIRED
 }
 
 enum ReelStatus {

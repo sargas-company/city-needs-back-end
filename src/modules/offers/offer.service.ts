@@ -22,6 +22,8 @@ import {
 } from './dto/offer-response.dto';
 import { OfferWithBusinessDto, OfferWithBusinessListDto } from './dto/offer-with-business.dto';
 import { OfferWithNeedDto, OfferWithNeedListDto } from './dto/offer-with-need.dto';
+import { shouldLock } from '../../common/utils/launch-program.util';
+import { LaunchProgramService } from '../launch-program/launch-program.service';
 
 // ---------------------------------------------------------------------------
 // Prisma selects
@@ -71,6 +73,7 @@ export class OfferService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notificationsService: NotificationsService,
+    private readonly launchProgramService: LaunchProgramService,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -421,9 +424,7 @@ export class OfferService {
     type NeedLock = { id: string; userId: string; status: string };
 
     try {
-      let ownerUserId: string | null = null;
-
-      const result = await this.prisma.$transaction(async (tx) => {
+      const { result, offeredBusiness } = await this.prisma.$transaction(async (tx) => {
         // Lock offer row first to serialise concurrent accept requests on the same offer.
         const [offer] = await tx.$queryRaw<OfferLock[]>`
           SELECT id, "needId", status FROM offers WHERE id = ${offerId} FOR UPDATE
@@ -482,21 +483,40 @@ export class OfferService {
 
         const business = await tx.business.findUnique({
           where: { id: accepted.businessId },
-          select: { ownerUserId: true },
         });
 
-        ownerUserId = business?.ownerUserId ?? null;
-
-        return { ...accepted, needId: need.id, needStatus: NeedStatus.CLOSED };
+        return {
+          result: { ...accepted, needId: need.id, needStatus: NeedStatus.CLOSED },
+          offeredBusiness: business ?? null,
+        };
       });
 
-      if (ownerUserId) {
+      if (offeredBusiness) {
         void this.notificationsService
           .sendToUser({
-            userId: ownerUserId,
+            userId: offeredBusiness.ownerUserId,
             type: NotificationType.OFFER_ACCEPTED,
           })
           .catch(() => {});
+      }
+
+      const launchProgramSettings = await this.launchProgramService.getSettings();
+      const currentDate = new Date();
+      if (offeredBusiness) {
+        const shouldBusinessLock = shouldLock(offeredBusiness, launchProgramSettings, currentDate);
+        if (shouldBusinessLock) {
+          const isBusinessLocked = await this.launchProgramService.lockBusiness(result.businessId);
+          if (isBusinessLocked) {
+            if (offeredBusiness) {
+              void this.notificationsService
+                .sendToUser({
+                  userId: offeredBusiness.ownerUserId,
+                  type: NotificationType.BUSINESS_TRIAL_EXPIRED,
+                })
+                .catch(() => {});
+            }
+          }
+        }
       }
 
       return result;

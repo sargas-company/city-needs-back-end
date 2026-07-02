@@ -23,6 +23,7 @@ import { AuthMeDto, BusinessVerificationNextAction } from './dto/auth-me.dto';
 import { AuthSyncRequestDto } from './dto/auth-sync-request.dto';
 import { UserDto } from './dto/user.dto';
 import { BillingLimitsService } from '../billing/services/billing-limits.service';
+import { LaunchProgramService } from '../launch-program/launch-program.service';
 
 type MeLoadedUser = Prisma.UserGetPayload<{
   include: {
@@ -51,6 +52,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly billingService: BillingService,
     private readonly billingLimitsService: BillingLimitsService,
+    private readonly launchProgramService: LaunchProgramService,
   ) {}
 
   async getMe(userId: string): Promise<AuthMeDto> {
@@ -174,7 +176,7 @@ export class AuthService {
 
     if (user.role === UserRole.BUSINESS_OWNER && user.business) {
       const businessId = user.business.id;
-
+      const launchProgram = await this.launchProgramService.getLaunchProgramForMe(businessId);
       const sub = await this.prisma.billingSubscription.findFirst({
         where: {
           businessId,
@@ -225,6 +227,7 @@ export class AuthService {
         limits: { reels: limits.reels },
         usage: { reels: activeReelsCount },
         subscription,
+        launchProgram,
       };
     }
 

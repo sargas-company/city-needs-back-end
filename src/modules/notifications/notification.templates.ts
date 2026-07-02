@@ -41,4 +41,8 @@ export const NOTIFICATION_TEMPLATES: Record<NotificationType, { title: string; b
     title: 'New message',
     body: 'You have a new message',
   },
+  BUSINESS_TRIAL_EXPIRED: {
+    title: 'Business trial expired',
+    body: 'Your business trial has expired.',
+  },
 };

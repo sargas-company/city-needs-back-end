@@ -415,7 +415,10 @@ export class NeedService {
 
   private static toDto(
     need: NeedRow,
-    extras: { hasMyOffer: boolean; myOfferId: string | null } = { hasMyOffer: false, myOfferId: null },
+    extras: { hasMyOffer: boolean; myOfferId: string | null } = {
+      hasMyOffer: false,
+      myOfferId: null,
+    },
   ): NeedResponseDto {
     return {
       id: need.id,
