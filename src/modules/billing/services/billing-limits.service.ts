@@ -23,6 +23,11 @@ export class BillingLimitsService {
 
   async getBusinessLimits(businessId: string): Promise<PlanLimits> {
     const plan = await this.billingService.getBusinessPlan(businessId);
+    const business = await this.prisma.business.findUnique({ where: { id: businessId } });
+
+    if (plan === BusinessPlan.FREE && business?.launchProgramStatus === 'ACTIVE') {
+      return this.getPlanLimits(BusinessPlan.PAID);
+    }
     return this.getPlanLimits(plan);
   }
 
