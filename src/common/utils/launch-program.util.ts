@@ -26,12 +26,22 @@ export function computeFreeEndsAt(
   return endsAt;
 }
 
+export interface LaunchProgramBusiness extends Partial<Business> {
+  id: string;
+  createdAt: Date;
+  acceptedOffersCount: number;
+}
+
 /**
  * computes if business should be locked due to the trial period expiration,
  * or reaching the target number of opportunities.
  */
 
-export function shouldLock(business: Business, settings: LaunchProgramSetting, now: Date): boolean {
+export function shouldLock(
+  business: LaunchProgramBusiness,
+  settings: LaunchProgramSetting,
+  now: Date,
+): boolean {
   const endsAt = computeFreeEndsAt(
     business.createdAt,
     settings.startedAt,
@@ -60,7 +70,7 @@ export interface LaunchProgramDisplay {
  */
 
 export function buildDisplayState(
-  business: Business,
+  business: LaunchProgramBusiness & { launchProgramStatus: 'ACTIVE' | 'LOCKED' },
   settings: LaunchProgramSetting,
   now: Date,
 ): LaunchProgramDisplay {
@@ -74,7 +84,7 @@ export function buildDisplayState(
   const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
 
   return {
-    status: business.launchProgramStatus as 'ACTIVE' | 'LOCKED',
+    status: business.launchProgramStatus,
     opportunitiesProgress: business.acceptedOffersCount,
     opportunitiesTarget: settings.opportunitiesTarget,
     opportunitiesRemaining: Math.max(
