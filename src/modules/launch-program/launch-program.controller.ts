@@ -1,4 +1,4 @@
-import { Controller, Get, Patch, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Patch, UseGuards } from '@nestjs/common';
 import { UserRole } from '@prisma/client';
 
 import { UpdateLaunchProgramSettingsDto } from './dto/update-launch-program-settings.dto';
@@ -17,15 +17,15 @@ import { RolesGuard } from '../../common/guards/roles.guard';
 export class LaunchProgramController {
   constructor(private readonly launchProgramService: LaunchProgramService) {}
 
-  @Get('')
+  @Get('/')
   @SwaggerLaunchProgramSettings()
   async getLaunchProgram() {
     return await this.launchProgramService.getSettings();
   }
 
-  @Patch('')
+  @Patch('/')
   @SwaggerLaunchProgramUpdateSettings()
-  async updateSettings(dto: UpdateLaunchProgramSettingsDto) {
+  async updateSettings(@Body() dto: UpdateLaunchProgramSettingsDto) {
     return await this.launchProgramService.updateSettings(dto);
   }
 }
