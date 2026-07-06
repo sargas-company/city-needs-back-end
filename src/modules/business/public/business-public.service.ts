@@ -78,6 +78,7 @@ export class BusinessPublicService {
         return mapBusinessCard(business, {
           distance: row.distance,
           isSaved: row.isSaved,
+          isPremium: row.isPremium,
         });
       })
       .filter((item): item is BusinessCardDto => item !== null);

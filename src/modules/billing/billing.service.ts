@@ -10,6 +10,8 @@ import { successResponse } from 'src/common/utils/response.util';
 import { PrismaService } from 'src/prisma/prisma.service';
 import Stripe from 'stripe';
 
+import { BILLING_GRACE_PERIOD_DAYS } from './config/billing-grace-period.config';
+
 @Injectable()
 export class BillingService {
   private readonly logger = new Logger(BillingService.name);
@@ -191,8 +193,6 @@ export class BillingService {
     };
   }
 
-  private static readonly GRACE_PERIOD_DAYS = Number(process.env.BILLING_GRACE_PERIOD_DAYS ?? 3);
-
   async getBusinessPlan(businessId: string): Promise<BusinessPlan> {
     // 1. ACTIVE or TRIALING → always PAID
     const activeSubscription = await this.prisma.billingSubscription.findFirst({
@@ -223,7 +223,7 @@ export class BillingService {
 
   isInGracePeriod(currentPeriodEndAt: Date): boolean {
     const graceDeadline = new Date(currentPeriodEndAt);
-    graceDeadline.setDate(graceDeadline.getDate() + BillingService.GRACE_PERIOD_DAYS);
+    graceDeadline.setDate(graceDeadline.getDate() + BILLING_GRACE_PERIOD_DAYS);
     return new Date() < graceDeadline;
   }
 }

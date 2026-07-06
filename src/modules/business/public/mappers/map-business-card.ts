@@ -17,6 +17,7 @@ export function mapBusinessCard(
   extra?: {
     distance?: number;
     isSaved?: boolean;
+    isPremium?: boolean;
   },
 ): BusinessCardDto {
   return {
@@ -33,6 +34,7 @@ export function mapBusinessCard(
     serviceOnSite: business.serviceOnSite,
     serviceInStudio: business.serviceInStudio,
     isSaved: extra?.isSaved ?? false,
+    isPremium: extra?.isPremium ?? false,
     ...(extra?.distance !== undefined ? { distanceMeters: Math.round(extra.distance) } : {}),
   };
 }

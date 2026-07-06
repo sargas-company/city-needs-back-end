@@ -54,4 +54,11 @@ export class BusinessCardDto {
     example: false,
   })
   isSaved!: boolean;
+
+  @ApiProperty({
+    example: false,
+    description:
+      'True for subscribed businesses or businesses still in an active launch-program trial.',
+  })
+  isPremium!: boolean;
 }

@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { BILLING_GRACE_PERIOD_DAYS } from 'src/modules/billing/config/billing-grace-period.config';
 
 import { SqlBuilderResult } from './types';
 import { NormalizedBusinessesQuery } from '../../query/normalize-businesses-query';
@@ -6,6 +7,7 @@ import { buildAvailabilitySql } from '../fragments/availability.sql';
 import { buildBaseBusinessFiltersSql } from '../fragments/base-business-filters.sql';
 import { buildBusinessPriceFilterSql } from '../fragments/business-price-filter.sql';
 import { buildDistanceSql } from '../fragments/distance.sql';
+import { buildIsPremiumSql } from '../fragments/is-premium.sql';
 import { buildIsSavedSql } from '../fragments/is-saved.sql';
 import { buildOpenNowSql } from '../fragments/open-now.sql';
 import { buildServiceSearchSql } from '../fragments/service-search.sql';
@@ -14,12 +16,13 @@ import { buildServiceSearchSql } from '../fragments/service-search.sql';
  * TOP_RATED sorting
  *
  * Order:
+ *  - isPremium DESC
  *  - ratingAvg DESC
  *  - ratingCount DESC
  *  - id DESC
  *
  * Cursor:
- *  (ratingAvg, ratingCount, id)
+ *  (isPremium, ratingAvg, ratingCount, id)
  *
  * distance is returned ONLY when withinKm is used
  */
@@ -27,6 +30,7 @@ export function buildTopRatedBusinessesSql(
   query: NormalizedBusinessesQuery,
   decodedCursor: {
     values: {
+      isPremium: number;
       ratingAvg: number;
       ratingCount: number;
       id: string;
@@ -34,6 +38,7 @@ export function buildTopRatedBusinessesSql(
   } | null,
 ): SqlBuilderResult<{
   id: string;
+  isPremium: boolean;
   ratingAvg: number;
   ratingCount: number;
   distance?: number;
@@ -45,6 +50,7 @@ export function buildTopRatedBusinessesSql(
     needsDistance && lat !== undefined && lng !== undefined ? buildDistanceSql(lat, lng) : null;
 
   const { leftJoin: isSavedJoin, selectExpr: isSavedExpr } = buildIsSavedSql(userId, 'b');
+  const isPremiumExpr = buildIsPremiumSql('b', BILLING_GRACE_PERIOD_DAYS);
 
   /**
    * Cursor condition (applied on outer query)
@@ -52,15 +58,21 @@ export function buildTopRatedBusinessesSql(
   const cursorCondition = decodedCursor
     ? Prisma.sql`
         WHERE
-          sub."ratingAvg" < ${decodedCursor.values.ratingAvg}
+          sub."isPremium" < ${decodedCursor.values.isPremium}
           OR (
-            sub."ratingAvg" = ${decodedCursor.values.ratingAvg}
-            AND sub."ratingCount" < ${decodedCursor.values.ratingCount}
-          )
-          OR (
-            sub."ratingAvg" = ${decodedCursor.values.ratingAvg}
-            AND sub."ratingCount" = ${decodedCursor.values.ratingCount}
-            AND sub.id < ${decodedCursor.values.id}
+            sub."isPremium" = ${decodedCursor.values.isPremium}
+            AND (
+              sub."ratingAvg" < ${decodedCursor.values.ratingAvg}
+              OR (
+                sub."ratingAvg" = ${decodedCursor.values.ratingAvg}
+                AND sub."ratingCount" < ${decodedCursor.values.ratingCount}
+              )
+              OR (
+                sub."ratingAvg" = ${decodedCursor.values.ratingAvg}
+                AND sub."ratingCount" = ${decodedCursor.values.ratingCount}
+                AND sub.id < ${decodedCursor.values.id}
+              )
+            )
           )
       `
     : Prisma.empty;
@@ -73,6 +85,7 @@ export function buildTopRatedBusinessesSql(
   const sql = Prisma.sql`
     SELECT
       sub.id,
+      sub."isPremium",
       sub."ratingAvg",
       sub."ratingCount"
       ${distanceSql ? Prisma.sql`, ${distanceSql} AS distance` : Prisma.empty},
@@ -82,7 +95,8 @@ export function buildTopRatedBusinessesSql(
         b.id,
         b."ratingAvg",
         b."ratingCount",
-        ${isSavedExpr} AS "isSaved"
+        ${isSavedExpr} AS "isSaved",
+        ${isPremiumExpr} AS "isPremium"
       FROM businesses b
       ${isSavedJoin}
 
@@ -103,6 +117,7 @@ export function buildTopRatedBusinessesSql(
     }
 
     ORDER BY
+      sub."isPremium" DESC,
       sub."ratingAvg" DESC,
       sub."ratingCount" DESC,
       sub.id DESC
@@ -113,6 +128,7 @@ export function buildTopRatedBusinessesSql(
   return {
     sql,
     extractCursorValues: (row) => ({
+      isPremium: row.isPremium ? 1 : 0,
       ratingAvg: row.ratingAvg,
       ratingCount: row.ratingCount,
       id: row.id,

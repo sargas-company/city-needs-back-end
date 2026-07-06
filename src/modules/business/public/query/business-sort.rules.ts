@@ -29,25 +29,25 @@ export const BUSINESS_SORT_RULES: Record<BusinessSort, BusinessSortRule> = {
   [BusinessSort.POPULAR]: {
     requiresSearch: false,
     supportsOpenNow: true,
-    cursorFields: ['popularity', 'id'],
+    cursorFields: ['isPremium', 'popularity', 'id'],
   },
 
   [BusinessSort.TOP_RATED]: {
     requiresSearch: false,
     supportsOpenNow: true,
-    cursorFields: ['ratingAvg', 'ratingCount', 'id'],
+    cursorFields: ['isPremium', 'ratingAvg', 'ratingCount', 'id'],
   },
 
   [BusinessSort.PRICE_ASC]: {
     requiresSearch: false,
     supportsOpenNow: true,
-    cursorFields: ['price', 'id'],
+    cursorFields: ['isPremium', 'price', 'id'],
   },
 
   [BusinessSort.PRICE_DESC]: {
     requiresSearch: false,
     supportsOpenNow: true,
-    cursorFields: ['price', 'id'],
+    cursorFields: ['isPremium', 'price', 'id'],
   },
 
   [BusinessSort.NEARBY]: {
