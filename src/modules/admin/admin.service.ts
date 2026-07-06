@@ -21,10 +21,14 @@ import { AdminVerificationsResponseDto } from './dto/admin-verifications-respons
 import { DeactivateBusinessResponseDto } from './dto/deactivate-business-response.dto';
 import { GetAdminBusinessesQueryDto } from './dto/get-admin-businesses-query.dto';
 import { GetAdminVerificationsQueryDto } from './dto/get-admin-verifications-query.dto';
+import { LaunchProgramService } from '../launch-program/launch-program.service';
 
 @Injectable()
 export class AdminService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly launchProgramService: LaunchProgramService,
+  ) {}
 
   async getBusinesses(query: GetAdminBusinessesQueryDto): Promise<AdminBusinessesResponseDto> {
     const limit = query.limit ?? 20;
@@ -859,6 +863,7 @@ export class AdminService {
       });
 
       if (owner && owner.onboardingStep === 4) {
+        await this.launchProgramService.activateBusinessIfNeeded(tx, verification.businessId);
         await tx.user.update({
           where: { id: owner.id },
           data: { onboardingStep: null },

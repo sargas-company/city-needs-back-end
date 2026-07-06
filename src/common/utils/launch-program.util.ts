@@ -8,17 +8,19 @@ import { Business, LaunchProgramSetting } from '@prisma/client';
 /**
  * Computes the date when the free period ends.
  *
- * The baseline is the later of the business creation date and the program start date.
- * This ensures that existing businesses get the full period starting from the
- * program launch, while new businesses start their period upon registration.
- *
+ * The baseline is the later of the business activation date and the program start
+ * date. Businesses activated before this feature existed have no `activatedAt`
+ * (never set), so `createdAt` is used instead — this reproduces the exact trial
+ * math they were already running under, so nothing changes for them.
  */
 export function computeFreeEndsAt(
+  activatedAt: Date | null,
   createdAt: Date,
   startedAt: Date | null,
   freePeriodMonths: number,
 ): Date {
-  const baseline = startedAt && startedAt > createdAt ? startedAt : createdAt;
+  const activationBaseline = activatedAt ?? createdAt;
+  const baseline = startedAt && startedAt > activationBaseline ? startedAt : activationBaseline;
 
   const endsAt = new Date(baseline);
   endsAt.setMonth(endsAt.getMonth() + freePeriodMonths);
@@ -29,6 +31,7 @@ export function computeFreeEndsAt(
 export interface LaunchProgramBusiness extends Partial<Business> {
   id: string;
   createdAt: Date;
+  activatedAt: Date | null;
   acceptedOffersCount: number;
 }
 
@@ -43,6 +46,7 @@ export function shouldLock(
   now: Date,
 ): boolean {
   const endsAt = computeFreeEndsAt(
+    business.activatedAt,
     business.createdAt,
     settings.startedAt,
     settings.freePeriodMonths,
@@ -56,12 +60,12 @@ export function shouldLock(
 }
 
 export interface LaunchProgramDisplay {
-  status: 'ACTIVE' | 'LOCKED';
+  status: 'ACTIVE' | 'LOCKED' | 'FREE';
   opportunitiesProgress: number;
   opportunitiesTarget: number;
   opportunitiesRemaining: number;
-  freeDaysRemaining: number;
-  freeEndsAt: string;
+  freeDaysRemaining: number | null;
+  freeEndsAt: string | null;
 }
 
 /**
@@ -70,18 +74,26 @@ export interface LaunchProgramDisplay {
  */
 
 export function buildDisplayState(
-  business: LaunchProgramBusiness & { launchProgramStatus: 'ACTIVE' | 'LOCKED' },
+  business: LaunchProgramBusiness & { launchProgramStatus: 'ACTIVE' | 'LOCKED' | 'FREE' },
   settings: LaunchProgramSetting,
   now: Date,
 ): LaunchProgramDisplay {
-  const freeEndsAt = computeFreeEndsAt(
-    business.createdAt,
-    settings.startedAt,
-    settings.freePeriodMonths,
-  );
+  let freeDaysRemaining: number | null = null;
+  let freeEndsAtIso: string | null = null;
 
-  const diffTime = freeEndsAt.getTime() - now.getTime();
-  const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+  // While still FREE, the trial hasn't started yet — no countdown to show.
+  if (business.launchProgramStatus !== 'FREE') {
+    const freeEndsAt = computeFreeEndsAt(
+      business.activatedAt,
+      business.createdAt,
+      settings.startedAt,
+      settings.freePeriodMonths,
+    );
+
+    const diffTime = freeEndsAt.getTime() - now.getTime();
+    freeDaysRemaining = Math.max(0, Math.ceil(diffTime / (1000 * 60 * 60 * 24)));
+    freeEndsAtIso = freeEndsAt.toISOString();
+  }
 
   return {
     status: business.launchProgramStatus,
@@ -91,7 +103,7 @@ export function buildDisplayState(
       0,
       settings.opportunitiesTarget - business.acceptedOffersCount,
     ),
-    freeDaysRemaining: Math.max(0, diffDays),
-    freeEndsAt: freeEndsAt.toISOString(),
+    freeDaysRemaining,
+    freeEndsAt: freeEndsAtIso,
   };
 }

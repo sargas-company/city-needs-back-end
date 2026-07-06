@@ -75,9 +75,10 @@ model Business {
   name                        String
   description                 String
   phone                       String
-  launchProgramStatus         LaunchProgramStatus    @default(ACTIVE)
+  launchProgramStatus         LaunchProgramStatus    @default(FREE)
   launchLockedAt              DateTime?
   launchDeadlineNotifiedAt    DateTime?
+  activatedAt                 DateTime?
   email                       String
   price                       Int
   serviceOnSite               Boolean                @default(true)
@@ -906,6 +907,7 @@ enum MapPointType {
 enum LaunchProgramStatus {
   ACTIVE
   LOCKED
+  FREE
 }
 
 model MapPoint {

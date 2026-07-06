@@ -1,16 +1,20 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
-import { LaunchProgramSetting } from '@prisma/client';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { LaunchProgramSetting, Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../prisma/prisma.service';
 import { BillingService, BusinessPlan } from '../billing/billing.service';
 import { UpdateLaunchProgramSettingsDto } from './dto/update-launch-program-settings.dto';
 import { buildDisplayState, LaunchProgramDisplay } from '../../common/utils/launch-program.util';
+import { BillingLimitsService } from '../billing/services/billing-limits.service';
 
 @Injectable()
 export class LaunchProgramService {
+  private readonly logger = new Logger(LaunchProgramService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly billingService: BillingService,
+    private readonly billingLimitsService: BillingLimitsService,
   ) {}
 
   async getSettings(): Promise<LaunchProgramSetting> {
@@ -67,6 +71,22 @@ export class LaunchProgramService {
     return buildDisplayState(business, currentSettings, currentDate);
   }
 
+  /**
+   * Called at the point onboarding is actually complete for a BUSINESS_OWNER.
+   * The `launchProgramStatus: 'FREE'` guard in `where` makes this idempotent and
+   * race-safe: calling it again, or on a business that's already ACTIVE/LOCKED,
+   * is a no-op — the trial clock never gets reset.
+   */
+  async activateBusinessIfNeeded(
+    executor: Prisma.TransactionClient | PrismaService,
+    businessId: string,
+  ): Promise<void> {
+    await executor.business.updateMany({
+      where: { id: businessId, launchProgramStatus: 'FREE' },
+      data: { launchProgramStatus: 'ACTIVE', activatedAt: new Date() },
+    });
+  }
+
   async lockBusiness(businessId: string): Promise<boolean> {
     const business = await this.prisma.business.findUnique({
       where: { id: businessId },
@@ -86,6 +106,12 @@ export class LaunchProgramService {
           launchLockedAt: currentDate,
         },
       });
+
+      try {
+        await this.billingLimitsService.enforcePlanLimits(businessId);
+      } catch (e) {
+        this.logger.error(`Failed to enforce limits after lock for ${businessId}`, e);
+      }
 
       return true;
     }

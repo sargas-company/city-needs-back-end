@@ -231,7 +231,7 @@ export class BillingUsageDto {
 class LaunchProgramDto {
   @IsString()
   @ApiProperty()
-  status!: 'ACTIVE' | 'LOCKED';
+  status!: 'ACTIVE' | 'LOCKED' | 'FREE';
   @IsNumber()
   @ApiProperty()
   opportunitiesProgress!: number;
@@ -241,12 +241,10 @@ class LaunchProgramDto {
   @IsNumber()
   @ApiProperty()
   opportunitiesRemaining!: number;
-  @IsNumber()
-  @ApiProperty()
-  freeDaysRemaining!: number;
-  @IsString()
-  @ApiProperty()
-  freeEndsAt!: string;
+  @ApiProperty({ nullable: true })
+  freeDaysRemaining!: number | null;
+  @ApiProperty({ nullable: true })
+  freeEndsAt!: string | null;
 }
 
 export class BillingDto {

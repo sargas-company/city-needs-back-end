@@ -200,7 +200,7 @@ export class AuthService {
         plan = BusinessPlan.FREE;
       }
 
-      const limits = this.billingLimitsService.getPlanLimits(plan);
+      const limits = await this.billingLimitsService.getBusinessLimits(businessId);
 
       const activeReelsCount = await this.prisma.reel.count({
         where: { businessId, status: 'ACTIVE' },

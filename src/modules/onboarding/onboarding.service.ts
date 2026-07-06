@@ -24,11 +24,12 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import {
   AddressPayloadDto,
   BusinessProfilePayloadDto,
+  BusinessVerificationSubmitPayloadDto,
   CategoriesPayloadDto,
   OnboardingSubmitDto,
-  BusinessVerificationSubmitPayloadDto,
 } from './dto/onboarding-submit.dto';
 import { OnboardingAction, OnboardingStatus } from './types/onboarding.types';
+import { LaunchProgramService } from '../launch-program/launch-program.service';
 import { UploadSessionsService } from '../upload-sessions/upload-sessions.service';
 
 type LoadedUser = Prisma.UserGetPayload<{
@@ -55,6 +56,7 @@ export class OnboardingService {
     private readonly prisma: PrismaService,
     private readonly uploadSessions: UploadSessionsService,
     private readonly businessHours: BusinessHoursService,
+    private readonly launchProgramService: LaunchProgramService,
   ) {}
 
   async submit(dbUser: User, dto: OnboardingSubmitDto) {
@@ -527,6 +529,7 @@ export class OnboardingService {
       });
     }
 
+    await this.launchProgramService.activateBusinessIfNeeded(tx, business.id);
     await tx.user.update({ where: { id: user.id }, data: { onboardingStep: null } });
   }
 
@@ -601,6 +604,10 @@ export class OnboardingService {
       where: { id: business.id },
       data: { status: shouldBePending ? BusinessStatus.PENDING : BusinessStatus.ACTIVE },
     });
+
+    if (!shouldBePending) {
+      await this.launchProgramService.activateBusinessIfNeeded(tx, business.id);
+    }
 
     const newOnboardingStep = shouldBePending ? 4 : null;
     await tx.user.update({ where: { id: user.id }, data: { onboardingStep: newOnboardingStep } });

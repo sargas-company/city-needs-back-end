@@ -45,7 +45,7 @@ export class LaunchProgramProcessor extends WorkerHost {
 
       const activeBusinesses = await this.prisma.business.findMany({
         where: { launchProgramStatus: 'ACTIVE' },
-        select: { id: true, createdAt: true, acceptedOffersCount: true },
+        select: { id: true, createdAt: true, activatedAt: true, acceptedOffersCount: true },
       });
 
       if (activeBusinesses.length === 0) {
@@ -96,6 +96,7 @@ export class LaunchProgramProcessor extends WorkerHost {
         select: {
           id: true,
           createdAt: true,
+          activatedAt: true,
           acceptedOffersCount: true,
           launchProgramStatus: true,
           launchDeadlineNotifiedAt: true,
@@ -122,8 +123,6 @@ export class LaunchProgramProcessor extends WorkerHost {
         where: { businessId, status: 'PAST_DUE' },
         select: { currentPeriodEndAt: true },
       });
-
-      // TODO Test process module work
 
       if (pastDue) {
         const gracePeriodDays = Number(process.env.BILLING_GRACE_PAID_PERIOD_DAYS ?? 3);
