@@ -43,9 +43,6 @@ export class GooglePlacesDto {
   icon?: string;
 
   @ApiPropertyOptional()
-  formatted_phone_number?: string;
-
-  @ApiPropertyOptional()
   international_phone_number?: string;
 
   @ApiPropertyOptional()

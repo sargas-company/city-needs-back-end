@@ -115,8 +115,8 @@ export class GetBusinessesQueryDto extends CursorPaginationQueryDto {
   @IsOptional()
   @Type(() => Number)
   @IsInt()
-  @IsEnum([1, 5])
-  withinKm?: 1 | 5;
+  @IsEnum([1, 3, 5])
+  withinKm?: 1 | 3 | 5;
 
   // ------------------------------------------------------------
   // OPEN NOW

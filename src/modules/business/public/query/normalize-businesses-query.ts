@@ -20,7 +20,7 @@ export type NormalizedBusinessesQuery = {
 
   lat?: number;
   lng?: number;
-  radiusMeters?: 1000 | 5000;
+  radiusMeters?: 1000 | 3000 | 5000;
 
   availabilityDate?: string;
   availabilityTime?: string;
@@ -111,12 +111,18 @@ export function normalizeBusinessesQuery(
   // Normalize radius
   // -----------------------------------------
   const withinKm = query.withinKm;
-  let radiusMeters: 1000 | 5000 | undefined;
+  let radiusMeters: 1000 | 3000 | 5000 | undefined;
 
-  if (withinKm === 1) {
-    radiusMeters = 1000;
-  } else if (withinKm === 5) {
-    radiusMeters = 5000;
+  switch (withinKm) {
+    case 1:
+      radiusMeters = 1000;
+      break;
+    case 3:
+      radiusMeters = 3000;
+      break;
+    case 5:
+      radiusMeters = 5000;
+      break;
   }
 
   // -----------------------------------------

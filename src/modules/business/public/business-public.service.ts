@@ -60,7 +60,6 @@ export class BusinessPublicService {
         }
 
         const queryTerms = [query.search, category?.title].filter((t): t is string => !!t);
-
         // Nothing to search Google for (no text, no resolved category) — skip the call.
         if (queryTerms.length > 0) {
           // `city` is optional here on purpose: if the user didn't filter by city,
@@ -133,7 +132,7 @@ export class BusinessPublicService {
     // 7. Final response
     // ---------------------------------------
     return {
-      data: [...externalRows, ...cnData],
+      data: [...cnData, ...externalRows],
       meta: {
         nextCursor,
         hasNextPage,

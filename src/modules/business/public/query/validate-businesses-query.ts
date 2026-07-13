@@ -72,7 +72,7 @@ export function validateBusinessesQuery(query: NormalizedBusinessesQuery): void 
     }
 
     // safety check (should not happen if DTO is correct)
-    if (radiusMeters !== 1000 && radiusMeters !== 5000) {
+    if (radiusMeters !== 1000 && radiusMeters !== 5000 && radiusMeters !== 3000) {
       throw new BadRequestException('Invalid radius value');
     }
   }

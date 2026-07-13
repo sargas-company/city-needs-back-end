@@ -10,12 +10,11 @@ import { BusinessSource, ExternalBusinessDto } from './dto/external-business.dto
 import { GooglePlacesDto } from './dto/google-places.dto';
 import { GooglePlacesError } from './errors/google-places-error';
 
-// const GOOGLE_NEARBY_SEARCH_URL = 'https://maps.googleapis.com/maps/api/place/nearbysearch/json';
 const GOOGLE_TEXT_SEARCH_URL = 'https://maps.googleapis.com/maps/api/place/textsearch/json';
 const GOOGLE_PLACE_DETAILS_URL = 'https://maps.googleapis.com/maps/api/place/details/json';
 
 const PLACE_DETAILS_FIELDS =
-  'place_id,name,formatted_phone_number,international_phone_number,website,url,opening_hours,icon';
+  'place_id,name,international_phone_number,website,url,opening_hours,icon';
 
 interface TextSearchParams {
   query: string;
@@ -106,7 +105,7 @@ export class GooglePlacesService {
     },
   ): Promise<ExternalBusinessDto[]> {
     const { lat, lng, query } = input;
-    const radius = input.radius ?? this.defaultRadiusM();
+    const radius = input.radius ?? Number(this.defaultRadiusM());
     const locationLabel = input.cacheLabel ?? `${lat.toFixed(3)},${lng.toFixed(3)}`;
     const cacheKey = `gp:text:${locationLabel}:${radius}:${query}:${input.openNow ? 1 : 0}:${input.bestPrice ? 1 : 0}`;
     const cached = await this.redis.getJson<ExternalBusinessDto[]>(cacheKey);
@@ -223,10 +222,10 @@ export class GooglePlacesService {
   }
 
   private fallbackThreshold(): number {
-    return this.config.get<number>('GOOGLE_FALLBACK_THRESHOLD', 6);
+    return this.config.get<number>('GOOGLE_FALLBACK_THRESHOLD', 3);
   }
 
   private defaultRadiusM(): number {
-    return this.config.get<number>('GOOGLE_FALLBACK_RADIUS_M', 5000);
+    return this.config.get<number>('GOOGLE_FALLBACK_RADIUS_M', 3000);
   }
 }
