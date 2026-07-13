@@ -14,6 +14,7 @@ import { BusinessServicesController } from './services/business-services.control
 import { BusinessServicesService } from './services/business-services.service';
 import { AvailabilityModule } from '../availability/availability.module';
 import { BookingModule } from '../booking/booking.module';
+import { GooglePlacesModule } from '../google-places/google-places.module';
 import { VerificationFilesModule } from '../verification-files/verification-files.module';
 import { VideoProcessingModule } from '../video-processing/video-processing.module';
 
@@ -21,6 +22,7 @@ import { VideoProcessingModule } from '../video-processing/video-processing.modu
   imports: [
     FirebaseModule,
     StorageModule,
+    GooglePlacesModule,
     AvailabilityModule,
     BookingModule,
     VerificationFilesModule,

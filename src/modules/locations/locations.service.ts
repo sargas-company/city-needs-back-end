@@ -13,7 +13,7 @@ const GOOGLE_AUTOCOMPLETE_URL = 'https://maps.googleapis.com/maps/api/place/auto
 const GOOGLE_PLACE_DETAILS_URL = 'https://maps.googleapis.com/maps/api/place/details/json';
 
 const AUTOCOMPLETE_LIMIT = 5;
-const GOOGLE_TIMEOUT_MS = 8_000;
+export const GOOGLE_TIMEOUT_MS = 8_000;
 
 @Injectable()
 export class LocationsService {

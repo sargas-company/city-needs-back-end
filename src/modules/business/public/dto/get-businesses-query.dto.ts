@@ -38,6 +38,15 @@ export class GetBusinessesQueryDto extends CursorPaginationQueryDto {
   @IsUUID()
   categoryId?: string;
 
+  @ApiPropertyOptional({
+    description: 'To fetch only google businesses',
+    example: true,
+  })
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  onlyGoogleBusinesses?: boolean;
+
   // ------------------------------------------------------------
   // CITY
   // ------------------------------------------------------------

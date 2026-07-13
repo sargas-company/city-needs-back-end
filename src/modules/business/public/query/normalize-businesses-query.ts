@@ -11,6 +11,7 @@ export type NormalizedBusinessesQuery = {
   search?: string;
   categoryId?: string;
   city?: string;
+  onlyGoogleBusinesses?: boolean;
 
   priceMin?: number;
   priceMax?: number;
@@ -104,6 +105,8 @@ export function normalizeBusinessesQuery(
   // -----------------------------------------
   const openNow = query.openNow === true;
 
+  const onlyGoogleBusinesses = query.onlyGoogleBusinesses === true;
+
   // -----------------------------------------
   // Normalize radius
   // -----------------------------------------
@@ -134,6 +137,7 @@ export function normalizeBusinessesQuery(
     search,
     categoryId: query.categoryId,
     city: query.city,
+    onlyGoogleBusinesses,
 
     priceMin,
     priceMax,

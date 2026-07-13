@@ -34,6 +34,24 @@ export class RedisService implements OnModuleDestroy {
     }
   }
 
+  async getJson<T>(key: string): Promise<T | null> {
+    try {
+      const raw = await this.client.get(key);
+      return raw ? (JSON.parse(raw) as T) : null;
+    } catch (error) {
+      this.logger.warn(`Redis getJson failed: key=${key} error=${String(error)}`);
+      return null;
+    }
+  }
+
+  async setJson(key: string, value: unknown, ttlSec: number): Promise<void> {
+    try {
+      await this.client.set(key, JSON.stringify(value), 'EX', ttlSec);
+    } catch (error) {
+      this.logger.warn(`Redis setJson failed: key=${key} error=${String(error)}`);
+    }
+  }
+
   async onModuleDestroy() {
     await this.client.quit().catch(() => undefined);
   }

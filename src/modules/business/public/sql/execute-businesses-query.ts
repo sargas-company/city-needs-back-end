@@ -18,6 +18,14 @@ export async function executeBusinessesQuery(
 }> {
   const builder = BUSINESS_SQL_BUILDERS[query.sort];
 
+  if (query.onlyGoogleBusinesses) {
+    return {
+      rows: [],
+      hasNextPage: false,
+      nextCursor: null,
+    };
+  }
+
   if (!builder) {
     throw new BadRequestException('Unsupported sorting strategy');
   }

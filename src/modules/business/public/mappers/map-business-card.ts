@@ -1,3 +1,4 @@
+import { BusinessSource } from '../../../google-places/dto/external-business.dto';
 import { BusinessCardDto } from '../dto/business-card.dto';
 
 export function mapBusinessCard(
@@ -17,9 +18,11 @@ export function mapBusinessCard(
   extra?: {
     distance?: number;
     isSaved?: boolean;
+    source?: BusinessSource;
   },
 ): BusinessCardDto {
   return {
+    source: extra?.source ?? BusinessSource.CN,
     id: business.id,
     name: business.name,
     logoUrl: business.logo?.url ?? null,

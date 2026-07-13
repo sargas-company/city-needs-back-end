@@ -3,6 +3,7 @@ import { ApiOperation, ApiQuery, ApiResponse } from '@nestjs/swagger';
 
 import { BusinessSort } from './dto/business-sort.enum';
 import { GetBusinessesResponseDto } from './dto/get-businesses-response.dto';
+import { GooglePlacesDto } from '../../google-places/dto/google-places.dto';
 
 export function BusinessPublicGetBusinessesSwagger() {
   return applyDecorators(
@@ -220,6 +221,31 @@ Rules:
       status: 200,
       description: 'Businesses list',
       type: GetBusinessesResponseDto,
+    }),
+  );
+}
+
+export function BusinessPublicGetGoogleBusinessDetailsSwagger() {
+  return applyDecorators(
+    ApiOperation({
+      summary: 'Google place details',
+      description: `
+Returns Google Places details for a given placeId.
+      `,
+    }),
+
+    ApiQuery({
+      name: 'placeId',
+      required: true,
+      type: String,
+      example: 'ChIJN1t_tDeuEmsRUsoyG83frY4',
+      description: 'Google place_id to fetch details for',
+    }),
+
+    ApiResponse({
+      status: 200,
+      description: 'Google place details',
+      type: GooglePlacesDto,
     }),
   );
 }

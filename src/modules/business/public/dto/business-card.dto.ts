@@ -1,6 +1,15 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
+import { BusinessSource } from '../../../google-places/dto/external-business.dto';
+
 export class BusinessCardDto {
+  @ApiPropertyOptional({
+    description: 'Business source',
+    enum: Object.values(BusinessSource),
+    example: BusinessSource.CN,
+  })
+  source?: BusinessSource;
+
   @ApiProperty({ example: 'cee78984-4c94-402b-8df8-d1ba094a5d0a' })
   id!: string;
 
