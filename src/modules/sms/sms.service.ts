@@ -33,7 +33,7 @@ export class SmsService {
       }
 
       const appUrl = this.config.get<string>('APP_URL');
-      const body = `A customer is looking for you on City Needs. Claim your free profile: ${appUrl}/signup .`;
+      const body = `A customer is looking for you on City Needs. Claim your free profile: ${appUrl}/sign-up or check City Needs website: https://www.cityneeds.ca/`;
 
       await this.enqueue({ kind: 'invite-business', to, body });
       this.logger.log(`vendor invite queued placeId=${placeId}`);

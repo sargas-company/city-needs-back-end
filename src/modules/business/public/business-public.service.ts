@@ -44,7 +44,7 @@ export class BusinessPublicService {
 
     let externalRows: ExternalBusinessDto[] = [];
 
-    if (this.googleFallback.shouldFallback(rows.length) || query.onlyGoogleBusinesses) {
+    if (this.googleFallback.shouldFallback(rows.length)) {
       try {
         // `search` and `categoryId` are independent filters — a user can have both set at once.
         // Google's legacy Nearby Search `type` enum doesn't cover most of our categories (only
