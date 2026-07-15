@@ -5,9 +5,10 @@ import { PrismaService } from 'src/prisma/prisma.service';
 
 import { OfferController } from './offer.controller';
 import { OfferService } from './offer.service';
+import { LaunchProgramModule } from '../launch-program/launch-program.module';
 
 @Module({
-  imports: [FirebaseModule, NotificationsModule],
+  imports: [FirebaseModule, NotificationsModule, LaunchProgramModule],
   controllers: [OfferController],
   providers: [OfferService, PrismaService],
   exports: [OfferService],

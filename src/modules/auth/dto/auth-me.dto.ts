@@ -5,6 +5,7 @@ import {
   FileType,
   VideoProcessingStatus,
 } from '@prisma/client';
+import { IsNumber, IsString } from 'class-validator';
 import { BusinessPlan } from 'src/modules/billing/billing.service';
 
 import { MeLocationDto } from './location/me-location.dto';
@@ -227,6 +228,25 @@ export class BillingUsageDto {
   reels!: number;
 }
 
+class LaunchProgramDto {
+  @IsString()
+  @ApiProperty()
+  status!: 'ACTIVE' | 'LOCKED' | 'FREE';
+  @IsNumber()
+  @ApiProperty()
+  opportunitiesProgress!: number;
+  @IsNumber()
+  @ApiProperty()
+  opportunitiesTarget!: number;
+  @IsNumber()
+  @ApiProperty()
+  opportunitiesRemaining!: number;
+  @ApiProperty({ nullable: true })
+  freeDaysRemaining!: number | null;
+  @ApiProperty({ nullable: true })
+  freeEndsAt!: string | null;
+}
+
 export class BillingDto {
   @ApiProperty({ enum: BusinessPlan })
   plan!: BusinessPlan;
@@ -242,6 +262,9 @@ export class BillingDto {
 
   @ApiProperty({ type: BillingSubscriptionPublicDto, nullable: true })
   subscription!: BillingSubscriptionPublicDto | null;
+
+  @ApiProperty({ type: LaunchProgramDto, nullable: true })
+  launchProgram!: LaunchProgramDto | null;
 }
 
 export class AuthMeDto {

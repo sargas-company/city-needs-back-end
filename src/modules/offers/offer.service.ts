@@ -8,6 +8,8 @@ import {
 import { NeedStatus, OfferStatus, Prisma, UserRole } from '@prisma/client';
 import { NotificationType } from '@prisma/client';
 import { decodeCursor, encodeCursor, PaginationCursor } from 'src/common/utils/cursor.util';
+import { BILLING_GRACE_PERIOD_DAYS } from 'src/modules/billing/config/billing-grace-period.config';
+import { buildIsPremiumSql } from 'src/modules/business/public/sql/fragments/is-premium.sql';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 
@@ -22,6 +24,8 @@ import {
 } from './dto/offer-response.dto';
 import { OfferWithBusinessDto, OfferWithBusinessListDto } from './dto/offer-with-business.dto';
 import { OfferWithNeedDto, OfferWithNeedListDto } from './dto/offer-with-need.dto';
+import { shouldLock } from '../../common/utils/launch-program.util';
+import { LaunchProgramService } from '../launch-program/launch-program.service';
 
 // ---------------------------------------------------------------------------
 // Prisma selects
@@ -63,6 +67,53 @@ const OFFER_WITH_NEED_SELECT = {
 type OfferWithNeedRow = Prisma.OfferGetPayload<{ select: typeof OFFER_WITH_NEED_SELECT }>;
 
 // ---------------------------------------------------------------------------
+// getOffersForNeed: premium-first, price-ascending cursor pagination
+// ---------------------------------------------------------------------------
+
+type OfferForNeedRow = {
+  id: string;
+  price: number;
+  message: string | null;
+  status: OfferStatus;
+  createdAt: Date;
+  isPremium: boolean;
+  businessId: string;
+  businessName: string;
+  ratingAvg: number;
+  ratingCount: number;
+  logoId: string | null;
+  logoUrl: string | null;
+};
+
+type OfferForNeedCursor = { isPremium: 0 | 1; price: number; id: string };
+
+function encodeOfferForNeedCursor(payload: OfferForNeedCursor): string {
+  return Buffer.from(JSON.stringify(payload)).toString('base64');
+}
+
+function decodeOfferForNeedCursor(raw: string): OfferForNeedCursor {
+  try {
+    const parsed = JSON.parse(Buffer.from(raw, 'base64').toString('utf-8')) as unknown as {
+      isPremium: unknown;
+      price: unknown;
+      id: unknown;
+    };
+
+    if (
+      (parsed.isPremium !== 0 && parsed.isPremium !== 1) ||
+      typeof parsed.price !== 'number' ||
+      typeof parsed.id !== 'string'
+    ) {
+      throw new Error('invalid shape');
+    }
+
+    return parsed as OfferForNeedCursor;
+  } catch {
+    throw new BadRequestException('Invalid pagination cursor');
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Service
 // ---------------------------------------------------------------------------
 
@@ -71,6 +122,7 @@ export class OfferService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notificationsService: NotificationsService,
+    private readonly launchProgramService: LaunchProgramService,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -193,45 +245,66 @@ export class OfferService {
 
     const limit = Math.min(query.limit ?? 10, 50);
 
-    let decoded: PaginationCursor | undefined;
+    let decoded: OfferForNeedCursor | undefined;
     if (query.cursor !== undefined) {
-      decoded = decodeCursor(query.cursor);
+      decoded = decodeOfferForNeedCursor(query.cursor);
     }
 
-    const items = await this.prisma.offer.findMany({
-      where: {
-        needId,
-        ...(query.status !== undefined && { status: query.status }),
-      },
-      select: {
-        id: true,
-        price: true,
-        message: true,
-        status: true,
-        createdAt: true,
-        business: {
-          select: {
-            id: true,
-            name: true,
-            ratingAvg: true,
-            ratingCount: true,
-            logo: { select: { id: true, url: true } },
-          },
-        },
-      },
-      take: limit + 1,
-      ...(decoded !== undefined && {
-        cursor: OfferService.makeOfferCursor(decoded),
-        skip: 1,
-      }),
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    });
+    const isPremiumExpr = buildIsPremiumSql('b', BILLING_GRACE_PERIOD_DAYS);
+
+    const cursorCondition = decoded
+      ? Prisma.sql`
+          AND (
+            ${isPremiumExpr}::int < ${decoded.isPremium}
+            OR (
+              ${isPremiumExpr}::int = ${decoded.isPremium}
+              AND (
+                o.price > ${decoded.price}
+                OR (o.price = ${decoded.price} AND o.id < ${decoded.id})
+              )
+            )
+          )
+        `
+      : Prisma.empty;
+
+    const items = await this.prisma.$queryRaw<OfferForNeedRow[]>`
+      SELECT
+        o.id,
+        o.price,
+        o.message,
+        o.status,
+        o."createdAt",
+        ${isPremiumExpr} AS "isPremium",
+        b.id AS "businessId",
+        b.name AS "businessName",
+        b."ratingAvg",
+        b."ratingCount",
+        f.id AS "logoId",
+        f.url AS "logoUrl"
+      FROM offers o
+      JOIN businesses b ON b.id = o."businessId"
+      LEFT JOIN files f ON f.id = b.logo
+      WHERE o."needId" = ${needId}
+        ${query.status !== undefined ? Prisma.sql`AND o.status = ${query.status}::"OfferStatus"` : Prisma.empty}
+        ${cursorCondition}
+      ORDER BY
+        ${isPremiumExpr} DESC,
+        o.price ASC,
+        o.id DESC
+      LIMIT ${limit + 1}
+    `;
 
     const hasNextPage = items.length > limit;
     const data = hasNextPage ? items.slice(0, limit) : items;
     const last = data.at(-1);
     const nextCursor =
-      hasNextPage && last !== undefined ? encodeCursor(last.id, last.createdAt) : null;
+      hasNextPage && last !== undefined
+        ? encodeOfferForNeedCursor({
+            isPremium: last.isPremium ? 1 : 0,
+            price: last.price,
+            id: last.id,
+          })
+        : null;
 
     return {
       data: data.map(
@@ -242,11 +315,11 @@ export class OfferService {
           status: o.status,
           createdAt: o.createdAt.toISOString(),
           business: {
-            id: o.business.id,
-            name: o.business.name,
-            ratingAvg: o.business.ratingAvg ?? null,
-            ratingCount: o.business.ratingCount,
-            logo: o.business.logo ?? null,
+            id: o.businessId,
+            name: o.businessName,
+            ratingAvg: o.ratingAvg ?? null,
+            ratingCount: o.ratingCount,
+            logo: o.logoId !== null && o.logoUrl !== null ? { id: o.logoId, url: o.logoUrl } : null,
           },
         }),
       ),
@@ -421,9 +494,7 @@ export class OfferService {
     type NeedLock = { id: string; userId: string; status: string };
 
     try {
-      let ownerUserId: string | null = null;
-
-      const result = await this.prisma.$transaction(async (tx) => {
+      const { result, offeredBusiness } = await this.prisma.$transaction(async (tx) => {
         // Lock offer row first to serialise concurrent accept requests on the same offer.
         const [offer] = await tx.$queryRaw<OfferLock[]>`
           SELECT id, "needId", status FROM offers WHERE id = ${offerId} FOR UPDATE
@@ -482,21 +553,40 @@ export class OfferService {
 
         const business = await tx.business.findUnique({
           where: { id: accepted.businessId },
-          select: { ownerUserId: true },
         });
 
-        ownerUserId = business?.ownerUserId ?? null;
-
-        return { ...accepted, needId: need.id, needStatus: NeedStatus.CLOSED };
+        return {
+          result: { ...accepted, needId: need.id, needStatus: NeedStatus.CLOSED },
+          offeredBusiness: business ?? null,
+        };
       });
 
-      if (ownerUserId) {
+      if (offeredBusiness) {
         void this.notificationsService
           .sendToUser({
-            userId: ownerUserId,
+            userId: offeredBusiness.ownerUserId,
             type: NotificationType.OFFER_ACCEPTED,
           })
           .catch(() => {});
+      }
+
+      const launchProgramSettings = await this.launchProgramService.getSettings();
+      const currentDate = new Date();
+      if (offeredBusiness) {
+        const shouldBusinessLock = shouldLock(offeredBusiness, launchProgramSettings, currentDate);
+        if (shouldBusinessLock) {
+          const isBusinessLocked = await this.launchProgramService.lockBusiness(result.businessId);
+          if (isBusinessLocked) {
+            if (offeredBusiness) {
+              void this.notificationsService
+                .sendToUser({
+                  userId: offeredBusiness.ownerUserId,
+                  type: NotificationType.BUSINESS_TRIAL_EXPIRED,
+                })
+                .catch(() => {});
+            }
+          }
+        }
       }
 
       return result;

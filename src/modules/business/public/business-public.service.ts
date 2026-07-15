@@ -123,6 +123,7 @@ export class BusinessPublicService {
         return mapBusinessCard(business, {
           distance: row.distance,
           isSaved: row.isSaved,
+          isPremium: row.isPremium,
           source: BusinessSource.CN,
         });
       })

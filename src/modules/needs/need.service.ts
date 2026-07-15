@@ -415,7 +415,10 @@ export class NeedService {
 
   private static toDto(
     need: NeedRow,
-    extras: { hasMyOffer: boolean; myOfferId: string | null } = { hasMyOffer: false, myOfferId: null },
+    extras: { hasMyOffer: boolean; myOfferId: string | null } = {
+      hasMyOffer: false,
+      myOfferId: null,
+    },
   ): NeedResponseDto {
     return {
       id: need.id,
@@ -432,7 +435,7 @@ export class NeedService {
       offersCount: need._count.offers,
       hasMyOffer: extras.hasMyOffer,
       myOfferId: extras.myOfferId,
-      expiresAt: need.expiresAt!.toISOString(),
+      expiresAt: need.expiresAt.toISOString(),
       createdAt: need.createdAt.toISOString(),
       updatedAt: need.updatedAt.toISOString(),
     };

@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { BILLING_GRACE_PERIOD_DAYS } from 'src/modules/billing/config/billing-grace-period.config';
 
 import { SqlBuilderResult } from './types';
 import { NormalizedBusinessesQuery } from '../../query/normalize-businesses-query';
@@ -6,6 +7,7 @@ import { buildAvailabilitySql } from '../fragments/availability.sql';
 import { buildBaseBusinessFiltersSql } from '../fragments/base-business-filters.sql';
 import { buildBusinessPriceFilterSql } from '../fragments/business-price-filter.sql';
 import { buildDistanceSql } from '../fragments/distance.sql';
+import { buildIsPremiumSql } from '../fragments/is-premium.sql';
 import { buildIsSavedSql } from '../fragments/is-saved.sql';
 import { buildOpenNowSql } from '../fragments/open-now.sql';
 import { buildServiceSearchSql } from '../fragments/service-search.sql';
@@ -13,12 +15,15 @@ import { buildServiceSearchSql } from '../fragments/service-search.sql';
 /**
  * NEARBY sorting
  *
- * Distance-based ordering (meters)
+ * Distance-based ordering (meters) — kept as pure distance order on purpose:
+ * Premium ranking must not override proximity here.
  * Deterministic cursor: (distance, id)
  *
  * Order:
  *  - distance ASC
  *  - id DESC
+ *
+ * isPremium is returned for display only (badge), never used in ORDER BY/cursor.
  */
 export function buildNearbyBusinessesSql(
   query: NormalizedBusinessesQuery,
@@ -31,6 +36,7 @@ export function buildNearbyBusinessesSql(
 ): SqlBuilderResult<{
   id: string;
   distance: number;
+  isPremium: boolean;
 }> {
   const { lat, lng, limit, openNow, radiusMeters, userId } = query;
 
@@ -41,6 +47,7 @@ export function buildNearbyBusinessesSql(
   const distanceSql = buildDistanceSql(latitude, longitude);
 
   const { leftJoin: isSavedJoin, selectExpr: isSavedExpr } = buildIsSavedSql(userId, 'b');
+  const isPremiumExpr = buildIsPremiumSql('b', BILLING_GRACE_PERIOD_DAYS);
 
   /**
    * Optional radius filter (withinKm)
@@ -68,12 +75,14 @@ export function buildNearbyBusinessesSql(
     SELECT
       sub.id,
       sub.distance,
-      sub."isSaved"
+      sub."isSaved",
+      sub."isPremium"
     FROM (
       SELECT
         b.id,
         ${distanceSql} AS distance,
-        ${isSavedExpr} AS "isSaved"
+        ${isSavedExpr} AS "isSaved",
+        ${isPremiumExpr} AS "isPremium"
       FROM businesses b
       JOIN locations l ON l."businessId" = b.id
       ${isSavedJoin}
@@ -101,5 +110,6 @@ export function buildNearbyBusinessesSql(
       distance: row.distance,
       id: row.id,
     }),
+    // NOTE: isPremium intentionally excluded from cursor values — nearby stays pure distance order.
   };
 }

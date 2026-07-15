@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { BILLING_GRACE_PERIOD_DAYS } from 'src/modules/billing/config/billing-grace-period.config';
 
 import { SqlBuilderResult } from './types';
 import { NormalizedBusinessesQuery } from '../../query/normalize-businesses-query';
@@ -6,6 +7,7 @@ import { buildAvailabilitySql } from '../fragments/availability.sql';
 import { buildBaseBusinessFiltersSql } from '../fragments/base-business-filters.sql';
 import { buildBusinessPriceFilterSql } from '../fragments/business-price-filter.sql';
 import { buildDistanceSql } from '../fragments/distance.sql';
+import { buildIsPremiumSql } from '../fragments/is-premium.sql';
 import { buildIsSavedSql } from '../fragments/is-saved.sql';
 import { buildOpenNowSql } from '../fragments/open-now.sql';
 import { buildServiceSearchSql } from '../fragments/service-search.sql';
@@ -13,19 +15,22 @@ import { buildServiceSearchSql } from '../fragments/service-search.sql';
 /**
  * POPULAR sorting
  *
+ * Premium businesses always rank first; within each tier:
  * popularity = COUNT(bookings) in last 30 days
- * deterministic cursor: (popularity, id)
+ * deterministic cursor: (isPremium, popularity, id)
  */
 export function buildPopularBusinessesSql(
   query: NormalizedBusinessesQuery,
   decodedCursor: {
     values: {
+      isPremium: number;
       popularity: number;
       id: string;
     };
   } | null,
 ): SqlBuilderResult<{
   id: string;
+  isPremium: boolean;
   popularity: number;
 }> {
   const { limit, openNow, lat, lng, radiusMeters, userId } = query;
@@ -37,14 +42,21 @@ export function buildPopularBusinessesSql(
     needsDistance && lat !== undefined && lng !== undefined ? buildDistanceSql(lat, lng) : null;
 
   const { leftJoin: isSavedJoin, selectExpr: isSavedExpr } = buildIsSavedSql(userId, 'b');
+  const isPremiumExpr = buildIsPremiumSql('b', BILLING_GRACE_PERIOD_DAYS);
 
   const cursorCondition = decodedCursor
     ? Prisma.sql`
       HAVING
-        COUNT(sub.booking_id) < ${decodedCursor.values.popularity}
+        sub."isPremium" < ${decodedCursor.values.isPremium}
         OR (
-          COUNT(sub.booking_id) = ${decodedCursor.values.popularity}
-          AND sub.id < ${decodedCursor.values.id}
+          sub."isPremium" = ${decodedCursor.values.isPremium}
+          AND (
+            COUNT(sub.booking_id) < ${decodedCursor.values.popularity}
+            OR (
+              COUNT(sub.booking_id) = ${decodedCursor.values.popularity}
+              AND sub.id < ${decodedCursor.values.id}
+            )
+          )
         )
     `
     : Prisma.empty;
@@ -52,6 +64,7 @@ export function buildPopularBusinessesSql(
   const sql = Prisma.sql`
     SELECT
       sub.id,
+      sub."isPremium",
       COUNT(sub.booking_id)::int AS popularity
       ${needsDistance ? Prisma.sql`, sub.distance` : Prisma.empty},
       sub."isSaved"
@@ -60,7 +73,8 @@ export function buildPopularBusinessesSql(
         b.id,
         book.id AS booking_id
         ${needsDistance ? Prisma.sql`, ${distanceSql} AS distance` : Prisma.empty},
-        ${isSavedExpr} AS "isSaved"
+        ${isSavedExpr} AS "isSaved",
+        ${isPremiumExpr} AS "isPremium"
       FROM businesses b
       LEFT JOIN bookings book
         ON book."businessId" = b.id
@@ -81,16 +95,17 @@ export function buildPopularBusinessesSql(
         ${needsDistance ? Prisma.sql`AND ${distanceSql} <= ${radiusMeters}` : Prisma.empty}
     ) sub
 
-    GROUP BY sub.id ${needsDistance ? Prisma.sql`, sub.distance` : Prisma.empty}, sub."isSaved"
+    GROUP BY sub.id ${needsDistance ? Prisma.sql`, sub.distance` : Prisma.empty}, sub."isSaved", sub."isPremium"
     ${cursorCondition}
 
-    ORDER BY popularity DESC, sub.id DESC
+    ORDER BY sub."isPremium" DESC, popularity DESC, sub.id DESC
     LIMIT ${limit + 1}
   `;
 
   return {
     sql,
     extractCursorValues: (row) => ({
+      isPremium: row.isPremium ? 1 : 0,
       popularity: row.popularity,
       id: row.id,
     }),

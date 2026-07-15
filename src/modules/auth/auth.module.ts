@@ -15,10 +15,11 @@ import { MeLocationService } from './me-location.service';
 import { PasswordResetSuccessController } from './password-reset-success.controller';
 import { PasswordResetService } from './password-reset.service';
 import { OptionalAuthGuard } from '../../common/guards/optional-auth.guard';
+import { LaunchProgramModule } from '../launch-program/launch-program.module';
 import { MailModule } from '../mail/mail.module';
 
 @Module({
-  imports: [FirebaseModule, HttpModule, BillingModule, MailModule],
+  imports: [FirebaseModule, HttpModule, BillingModule, MailModule, LaunchProgramModule],
   controllers: [
     AuthController,
     MeLocationController,
