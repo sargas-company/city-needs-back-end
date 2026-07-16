@@ -145,7 +145,14 @@ export class ReviewService {
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       include: {
         user: {
-          select: { username: true },
+          select: {
+            username: true,
+            avatar: {
+              select: {
+                url: true,
+              },
+            },
+          },
         },
       },
     });
@@ -163,6 +170,7 @@ export class ReviewService {
         comment: r.comment,
         createdAt: r.createdAt.toISOString(),
         authorName: r.user?.username ?? null,
+        authorAvatar: r.user?.avatar?.url ?? null,
       })),
       meta: {
         nextCursor,
