@@ -1,3 +1,4 @@
+import { CITIES } from '../../../../common/config/cities.config';
 import { BusinessSort } from '../dto/business-sort.enum';
 import { GetBusinessesQueryDto } from '../dto/get-businesses-query.dto';
 
@@ -97,9 +98,6 @@ export function normalizeBusinessesQuery(
 
   const priceMax = typeof query.priceMax === 'number' ? query.priceMax : undefined;
 
-  const lat = typeof query.lat === 'number' ? query.lat : undefined;
-  const lng = typeof query.lng === 'number' ? query.lng : undefined;
-
   // -----------------------------------------
   // Normalize booleans
   // -----------------------------------------
@@ -123,6 +121,23 @@ export function normalizeBusinessesQuery(
     case 5:
       radiusMeters = 5000;
       break;
+  }
+
+  // -----------------------------------------
+  // Resolve geo anchor
+  //
+  // When a radius/nearby search is actually happening and a city filter is
+  // selected, anchor the distance calculation to that city's hardcoded
+  // center instead of trusting client-supplied lat/lng — the client's GPS
+  // position may belong to a different city than the one being filtered on.
+  // -----------------------------------------
+  let lat = typeof query.lat === 'number' ? query.lat : undefined;
+  let lng = typeof query.lng === 'number' ? query.lng : undefined;
+
+  const needsGeoAnchor = radiusMeters !== undefined || sort === BusinessSort.NEARBY;
+
+  if (needsGeoAnchor && query.city && CITIES[query.city]) {
+    ({ lat, lng } = CITIES[query.city].center);
   }
 
   // -----------------------------------------
