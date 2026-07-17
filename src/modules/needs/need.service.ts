@@ -4,7 +4,7 @@ import { decodeCursor, encodeCursor } from 'src/common/utils/cursor.util';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 
-const NEARBY_RADIUS_KM = 3;
+const NEARBY_RADIUS_KM = 5;
 
 import { CreateNeedDto } from './dto/create-need.dto';
 import { GetMyNeedsQueryDto } from './dto/get-my-needs-query.dto';
