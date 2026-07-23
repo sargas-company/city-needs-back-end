@@ -56,7 +56,7 @@ export class SmsService {
 
   private async enqueue(payload: SmsJobPayload): Promise<void> {
     await this.smsQueue.add(payload.kind, payload, {
-      attempts: 1,
+      attempts: 3,
       backoff: { type: 'exponential', delay: 3000 },
       removeOnComplete: true,
       removeOnFail: 1000,
