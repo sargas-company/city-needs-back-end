@@ -51,4 +51,8 @@ export class ExternalBusinessDto {
   @ApiPropertyOptional()
   @IsOptional()
   mapsUrl?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  rating?: number;
 }

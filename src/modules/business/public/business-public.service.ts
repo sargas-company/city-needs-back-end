@@ -12,6 +12,7 @@ import { executeBusinessesQuery } from './sql/execute-businesses-query';
 import { City } from '../../../common/config/cities.config';
 import { BusinessSource, ExternalBusinessDto } from '../../google-places/dto/external-business.dto';
 import { GooglePlacesService } from '../../google-places/google-places.service';
+import { SmsService } from '../../sms/sms.service';
 
 @Injectable()
 export class BusinessPublicService {
@@ -20,6 +21,7 @@ export class BusinessPublicService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly googleFallback: GooglePlacesService,
+    private readonly smsService: SmsService,
   ) {}
 
   async getBusinesses(
@@ -81,6 +83,35 @@ export class BusinessPublicService {
     }
 
     // ---------------------------------------
+    // 3.1 Cap combined result at query.limit (CN always first).
+    // `rows.length` is always <= query.limit (executeBusinessesQuery already
+    // enforces this), so the remaining slot count is never negative.
+    // ---------------------------------------
+    externalRows = externalRows.slice(0, query.limit - rows.length);
+
+    // Auto-invite is best-effort — never let it break the search response (§B4).
+    // Skip the Place Details call entirely for businesses already invited (avoids
+    // burning Google quota on repeat search results for the same place).
+    externalRows.forEach((row) => {
+      this.smsService
+        .hasVendorInviteBeenSent(row.placeId)
+        .then(async (alreadyInvited) => {
+          if (alreadyInvited) return;
+
+          const placeDetails = await this.googleFallback.placeDetails(row.placeId);
+          if (placeDetails?.international_phone_number) {
+            await this.smsService.sendBusinessInviteSms(
+              placeDetails.international_phone_number,
+              row.placeId,
+            );
+          }
+        })
+        .catch((e) => {
+          this.logger.warn(`vendor auto-invite degraded placeId=${row.placeId}: ${String(e)}`);
+        });
+    });
+
+    // ---------------------------------------
     // 4. Empty result
     // ---------------------------------------
     if (rows.length === 0 || query.onlyGoogleBusinesses) {
@@ -89,8 +120,7 @@ export class BusinessPublicService {
         meta: {
           nextCursor: null,
           hasNextPage: false,
-          totalCount: externalRows.length + total,
-          totalPages: Math.ceil(total / query.limit),
+          totalCount: externalRows.length,
         },
       };
     }
@@ -137,7 +167,7 @@ export class BusinessPublicService {
       meta: {
         nextCursor,
         hasNextPage,
-        totalCount: externalRows.length + total,
+        totalCount: externalRows.length + rows.length,
         totalPages: Math.ceil(total / query.limit),
       },
     };

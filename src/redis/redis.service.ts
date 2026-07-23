@@ -34,6 +34,16 @@ export class RedisService implements OnModuleDestroy {
     }
   }
 
+  async exists(key: string): Promise<boolean> {
+    try {
+      const result = await this.client.exists(key);
+      return result === 1;
+    } catch (error) {
+      this.logger.warn(`Redis exists failed: key=${key} error=${String(error)}`);
+      return false;
+    }
+  }
+
   async getJson<T>(key: string): Promise<T | null> {
     try {
       const raw = await this.client.get(key);

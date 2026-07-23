@@ -18,6 +18,10 @@ export class SmsService {
     private readonly config: ConfigService,
   ) {}
 
+  async hasVendorInviteBeenSent(placeId: string): Promise<boolean> {
+    return this.redis.exists(this.dedupKey(placeId));
+  }
+
   async sendBusinessInviteSms(to: string, placeId: string): Promise<void> {
     if (!to) {
       this.logger.log(`invite skipped placeId=${placeId} (no contact)`);
@@ -25,8 +29,11 @@ export class SmsService {
     }
 
     try {
-      const dedupKey = `vendor-invite:${placeId}`;
-      const isNew = await this.redis.setNx(dedupKey, '1', VENDOR_INVITE_DEDUP_TTL_SEC);
+      const isNew = await this.redis.setNx(
+        this.dedupKey(placeId),
+        '1',
+        VENDOR_INVITE_DEDUP_TTL_SEC,
+      );
       if (!isNew) {
         this.logger.log(`invite deduped placeId=${placeId}`);
         return;
@@ -43,9 +50,13 @@ export class SmsService {
     }
   }
 
+  private dedupKey(placeId: string): string {
+    return `vendor-invite:${placeId}`;
+  }
+
   private async enqueue(payload: SmsJobPayload): Promise<void> {
     await this.smsQueue.add(payload.kind, payload, {
-      attempts: 3,
+      attempts: 1,
       backoff: { type: 'exponential', delay: 3000 },
       removeOnComplete: true,
       removeOnFail: 1000,

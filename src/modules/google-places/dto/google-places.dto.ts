@@ -51,6 +51,9 @@ export class GooglePlacesDto {
   @ApiPropertyOptional()
   url?: string;
 
+  @ApiPropertyOptional()
+  rating?: number;
+
   @ApiPropertyOptional({ type: OpeningHoursDto })
   opening_hours?: OpeningHoursDto;
 }

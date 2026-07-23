@@ -1,9 +1,8 @@
 import { applyDecorators } from '@nestjs/common';
-import { ApiBearerAuth, ApiBody, ApiOperation, ApiQuery, ApiResponse } from '@nestjs/swagger';
+import { ApiOperation, ApiQuery, ApiResponse } from '@nestjs/swagger';
 
 import { BusinessSort } from './dto/business-sort.enum';
 import { GetBusinessesResponseDto } from './dto/get-businesses-response.dto';
-import { GoogleBusinessDetailsDto } from './dto/google-business-details.dto';
 import { GooglePlacesDto } from '../../google-places/dto/google-places.dto';
 
 export function BusinessPublicGetBusinessesSwagger() {
@@ -247,30 +246,6 @@ Returns Google Places details for a given placeId.
       status: 200,
       description: 'Google place details',
       type: GooglePlacesDto,
-    }),
-  );
-}
-
-export function InviteExternalBusinessSwagger() {
-  return applyDecorators(
-    ApiBearerAuth(),
-    ApiOperation({
-      summary: 'Invite an external (Google) business',
-      description: `
-Queues a one-time SMS invite for a business found via the Google Places fallback, inviting it
-to claim its free City Needs profile. Requires authentication.
-
-Rules:
-- Fire-and-forget: a failed invite (missing contact, Twilio error, etc.) never fails this request.
-- Deduplicated per placeId for ~30 days — repeat calls for the same business are no-ops.
-      `,
-    }),
-
-    ApiBody({ type: GoogleBusinessDetailsDto }),
-
-    ApiResponse({
-      status: 201,
-      description: 'Invite queued (or skipped/deduped internally)',
     }),
   );
 }

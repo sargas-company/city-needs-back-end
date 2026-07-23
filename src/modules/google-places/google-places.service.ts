@@ -13,8 +13,9 @@ import { GooglePlacesError } from './errors/google-places-error';
 const GOOGLE_TEXT_SEARCH_URL = 'https://maps.googleapis.com/maps/api/place/textsearch/json';
 const GOOGLE_PLACE_DETAILS_URL = 'https://maps.googleapis.com/maps/api/place/details/json';
 
-const PLACE_DETAILS_FIELDS =
-  'place_id,name,international_phone_number,website,url,opening_hours,icon';
+const PLACE_DETAILS_FIELDS = 'place_id,international_phone_number';
+
+const MANUAL_PLACE_DETAILS_FIELDS = 'place_id,rating,name,website,url,opening_hours,icon';
 
 interface TextSearchParams {
   query: string;
@@ -160,14 +161,14 @@ export class GooglePlacesService {
   // Google Place Details (legacy) — on-demand, not cached
   // ======================================================
 
-  async placeDetails(placeId: string): Promise<GooglePlacesDto | null> {
+  async placeDetails(placeId: string, method?: 'auto' | 'manual'): Promise<GooglePlacesDto | null> {
     try {
       const response = await axios.get(GOOGLE_PLACE_DETAILS_URL, {
         timeout: GOOGLE_TIMEOUT_MS,
         params: {
           place_id: placeId,
           key: this.apiKey,
-          fields: PLACE_DETAILS_FIELDS,
+          fields: method === 'manual' ? MANUAL_PLACE_DETAILS_FIELDS : PLACE_DETAILS_FIELDS,
         },
       });
 
@@ -200,6 +201,7 @@ export class GooglePlacesService {
       placeId: p.place_id,
       name,
       icon: p.icon,
+      rating: p.rating,
       location: {
         lat,
         lng,
