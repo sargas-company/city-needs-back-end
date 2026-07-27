@@ -84,6 +84,7 @@ export class ApnsService implements OnModuleDestroy {
     deviceToken: string,
     notification: { title: string; body: string },
     data?: Record<string, string>,
+    badge?: number,
   ): Promise<ApnsSendResult> {
     const bundleId = this.configService.get<string>('IOS_BUNDLE_ID');
 
@@ -91,6 +92,7 @@ export class ApnsService implements OnModuleDestroy {
       aps: {
         alert: { title: notification.title, body: notification.body },
         sound: 'default',
+        badge: badge ?? 0,
       },
       ...data,
     };
@@ -170,9 +172,10 @@ export class ApnsService implements OnModuleDestroy {
     tokens: string[],
     notification: { title: string; body: string },
     data?: Record<string, string>,
+    badge?: number,
   ): Promise<{ successCount: number; failureCount: number; invalidTokens: string[] }> {
     const results = await Promise.all(
-      tokens.map((token) => this.sendPush(token, notification, data)),
+      tokens.map((token) => this.sendPush(token, notification, data, badge)),
     );
 
     const invalidTokens = results

@@ -117,9 +117,10 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
     }
 
     const template = NOTIFICATION_TEMPLATES[NotificationType.BOOKING_REMINDER];
+    let notificationId: string;
 
     try {
-      await this.prisma.notification.create({
+      const created = await this.prisma.notification.create({
         data: {
           userId: booking.userId,
           type: NotificationType.BOOKING_REMINDER,
@@ -128,6 +129,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
           data: { bookingId, reminderKey },
         },
       });
+      notificationId = created.id;
     } catch (error: unknown) {
       this.logger.error(
         `Failed to create reminder notification for booking ${bookingId}: ${String(error)}`,
@@ -139,7 +141,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
       title: template.title,
       body: template.body,
       type: NotificationType.BOOKING_REMINDER,
-      data: { bookingId, reminderKey },
+      data: { bookingId, reminderKey, notificationId },
     });
 
     this.logger.log(`Reminder ${reminderKey} sent for booking ${bookingId}`);
@@ -240,7 +242,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
 
     for (const userId of eligibleUserIds) {
       try {
-        await this.prisma.notification.create({
+        const created = await this.prisma.notification.create({
           data: {
             userId,
             type: NotificationType.REEL_FROM_SAVED_BUSINESS,
@@ -254,7 +256,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
           title,
           body,
           type: NotificationType.REEL_FROM_SAVED_BUSINESS,
-          data: pushData,
+          data: { ...pushData, notificationId: created.id },
         });
       } catch (error: unknown) {
         this.logger.error(`Failed to notify user ${userId} for reel ${reelId}: ${String(error)}`);
@@ -324,7 +326,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
 
     for (const userId of ownerUserIds) {
       try {
-        await this.prisma.notification.create({
+        const created = await this.prisma.notification.create({
           data: {
             userId,
             type: NotificationType.NEED_CREATED_NEARBY,
@@ -338,7 +340,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
           title: template.title,
           body: template.body,
           type: NotificationType.NEED_CREATED_NEARBY,
-          data: { needId },
+          data: { needId, notificationId: created.id },
         });
       } catch (error: unknown) {
         this.logger.error(
@@ -361,9 +363,10 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
       data?: Record<string, string>;
     },
   ): Promise<void> {
-    const devices = await this.prisma.device.findMany({
-      where: { userId },
-    });
+    const [devices, unreadCount] = await Promise.all([
+      this.prisma.device.findMany({ where: { userId } }),
+      this.prisma.notification.count({ where: { userId, readAt: null } }),
+    ]);
 
     if (devices.length === 0) {
       this.logger.warn(`No devices found for user ${userId}`);
@@ -385,7 +388,12 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
       if (this.apnsService.isConfigured()) {
         const iosTokens = iosDevices.map((d) => d.token);
         try {
-          const result = await this.apnsService.sendMulticast(iosTokens, notification, pushData);
+          const result = await this.apnsService.sendMulticast(
+            iosTokens,
+            notification,
+            pushData,
+            unreadCount,
+          );
           this.logger.log(`APNS: ${result.successCount} success, ${result.failureCount} failed`);
           allInvalidTokens.push(...result.invalidTokens);
         } catch (error: unknown) {
@@ -411,6 +419,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
             android: {
               notification: {
                 sound: 'default',
+                notificationCount: unreadCount,
               },
             },
           });

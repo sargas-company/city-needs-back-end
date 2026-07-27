@@ -102,7 +102,7 @@ export class NotificationsService {
     const body = options.body ?? template.body;
 
     try {
-      await this.prisma.notification.create({
+      const created = await this.prisma.notification.create({
         data: { userId, type, title, body, data },
       });
 
@@ -113,7 +113,7 @@ export class NotificationsService {
           type,
           title,
           body,
-          data,
+          data: { ...data, notificationId: created.id },
         },
         {
           attempts: 3,
