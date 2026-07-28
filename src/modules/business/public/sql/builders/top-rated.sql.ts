@@ -9,6 +9,7 @@ import { buildBusinessPriceFilterSql } from '../fragments/business-price-filter.
 import { buildDistanceSql } from '../fragments/distance.sql';
 import { buildIsPremiumSql } from '../fragments/is-premium.sql';
 import { buildIsSavedSql } from '../fragments/is-saved.sql';
+import { buildIsVerifiedSql } from '../fragments/is-verified.sql';
 import { buildOpenNowSql } from '../fragments/open-now.sql';
 import { buildServiceSearchSql } from '../fragments/service-search.sql';
 
@@ -25,6 +26,7 @@ import { buildServiceSearchSql } from '../fragments/service-search.sql';
  *  (isPremium, ratingAvg, ratingCount, id)
  *
  * distance is returned ONLY when withinKm is used
+ * isVerified is returned for display only (badge), never used in ORDER BY/cursor.
  */
 export function buildTopRatedBusinessesSql(
   query: NormalizedBusinessesQuery,
@@ -42,6 +44,7 @@ export function buildTopRatedBusinessesSql(
   ratingAvg: number;
   ratingCount: number;
   distance?: number;
+  isVerified: boolean;
 }> {
   const { limit, openNow, lat, lng, radiusMeters, userId } = query;
 
@@ -51,6 +54,7 @@ export function buildTopRatedBusinessesSql(
 
   const { leftJoin: isSavedJoin, selectExpr: isSavedExpr } = buildIsSavedSql(userId, 'b');
   const isPremiumExpr = buildIsPremiumSql('b', BILLING_GRACE_PERIOD_DAYS);
+  const isVerifiedExpr = buildIsVerifiedSql('b');
 
   /**
    * Cursor condition (applied on outer query)
@@ -86,6 +90,7 @@ export function buildTopRatedBusinessesSql(
     SELECT
       sub.id,
       sub."isPremium",
+      sub."isVerified",
       sub."ratingAvg",
       sub."ratingCount"
       ${distanceSql ? Prisma.sql`, ${distanceSql} AS distance` : Prisma.empty},
@@ -96,7 +101,8 @@ export function buildTopRatedBusinessesSql(
         b."ratingAvg",
         b."ratingCount",
         ${isSavedExpr} AS "isSaved",
-        ${isPremiumExpr} AS "isPremium"
+        ${isPremiumExpr} AS "isPremium",
+        ${isVerifiedExpr} AS "isVerified"
       FROM businesses b
       ${isSavedJoin}
 

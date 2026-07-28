@@ -40,13 +40,14 @@ export class UpdateBusinessProfileDto {
   serviceInStudio?: boolean;
 
   @ApiPropertyOptional({
-    description: 'Average service price per hour',
+    description: 'Average service price per hour. Nullable only for Realtors businesses.',
     example: 80,
+    nullable: true,
   })
   @IsOptional()
   @IsInt()
   @Min(0)
-  price?: number;
+  price?: number | null;
 
   @ApiPropertyOptional({ type: [UpdateBusinessHoursDto] })
   @IsOptional()

@@ -10,6 +10,7 @@ import { buildBusinessPriceFilterSql } from '../fragments/business-price-filter.
 import { buildDistanceSql } from '../fragments/distance.sql';
 import { buildIsPremiumSql } from '../fragments/is-premium.sql';
 import { buildIsSavedSql } from '../fragments/is-saved.sql';
+import { buildIsVerifiedSql } from '../fragments/is-verified.sql';
 import { buildOpenNowSql } from '../fragments/open-now.sql';
 import { buildServiceSearchSql } from '../fragments/service-search.sql';
 
@@ -35,16 +36,17 @@ export function buildPriceBusinessesSql(
     values: {
       isPremium: number;
       hasServiceMatch?: number;
-      price: number;
+      price: number | null;
       id: string;
     };
   } | null,
 ): SqlBuilderResult<{
   id: string;
   isPremium: boolean;
-  price: number;
+  price: number | null;
   hasServiceMatch?: number;
   distance?: number;
+  isVerified: boolean;
 }> {
   const { limit, openNow, sort, lat, lng, radiusMeters, userId } = query;
 
@@ -56,6 +58,7 @@ export function buildPriceBusinessesSql(
 
   const { leftJoin: isSavedJoin, selectExpr: isSavedExpr } = buildIsSavedSql(userId, 'b');
   const isPremiumExpr = buildIsPremiumSql('b', BILLING_GRACE_PERIOD_DAYS);
+  const isVerifiedExpr = buildIsVerifiedSql('b');
 
   const hasSearch = !!query.search;
 
@@ -73,7 +76,8 @@ export function buildPriceBusinessesSql(
           COALESCE(MIN(s.price), b.price)::int AS price,
           CASE WHEN COUNT(s.id) > 0 THEN 1 ELSE 0 END AS "hasServiceMatch",
           ${isSavedExpr} AS "isSaved",
-          ${isPremiumExpr} AS "isPremium"
+          ${isPremiumExpr} AS "isPremium",
+          ${isVerifiedExpr} AS "isVerified"
         FROM businesses b
         LEFT JOIN business_services s
           ON s."businessId" = b.id
@@ -90,14 +94,15 @@ export function buildPriceBusinessesSql(
               : buildServiceSearchSql(query, 'b')
           }
 
-        GROUP BY b.id, b.price, ${isSavedExpr}, ${isPremiumExpr}
+        GROUP BY b.id, b.price, ${isSavedExpr}, ${isPremiumExpr}, ${isVerifiedExpr}
       `
     : Prisma.sql`
         SELECT
           b.id,
           b.price,
           ${isSavedExpr} AS "isSaved",
-          ${isPremiumExpr} AS "isPremium"
+          ${isPremiumExpr} AS "isPremium",
+          ${isVerifiedExpr} AS "isVerified"
         FROM businesses b
         ${isSavedJoin}
 
@@ -115,6 +120,7 @@ export function buildPriceBusinessesSql(
     SELECT
       sub.id,
       sub."isPremium",
+      sub."isVerified",
       sub.price
       ${hasSearch ? Prisma.sql`, sub."hasServiceMatch"` : Prisma.empty}
       ${distanceSql ? Prisma.sql`, ${distanceSql} AS distance` : Prisma.empty},
@@ -131,7 +137,7 @@ export function buildPriceBusinessesSql(
     ORDER BY
       sub."isPremium" DESC,
       ${hasSearch ? Prisma.sql`sub."hasServiceMatch" DESC,` : Prisma.empty}
-      sub.price ${isAsc ? Prisma.sql`ASC` : Prisma.sql`DESC`},
+      sub.price ${isAsc ? Prisma.sql`ASC` : Prisma.sql`DESC`} NULLS LAST,
       sub.id DESC
 
     LIMIT ${limit + 1}
@@ -139,7 +145,7 @@ export function buildPriceBusinessesSql(
 
   return {
     sql,
-    extractCursorValues: (row): Record<string, number | string> => {
+    extractCursorValues: (row): Record<string, number | string | null> => {
       if (hasSearch) {
         return {
           isPremium: row.isPremium ? 1 : 0,
@@ -168,7 +174,7 @@ function buildPriceCursorCondition(
     values: {
       isPremium: number;
       hasServiceMatch?: number;
-      price: number;
+      price: number | null;
       id: string;
     };
   } | null,
@@ -180,19 +186,26 @@ function buildPriceCursorCondition(
   const { isPremium, price, id } = decodedCursor.values;
   const priceOp = isAsc ? Prisma.sql`>` : Prisma.sql`<`;
 
+  // `price ASC/DESC NULLS LAST` puts NULL-price rows after all non-null ones regardless of
+  // direction, so pagination must mirror that: once the cursor row has a price, every
+  // NULL-price row still qualifies as "later"; once the cursor itself is NULL, only other
+  // NULL-price rows (tie-broken by id) remain.
+  const samePriceGroupCondition =
+    price === null
+      ? Prisma.sql`sub.price IS NULL AND sub.id < ${id}`
+      : Prisma.sql`
+          sub.price IS NULL
+          OR sub.price ${priceOp} ${price}
+          OR (sub.price = ${price} AND sub.id < ${id})
+        `;
+
   if (!hasSearch) {
     return Prisma.sql`
       WHERE
         sub."isPremium" < ${isPremium}
         OR (
           sub."isPremium" = ${isPremium}
-          AND (
-            sub.price ${priceOp} ${price}
-            OR (
-              sub.price = ${price}
-              AND sub.id < ${id}
-            )
-          )
+          AND (${samePriceGroupCondition})
         )
     `;
   }
@@ -208,12 +221,7 @@ function buildPriceCursorCondition(
           sub."hasServiceMatch" < ${hsm}
           OR (
             sub."hasServiceMatch" = ${hsm}
-            AND sub.price ${priceOp} ${price}
-          )
-          OR (
-            sub."hasServiceMatch" = ${hsm}
-            AND sub.price = ${price}
-            AND sub.id < ${id}
+            AND (${samePriceGroupCondition})
           )
         )
       )

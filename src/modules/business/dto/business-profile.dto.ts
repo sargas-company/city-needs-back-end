@@ -11,8 +11,8 @@ export class BusinessProfileDto {
   @ApiProperty()
   phone!: string;
 
-  @ApiProperty()
-  price!: number;
+  @ApiProperty({ nullable: true })
+  price!: number | null;
 
   @ApiProperty()
   description!: string;

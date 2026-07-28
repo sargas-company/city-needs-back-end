@@ -25,6 +25,7 @@ import {
 import convert from 'heic-convert';
 import sharp from 'sharp';
 import { BusinessHoursService } from 'src/modules/business-hours/business-hours.service';
+import { REALTORS_CATEGORY_SLUG } from 'src/modules/categories/categories.constants';
 import { MAX_BUSINESS_VIDEO_DURATION_SECONDS } from 'src/modules/video-processing/ffmpeg.utils';
 import { VideoProcessingService } from 'src/modules/video-processing/video-processing.service';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -504,6 +505,16 @@ export class BusinessService {
 
     const { name, phone, description, serviceOnSite, serviceInStudio, price, businessHours } = dto;
 
+    if (price === null) {
+      const category = await this.prisma.category.findUnique({
+        where: { id: business.categoryId },
+        select: { slug: true },
+      });
+      if (category?.slug !== REALTORS_CATEGORY_SLUG) {
+        throw new BadRequestException('Price is required');
+      }
+    }
+
     const updateData: Prisma.BusinessUpdateInput = {};
 
     if (name !== undefined) updateData.name = name;
@@ -557,6 +568,12 @@ export class BusinessService {
         timeZone: true,
         status: true,
         createdAt: true,
+
+        verifications: {
+          where: { status: BusinessVerificationStatus.APPROVED },
+          select: { id: true },
+          take: 1,
+        },
 
         address: {
           select: {
@@ -642,6 +659,7 @@ export class BusinessService {
       timeZone: business.timeZone,
       status: business.status,
       createdAt: business.createdAt,
+      isVerified: business.verifications.length > 0,
 
       address: business.address
         ? {

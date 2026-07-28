@@ -154,6 +154,7 @@ export class BusinessPublicService {
           distance: row.distance,
           isSaved: row.isSaved,
           isPremium: row.isPremium,
+          isVerified: row.isVerified,
           source: BusinessSource.CN,
         });
       })

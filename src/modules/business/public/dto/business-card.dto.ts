@@ -19,8 +19,8 @@ export class BusinessCardDto {
   @ApiProperty({ nullable: true, example: 'https://cdn.app/logo.png' })
   logoUrl!: string | null;
 
-  @ApiProperty({ example: 550 })
-  price!: number;
+  @ApiProperty({ example: 550, nullable: true })
+  price!: number | null;
 
   @ApiProperty({ example: 'Saskatoon' })
   city!: string;
@@ -70,4 +70,10 @@ export class BusinessCardDto {
       'True for subscribed businesses or businesses still in an active launch-program trial.',
   })
   isPremium!: boolean;
+
+  @ApiProperty({
+    example: false,
+    description: 'True when the business has an approved verification.',
+  })
+  isVerified!: boolean;
 }

@@ -112,8 +112,8 @@ export class BusinessPublicResponseDto {
   @ApiProperty()
   email!: string;
 
-  @ApiProperty()
-  price!: number;
+  @ApiProperty({ nullable: true })
+  price!: number | null;
 
   @ApiProperty()
   serviceOnSite!: boolean;
@@ -132,6 +132,9 @@ export class BusinessPublicResponseDto {
 
   @ApiProperty()
   status!: string;
+
+  @ApiProperty({ description: 'True when the business has an approved verification.' })
+  isVerified!: boolean;
 
   @ApiProperty()
   createdAt!: Date;

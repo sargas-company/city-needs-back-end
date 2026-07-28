@@ -127,8 +127,8 @@ export class BusinessDto {
   @ApiProperty()
   email!: string;
 
-  @ApiProperty()
-  price!: number;
+  @ApiProperty({ nullable: true })
+  price!: number | null;
 
   @ApiProperty({ enum: BusinessStatus })
   status!: BusinessStatus;

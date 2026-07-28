@@ -5,7 +5,7 @@ export function mapBusinessCard(
   business: {
     id: string;
     name: string;
-    price: number;
+    price: number | null;
     ratingAvg: number;
     ratingCount: number;
     serviceOnSite: boolean;
@@ -20,6 +20,7 @@ export function mapBusinessCard(
     isSaved?: boolean;
     source?: BusinessSource;
     isPremium?: boolean;
+    isVerified?: boolean;
   },
 ): BusinessCardDto {
   return {
@@ -38,6 +39,7 @@ export function mapBusinessCard(
     serviceInStudio: business.serviceInStudio,
     isSaved: extra?.isSaved ?? false,
     isPremium: extra?.isPremium ?? false,
+    isVerified: extra?.isVerified ?? false,
     ...(extra?.distance !== undefined ? { distanceMeters: Math.round(extra.distance) } : {}),
   };
 }

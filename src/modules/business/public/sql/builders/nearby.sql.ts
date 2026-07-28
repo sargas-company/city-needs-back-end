@@ -9,6 +9,7 @@ import { buildBusinessPriceFilterSql } from '../fragments/business-price-filter.
 import { buildDistanceSql } from '../fragments/distance.sql';
 import { buildIsPremiumSql } from '../fragments/is-premium.sql';
 import { buildIsSavedSql } from '../fragments/is-saved.sql';
+import { buildIsVerifiedSql } from '../fragments/is-verified.sql';
 import { buildOpenNowSql } from '../fragments/open-now.sql';
 import { buildServiceSearchSql } from '../fragments/service-search.sql';
 
@@ -23,7 +24,7 @@ import { buildServiceSearchSql } from '../fragments/service-search.sql';
  *  - distance ASC
  *  - id DESC
  *
- * isPremium is returned for display only (badge), never used in ORDER BY/cursor.
+ * isPremium/isVerified are returned for display only (badges), never used in ORDER BY/cursor.
  */
 export function buildNearbyBusinessesSql(
   query: NormalizedBusinessesQuery,
@@ -37,6 +38,7 @@ export function buildNearbyBusinessesSql(
   id: string;
   distance: number;
   isPremium: boolean;
+  isVerified: boolean;
 }> {
   const { lat, lng, limit, openNow, radiusMeters, userId } = query;
 
@@ -48,6 +50,7 @@ export function buildNearbyBusinessesSql(
 
   const { leftJoin: isSavedJoin, selectExpr: isSavedExpr } = buildIsSavedSql(userId, 'b');
   const isPremiumExpr = buildIsPremiumSql('b', BILLING_GRACE_PERIOD_DAYS);
+  const isVerifiedExpr = buildIsVerifiedSql('b');
 
   /**
    * Optional radius filter (withinKm)
@@ -76,13 +79,15 @@ export function buildNearbyBusinessesSql(
       sub.id,
       sub.distance,
       sub."isSaved",
-      sub."isPremium"
+      sub."isPremium",
+      sub."isVerified"
     FROM (
       SELECT
         b.id,
         ${distanceSql} AS distance,
         ${isSavedExpr} AS "isSaved",
-        ${isPremiumExpr} AS "isPremium"
+        ${isPremiumExpr} AS "isPremium",
+        ${isVerifiedExpr} AS "isVerified"
       FROM businesses b
       JOIN locations l ON l."businessId" = b.id
       ${isSavedJoin}

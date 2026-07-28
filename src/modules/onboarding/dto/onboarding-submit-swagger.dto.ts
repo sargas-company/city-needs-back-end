@@ -55,8 +55,8 @@ export class BusinessProfilePayloadDto {
   @ApiProperty({ example: 'cat_id_1' })
   categoryId!: string;
 
-  @ApiProperty({ example: 50 })
-  price!: number;
+  @ApiPropertyOptional({ example: 50, description: 'Required for all categories except Realtors' })
+  price?: number;
 
   @ApiPropertyOptional({ type: [UpdateBusinessHoursDto] })
   businessHours?: UpdateBusinessHoursDto[];

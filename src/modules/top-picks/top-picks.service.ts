@@ -80,7 +80,7 @@ export class TopPicksService {
     business: {
       id: string;
       name: string;
-      price: number;
+      price: number | null;
       ratingAvg: number;
       ratingCount: number;
       serviceOnSite: boolean;
@@ -135,7 +135,7 @@ export class TopPicksService {
     type BusinessForCard = {
       id: string;
       name: string;
-      price: number;
+      price: number | null;
       ratingAvg: number;
       ratingCount: number;
       serviceOnSite: boolean;

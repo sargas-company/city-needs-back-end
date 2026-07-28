@@ -9,6 +9,7 @@ import { buildBusinessPriceFilterSql } from '../fragments/business-price-filter.
 import { buildDistanceSql } from '../fragments/distance.sql';
 import { buildIsPremiumSql } from '../fragments/is-premium.sql';
 import { buildIsSavedSql } from '../fragments/is-saved.sql';
+import { buildIsVerifiedSql } from '../fragments/is-verified.sql';
 import { buildOpenNowSql } from '../fragments/open-now.sql';
 import { buildServiceSearchSql } from '../fragments/service-search.sql';
 
@@ -18,6 +19,8 @@ import { buildServiceSearchSql } from '../fragments/service-search.sql';
  * Premium businesses always rank first; within each tier:
  * popularity = COUNT(bookings) in last 30 days
  * deterministic cursor: (isPremium, popularity, id)
+ *
+ * isVerified is returned for display only (badge), never used in ORDER BY/cursor.
  */
 export function buildPopularBusinessesSql(
   query: NormalizedBusinessesQuery,
@@ -32,6 +35,7 @@ export function buildPopularBusinessesSql(
   id: string;
   isPremium: boolean;
   popularity: number;
+  isVerified: boolean;
 }> {
   const { limit, openNow, lat, lng, radiusMeters, userId } = query;
   const needsDistance = radiusMeters !== undefined;
@@ -43,6 +47,7 @@ export function buildPopularBusinessesSql(
 
   const { leftJoin: isSavedJoin, selectExpr: isSavedExpr } = buildIsSavedSql(userId, 'b');
   const isPremiumExpr = buildIsPremiumSql('b', BILLING_GRACE_PERIOD_DAYS);
+  const isVerifiedExpr = buildIsVerifiedSql('b');
 
   const cursorCondition = decodedCursor
     ? Prisma.sql`
@@ -65,6 +70,7 @@ export function buildPopularBusinessesSql(
     SELECT
       sub.id,
       sub."isPremium",
+      sub."isVerified",
       COUNT(sub.booking_id)::int AS popularity
       ${needsDistance ? Prisma.sql`, sub.distance` : Prisma.empty},
       sub."isSaved"
@@ -74,7 +80,8 @@ export function buildPopularBusinessesSql(
         book.id AS booking_id
         ${needsDistance ? Prisma.sql`, ${distanceSql} AS distance` : Prisma.empty},
         ${isSavedExpr} AS "isSaved",
-        ${isPremiumExpr} AS "isPremium"
+        ${isPremiumExpr} AS "isPremium",
+        ${isVerifiedExpr} AS "isVerified"
       FROM businesses b
       LEFT JOIN bookings book
         ON book."businessId" = b.id
@@ -95,7 +102,7 @@ export function buildPopularBusinessesSql(
         ${needsDistance ? Prisma.sql`AND ${distanceSql} <= ${radiusMeters}` : Prisma.empty}
     ) sub
 
-    GROUP BY sub.id ${needsDistance ? Prisma.sql`, sub.distance` : Prisma.empty}, sub."isSaved", sub."isPremium"
+    GROUP BY sub.id ${needsDistance ? Prisma.sql`, sub.distance` : Prisma.empty}, sub."isSaved", sub."isPremium", sub."isVerified"
     ${cursorCondition}
 
     ORDER BY sub."isPremium" DESC, popularity DESC, sub.id DESC

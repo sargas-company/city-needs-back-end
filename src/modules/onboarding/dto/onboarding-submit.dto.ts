@@ -82,12 +82,14 @@ export class BusinessProfilePayloadDto {
   @IsEmail()
   email!: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: 50,
+    description: 'Required for all categories except Realtors',
   })
+  @IsOptional()
   @IsInt()
   @Min(0)
-  price!: number;
+  price?: number;
 
   @ApiProperty()
   @IsString()

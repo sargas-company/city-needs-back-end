@@ -19,6 +19,7 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { CITIES, City } from 'src/common/config/cities.config';
 import { BusinessHoursService } from 'src/modules/business-hours/business-hours.service';
+import { REALTORS_CATEGORY_SLUG } from 'src/modules/categories/categories.constants';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 import {
@@ -366,9 +367,13 @@ export class OnboardingService {
 
     const category = await tx.category.findUnique({
       where: { id: dto.categoryId },
-      select: { id: true, requiresVerification: true, gracePeriodHours: true },
+      select: { id: true, slug: true, requiresVerification: true, gracePeriodHours: true },
     });
     if (!category) throw new BadRequestException('Category does not exist');
+
+    if (category.slug !== REALTORS_CATEGORY_SLUG && dto.price == null) {
+      throw new BadRequestException('Price is required');
+    }
 
     let verificationGraceDeadlineAt: Date | null = null;
     if (category.requiresVerification) {

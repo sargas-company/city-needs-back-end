@@ -80,7 +80,7 @@ model Business {
   launchDeadlineNotifiedAt    DateTime?
   activatedAt                 DateTime?
   email                       String
-  price                       Int
+  price                       Int?
   serviceOnSite               Boolean                @default(true)
   serviceInStudio             Boolean                @default(true)
   logoId                      String?                @unique @map("logo")
