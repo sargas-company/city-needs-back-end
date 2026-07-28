@@ -2,11 +2,16 @@ import { Prisma } from '@prisma/client';
 
 import { NormalizedBusinessesQuery } from '../../query/normalize-businesses-query';
 
-// Matches if ANY token is a substring of `column` (each `%token%` is bound as a
-// parameter, not concatenated into the SQL text, so this stays injection-safe).
-function buildTokenIlikeOrSql(column: Prisma.Sql, tokens: string[]): Prisma.Sql {
+// Matches if ANY token is a substring of `column`, OR is a close trigram match
+// via pg_trgm's word_similarity (`<%`, index-accelerated with gin_trgm_ops) —
+// catches related word forms (e.g. "photographer" vs "Photography") that
+// don't share a literal substring. Each value is bound as a parameter, not
+// concatenated into the SQL text, so this stays injection-safe.
+function buildTokenMatchOrSql(column: Prisma.Sql, tokens: string[]): Prisma.Sql {
   return Prisma.join(
-    tokens.map((token) => Prisma.sql`${column} ILIKE ${'%' + token + '%'}`),
+    tokens.map(
+      (token) => Prisma.sql`(${column} ILIKE ${'%' + token + '%'} OR ${token} <% ${column})`,
+    ),
     ' OR ',
   );
 }
@@ -28,13 +33,19 @@ export function buildServiceSearchSql(
 
   return Prisma.sql`
     AND (
-      (${buildTokenIlikeOrSql(Prisma.sql`${Prisma.raw(businessAlias)}.name`, tokens)})
+      (${buildTokenMatchOrSql(Prisma.sql`${Prisma.raw(businessAlias)}.name`, tokens)})
       OR EXISTS (
         SELECT 1
         FROM business_services s
         WHERE s."businessId" = ${Prisma.raw(businessAlias)}.id
           AND s.status = 'ACTIVE'
-          AND (${buildTokenIlikeOrSql(Prisma.sql`s.name`, tokens)})
+          AND (${buildTokenMatchOrSql(Prisma.sql`s.name`, tokens)})
+      )
+      OR EXISTS (
+        SELECT 1
+        FROM categories c
+        WHERE c.id = ${Prisma.raw(businessAlias)}."categoryId"
+          AND (${buildTokenMatchOrSql(Prisma.sql`c.title`, tokens)})
       )
     )
     ${

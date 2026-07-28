@@ -1,7 +1,7 @@
 // src/modules/reels/public/reels-public.service.ts
 
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { BusinessVerificationStatus, Prisma } from '@prisma/client';
 
 import { GetReelsQueryDto } from './dto/get-reels-query.dto';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -67,6 +67,11 @@ export class ReelsPublicService {
             _count: {
               select: { followers: true },
             },
+            verifications: {
+              where: { status: BusinessVerificationStatus.APPROVED },
+              select: { id: true },
+              take: 1,
+            },
             ...(currentUserId && {
               followers: {
                 where: { userId: currentUserId },
@@ -107,6 +112,7 @@ export class ReelsPublicService {
         address: reel.business.address,
         followersCount: reel.business._count.followers,
         followedBusiness: currentUserId && reel.business.followers?.length > 0,
+        isVerified: reel.business.verifications.length > 0,
       },
     };
   }
@@ -189,6 +195,11 @@ export class ReelsPublicService {
             _count: {
               select: { followers: true },
             },
+            verifications: {
+              where: { status: BusinessVerificationStatus.APPROVED },
+              select: { id: true },
+              take: 1,
+            },
             ...(currentUserId && {
               followers: {
                 where: { userId: currentUserId },
@@ -236,6 +247,7 @@ export class ReelsPublicService {
           address: r.business.address,
           followersCount: r.business._count.followers,
           followedBusiness: currentUserId && r.business.followers?.length > 0,
+          isVerified: r.business.verifications.length > 0,
         },
       })),
       nextCursor,

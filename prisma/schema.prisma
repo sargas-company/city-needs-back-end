@@ -141,6 +141,7 @@ model BusinessService {
   @@index([businessId, status])
   @@index([businessId, status, price])
   @@index([price])
+  @@index([name(ops: raw("gin_trgm_ops"))], map: "business_services_name_trgm_idx", type: Gin)
   @@map("business_services")
 }
 
@@ -283,6 +284,7 @@ model Category {
   userCategories       UserCategory[]
   needs                Need[]         @relation("NeedCategory")
 
+  @@index([title(ops: raw("gin_trgm_ops"))], map: "categories_title_trgm_idx", type: Gin)
   @@map("categories")
 }
 
