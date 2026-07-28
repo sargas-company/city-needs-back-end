@@ -1,3 +1,4 @@
+import { tokenizeSearch } from './tokenize-search';
 import { CITIES } from '../../../../common/config/cities.config';
 import { BusinessSort } from '../dto/business-sort.enum';
 import { GetBusinessesQueryDto } from '../dto/get-businesses-query.dto';
@@ -10,6 +11,7 @@ export type NormalizedBusinessesQuery = {
   hasTopRated: boolean;
 
   search?: string;
+  searchTokens?: string[];
   categoryId?: string;
   city?: string;
   onlyGoogleBusinesses?: boolean;
@@ -77,6 +79,8 @@ export function normalizeBusinessesQuery(
     typeof query.search === 'string' && query.search.trim().length > 0
       ? query.search.trim()
       : undefined;
+
+  const searchTokens = search ? tokenizeSearch(search) : undefined;
 
   // -----------------------------------------
   // Normalize availability
@@ -156,6 +160,7 @@ export function normalizeBusinessesQuery(
     hasTopRated,
 
     search,
+    searchTokens,
     categoryId: query.categoryId,
     city: query.city,
     onlyGoogleBusinesses,
