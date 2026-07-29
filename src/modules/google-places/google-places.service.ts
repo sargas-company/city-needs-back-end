@@ -224,10 +224,10 @@ export class GooglePlacesService {
   }
 
   private fallbackThreshold(): number {
-    return this.config.get<number>('GOOGLE_FALLBACK_THRESHOLD', 3);
+    return this.config.get<number>('GOOGLE_FALLBACK_THRESHOLD', 5);
   }
 
   private defaultRadiusM(): number {
-    return this.config.get<number>('GOOGLE_FALLBACK_RADIUS_M', 3000);
+    return this.config.get<number>('GOOGLE_FALLBACK_RADIUS_M', 5000);
   }
 }
