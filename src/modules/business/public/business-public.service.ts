@@ -92,24 +92,26 @@ export class BusinessPublicService {
     // Auto-invite is best-effort — never let it break the search response (§B4).
     // Skip the Place Details call entirely for businesses already invited (avoids
     // burning Google quota on repeat search results for the same place).
-    externalRows.forEach((row) => {
-      this.smsService
-        .hasVendorInviteBeenSent(row.placeId)
-        .then(async (alreadyInvited) => {
-          if (alreadyInvited) return;
+    // temporarily disabled by client request
 
-          const placeDetails = await this.googleFallback.placeDetails(row.placeId);
-          if (placeDetails?.international_phone_number) {
-            await this.smsService.sendBusinessInviteSms(
-              placeDetails.international_phone_number,
-              row.placeId,
-            );
-          }
-        })
-        .catch((e) => {
-          this.logger.warn(`vendor auto-invite degraded placeId=${row.placeId}: ${String(e)}`);
-        });
-    });
+    // externalRows.forEach((row) => {
+    //   this.smsService
+    //     .hasVendorInviteBeenSent(row.placeId)
+    //     .then(async (alreadyInvited) => {
+    //       if (alreadyInvited) return;
+    //
+    //       const placeDetails = await this.googleFallback.placeDetails(row.placeId);
+    //       if (placeDetails?.international_phone_number) {
+    //         await this.smsService.sendBusinessInviteSms(
+    //           placeDetails.international_phone_number,
+    //           row.placeId,
+    //         );
+    //       }
+    //     })
+    //     .catch((e) => {
+    //       this.logger.warn(`vendor auto-invite degraded placeId=${row.placeId}: ${String(e)}`);
+    //     });
+    // });
 
     // ---------------------------------------
     // 4. Empty result
