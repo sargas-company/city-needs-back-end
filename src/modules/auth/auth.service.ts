@@ -16,11 +16,13 @@ import {
   VideoProcessingStatus,
 } from '@prisma/client';
 import * as admin from 'firebase-admin';
+import { FirebaseService } from 'src/firebase/firebase.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 import { BillingService, BusinessPlan } from '../billing/billing.service';
 import { AuthMeDto, BusinessVerificationNextAction } from './dto/auth-me.dto';
 import { AuthSyncRequestDto } from './dto/auth-sync-request.dto';
+import { CheckAvailabilityDto, CheckAvailabilityResultDto } from './dto/check-availability.dto';
 import { UserDto } from './dto/user.dto';
 import { BillingLimitsService } from '../billing/services/billing-limits.service';
 import { LaunchProgramService } from '../launch-program/launch-program.service';
@@ -53,6 +55,7 @@ export class AuthService {
     private readonly billingService: BillingService,
     private readonly billingLimitsService: BillingLimitsService,
     private readonly launchProgramService: LaunchProgramService,
+    private readonly firebaseService: FirebaseService,
   ) {}
 
   async getMe(userId: string): Promise<AuthMeDto> {
@@ -344,22 +347,33 @@ export class AuthService {
     if (!existing) {
       this.logger.log(`Creating new user from Firebase uid=${uid}`, AuthService.name);
 
+      // A phone conflict must NOT break creation: the Firebase account already exists by now,
+      // so throwing a 409 here leaves an orphan — a Firebase user with no row in our database
+      // The client checks availability up front via
+      // POST /auth/check-availability; this is the graceful degradation for what slips through.
+      let phoneToSet = normalizedPhone;
       if (normalizedPhone) {
         const phoneOwner = await this.prisma.user.findUnique({ where: { phone: normalizedPhone } });
-        if (phoneOwner) throw new ConflictException('Phone already in use');
+        if (phoneOwner) {
+          this.logger.warn(
+            `Phone ${normalizedPhone} already in use, creating uid=${uid} without phone`,
+            AuthService.name,
+          );
+          phoneToSet = null;
+        }
       }
 
       const data: Prisma.UserCreateInput = {
         authExternalId: uid,
         email,
-        phone: normalizedPhone,
+        phone: phoneToSet,
         username: payload.username ?? firebaseName,
         status: UserStatus.ACTIVE,
         emailVerified: emailVerifiedFromFirebase,
         ...(requestedRole ? { role: requestedRole } : {}),
       };
 
-      const user = await this.prisma.user.create({ data });
+      const user = await this.createUserFromFirebase(uid, email, data);
       this.logger.log(
         `User created: id=${user.id}, uid=${uid}, role=${user.role}, emailVerified=${user.emailVerified}`,
         AuthService.name,
@@ -431,6 +445,93 @@ export class AuthService {
     this.logger.debug(`User updated successfully: id=${updated.id}, uid=${uid}`, AuthService.name);
 
     return updated;
+  }
+
+  /**
+   * Creates the database row for a freshly registered Firebase user.
+   *
+   * Upserts on authExternalId so a double submit or a client retry cannot produce two rows,
+   * and turns unique-constraint violations into meaningful HTTP errors instead of a raw 500
+   * (docs/auth-signup-orphan-fix.md §7.3).
+   */
+  private async createUserFromFirebase(
+    uid: string,
+    email: string | null,
+    data: Prisma.UserCreateInput,
+  ): Promise<User> {
+    try {
+      return await this.prisma.user.upsert({
+        where: { authExternalId: uid },
+        create: data,
+        update: {},
+      });
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+        const rawTarget = e.meta?.target;
+        const target = Array.isArray(rawTarget)
+          ? (rawTarget as string[])
+          : typeof rawTarget === 'string'
+            ? [rawTarget]
+            : [];
+
+        if (target.some((field) => field.includes('email'))) {
+          // Deliberately NOT re-linking the existing row to this uid: the email is unverified at
+          // sign-up time, so that would allow taking over somebody else's account. Handled manually.
+          this.logger.error(
+            `Email ${email} already linked to another authExternalId (uid=${uid})`,
+            AuthService.name,
+          );
+          throw new ConflictException(
+            'This email is already linked to another account. Please contact support.',
+          );
+        }
+
+        if (target.some((field) => field.includes('phone'))) {
+          // Race: the phone was taken between the availability check and the insert — retry without it.
+          this.logger.warn(
+            `Phone taken concurrently, recreating uid=${uid} without phone`,
+            AuthService.name,
+          );
+          return this.prisma.user.create({ data: { ...data, phone: null } });
+        }
+      }
+
+      throw e;
+    }
+  }
+
+  /**
+   * Tells the client whether an email/phone can be used, BEFORE it creates the Firebase account.
+   * This removes the main cause of orphans: a sync that fails after the Firebase user already exists.
+   */
+  async checkAvailability(dto: CheckAvailabilityDto): Promise<CheckAvailabilityResultDto> {
+    let emailAvailable = true;
+    let phoneAvailable = true;
+
+    if (dto.phone) {
+      const phoneOwner = await this.prisma.user.findUnique({ where: { phone: dto.phone } });
+      phoneAvailable = !phoneOwner;
+    }
+
+    if (dto.email) {
+      const normalizedEmail = dto.email.trim().toLowerCase();
+      const emailOwner = await this.prisma.user.findUnique({ where: { email: normalizedEmail } });
+
+      if (emailOwner) {
+        emailAvailable = false;
+      } else {
+        // Firebase is the source of truth for email availability: it can hold orphans that
+        // have no row in our database, and those still make the email unusable for sign-up.
+        try {
+          await this.firebaseService.getAuth().getUserByEmail(normalizedEmail);
+          emailAvailable = false;
+        } catch (e) {
+          if ((e as { code?: string })?.code !== 'auth/user-not-found') throw e;
+        }
+      }
+    }
+
+    return { emailAvailable, phoneAvailable };
   }
 
   async getUserByFirebaseUid(firebaseUser: admin.auth.DecodedIdToken): Promise<User> {

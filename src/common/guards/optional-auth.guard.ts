@@ -1,4 +1,4 @@
-import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
+import { CanActivate, ExecutionContext, Injectable, NotFoundException } from '@nestjs/common';
 import { Request } from 'express';
 import * as admin from 'firebase-admin';
 import { FirebaseService } from 'src/firebase/firebase.service';
@@ -32,7 +32,14 @@ export class OptionalAuthGuard implements CanActivate {
 
     const uid = await verifyToken(authHeader, request, this.firebaseService);
 
-    await findUser(uid, request, this.prisma);
+    try {
+      await findUser(uid, request, this.prisma);
+    } catch (e) {
+      // A user that has no database row yet (an orphan being recovered) must not be blocked on
+      // routes where auth is optional — serve them the anonymous response instead.
+      if (!(e instanceof NotFoundException)) throw e;
+    }
+
     return true;
   }
 }

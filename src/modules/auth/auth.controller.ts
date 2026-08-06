@@ -1,5 +1,6 @@
 // src/modules/auth/auth.controller.ts
-import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Post, UseGuards } from '@nestjs/common';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { User } from '@prisma/client';
 import * as admin from 'firebase-admin';
 import { CurrentFirebaseUser } from 'src/common/decorators/current-firebase-user.decorator';
@@ -10,8 +11,9 @@ import { FirebaseAuthGuard } from 'src/common/guards/firebase-auth.guard';
 import { successResponse } from 'src/common/utils/response.util';
 
 import { AuthService } from './auth.service';
-import { SwaggerAuthMe, SwaggerAuthSync } from './auth.swagger';
+import { SwaggerAuthMe, SwaggerAuthSync, SwaggerCheckAvailability } from './auth.swagger';
 import { AuthSyncRequestDto } from './dto/auth-sync-request.dto';
+import { CheckAvailabilityDto } from './dto/check-availability.dto';
 import { RequestPasswordResetDto } from './dto/request-password-reset.dto';
 import { EmailVerificationService } from './email-verification.service';
 import { PasswordResetService } from './password-reset.service';
@@ -38,6 +40,22 @@ export class AuthController {
     return successResponse({
       data: dto,
       message: 'User synced successfully',
+    });
+  }
+
+  // Public on purpose: it is called before the Firebase account exists, so there is no token yet.
+  // Throttled because it can be used to probe whether an email is registered.
+  @Post('check-availability')
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @SwaggerCheckAvailability()
+  async checkAvailability(@Body() dto: CheckAvailabilityDto) {
+    const result = await this.authService.checkAvailability(dto);
+
+    return successResponse({
+      data: result,
+      message: 'Availability checked',
     });
   }
 

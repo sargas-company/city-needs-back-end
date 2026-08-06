@@ -1,4 +1,4 @@
-import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { UserStatus } from '@prisma/client';
 import { Request } from 'express';
 
@@ -28,7 +28,12 @@ export async function findUser(
   });
 
   if (!dbUser) {
-    throw new UnauthorizedException('User is not synced');
+    // 404, NOT 401: the Firebase token is valid, the database row simply doesn't exist yet.
+    // Returning 401 here made the mobile client treat it as an expired session — it refreshed
+    // the token, retried, got 401 again and force-logged the user out into guest mode, so the
+    // "sync on 404" recovery never ran and orphans could never sign in
+    // (docs/auth-signup-orphan-fix.md §2.4).
+    throw new NotFoundException('User is not synced');
   }
 
   if (dbUser.status === UserStatus.SUSPENDED) {

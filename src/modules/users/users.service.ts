@@ -177,9 +177,13 @@ export class UsersService {
       }
     }
 
-    if (phone !== undefined && phone !== null && phone !== user.phone) {
+    // An empty value means "no phone" and must be stored as null, never as '': the column is
+    // unique, so a second user clearing their number would hit a raw P2002 and get a 500.
+    const normalizedPhone = phone === undefined ? undefined : phone.trim() || null;
+
+    if (normalizedPhone && normalizedPhone !== user.phone) {
       const phoneOwner = await this.prisma.user.findUnique({
-        where: { phone },
+        where: { phone: normalizedPhone },
       });
 
       if (phoneOwner && phoneOwner.id !== user.id) {
@@ -210,8 +214,8 @@ export class UsersService {
       updateData.email = email;
     }
 
-    if (phone !== undefined) {
-      updateData.phone = phone;
+    if (normalizedPhone !== undefined) {
+      updateData.phone = normalizedPhone;
     }
 
     const updated = await this.prisma.user.update({

@@ -44,6 +44,13 @@ export class AdminController {
     return successResponse(result);
   }
 
+  @Get('needs')
+  // @SwaggerGetAllNeeds()
+  async getAllNeeds() {
+    const result = await this.adminService.getNeeds();
+    return successResponse(result);
+  }
+
   @Get('verifications')
   @SwaggerAdminGetVerifications()
   async getVerifications(@Query() query: GetAdminVerificationsQueryDto) {

@@ -167,6 +167,24 @@ export class AdminService {
     };
   }
 
+  async getNeeds() {
+    const needs = await this.prisma.need.findMany({
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        description: true,
+        createdAt: true,
+        user: {
+          select: {
+            username: true,
+          },
+        },
+      },
+    });
+
+    return { items: needs };
+  }
+
   async getBusiness(businessId: string): Promise<AdminBusinessDetailDto> {
     const business = await this.prisma.business.findUnique({
       where: { id: businessId },

@@ -1,9 +1,16 @@
 // src/modules/auth/auth.swagger.ts
 import { applyDecorators } from '@nestjs/common';
-import { ApiOkResponse, ApiUnauthorizedResponse, ApiTags } from '@nestjs/swagger';
+import {
+  ApiOkResponse,
+  ApiOperation,
+  ApiTooManyRequestsResponse,
+  ApiUnauthorizedResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 
 import { AuthMeSwaggerResponseDto } from './dto/auth-me-swagger-response.dto';
 import { AuthSyncSwaggerResponseDto } from './dto/auth-sync-swagger-response.dto';
+import { CheckAvailabilitySwaggerResponseDto } from './dto/check-availability-swagger-response.dto';
 
 export function SwaggerAuthSync() {
   return applyDecorators(
@@ -14,6 +21,25 @@ export function SwaggerAuthSync() {
     }),
     ApiUnauthorizedResponse({
       description: 'Invalid or missing Firebase ID token',
+    }),
+  );
+}
+
+export function SwaggerCheckAvailability() {
+  return applyDecorators(
+    ApiTags('Auth'),
+    ApiOperation({
+      summary: 'Checks whether an email/phone can be used for sign-up',
+      description:
+        'Public, called before the Firebase account is created. Email availability accounts for ' +
+        'Firebase accounts that have no row in the database. Rate limited to 10 requests per minute.',
+    }),
+    ApiOkResponse({
+      description: 'Availability of the provided email and phone',
+      type: CheckAvailabilitySwaggerResponseDto,
+    }),
+    ApiTooManyRequestsResponse({
+      description: 'Rate limit exceeded',
     }),
   );
 }
