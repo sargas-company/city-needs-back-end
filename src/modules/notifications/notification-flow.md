@@ -339,21 +339,34 @@ Our implementation uses both types simultaneously:
 
 ## 7. Device Logout Flow
 
-When user logs out, device tokens should be removed:
+When user logs out, device tokens must be removed **before** `Firebase signOut()` — afterwards
+the bearer token is gone and the request would just 401.
 
 ```
-Mobile App                      Backend                       Database
-    │                              │                              │
-    │── DELETE /devices ──────────▶│                              │
-    │   (remove all user tokens)   │                              │
-    │       or                     │                              │
-    │── DELETE /devices/:token ───▶│                              │
-    │   (remove specific token)    │── prisma.device.deleteMany()▶│
-    │                              │                              │
-    │◀── 200 OK ───────────────────│                              │
-    │                              │                              │
-    │── Firebase signOut() ────────│                              │
+Mobile App                          Backend                       Database
+    │                                  │                              │
+    │── DELETE /devices/by-device/:id ▶│                              │
+    │   (preferred, stable deviceId)   │── prisma.device.deleteMany()▶│
+    │                                  │                              │
+    │◀── 200 OK { data: {success} } ───│                              │
+    │                                  │                              │
+    │  if data === null (no row matched, e.g. registered by an older   │
+    │  client without deviceId) → fall back to the token:              │
+    │                                  │                              │
+    │── DELETE /devices/:token ───────▶│── prisma.device.deleteMany()▶│
+    │       or                         │                              │
+    │── DELETE /devices ──────────────▶│  (remove all user tokens)    │
+    │                                  │                              │
+    │── Firebase signOut() ────────────│                              │
 ```
+
+**Why `by-device` is preferred:** APNS/FCM rotate push tokens. Deleting by the token the OS
+reports *now* can miss the row that was actually registered, leaving it behind to push at a
+signed-out device. `deviceId` is generated once by the client, stored in SecureStore, and sent
+on every `POST /devices`, so it still matches after a rotation.
+
+Both delete endpoints answer `200` whether or not a row matched — `data` is `{ success: true }`
+on a hit and `null` on a miss. Clients must read `data` to distinguish the two.
 
 ---
 

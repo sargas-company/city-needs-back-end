@@ -190,13 +190,11 @@ export class ApnsService implements OnModuleDestroy {
   }
 
   private isInvalidTokenError(error?: string, statusCode?: number): boolean {
-    // 400 BadDeviceToken, 410 Unregistered
-    return (
-      statusCode === 400 ||
-      statusCode === 410 ||
-      error === 'BadDeviceToken' ||
-      error === 'Unregistered'
-    );
+    // Only treat a failure as "this token is dead" when APNS says so explicitly.
+    // A bare 400 is not enough: BadTopic, PayloadTooLarge and MissingDeviceToken all
+    // return 400 while the token itself is still valid, and deleting on those would
+    // silently unsubscribe working devices.
+    return statusCode === 410 || error === 'BadDeviceToken' || error === 'Unregistered';
   }
 
   isConfigured(): boolean {

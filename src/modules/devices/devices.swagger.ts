@@ -50,6 +50,28 @@ export function SwaggerDeleteDevice() {
   );
 }
 
+export function SwaggerDeleteDeviceByDeviceId() {
+  return applyDecorators(
+    ApiTags('Devices'),
+    ApiBearerAuth(),
+    ApiOperation({
+      summary: 'Remove device by stable device id (logout)',
+      description:
+        "Removes the authenticated user's row for this physical device. Preferred over removing by token on logout: the push token may have rotated since registration, while deviceId has not.",
+    }),
+    ApiParam({
+      name: 'deviceId',
+      description: 'Stable client-generated device identifier sent at registration',
+    }),
+    ApiOkResponse({
+      description: 'Device removed or not found',
+    }),
+    ApiUnauthorizedResponse({
+      description: 'Unauthorized',
+    }),
+  );
+}
+
 export function SwaggerDeleteAllDevices() {
   return applyDecorators(
     ApiTags('Devices'),

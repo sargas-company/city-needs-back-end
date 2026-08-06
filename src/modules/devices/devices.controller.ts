@@ -10,6 +10,7 @@ import { DevicesService } from './devices.service';
 import {
   SwaggerDeleteAllDevices,
   SwaggerDeleteDevice,
+  SwaggerDeleteDeviceByDeviceId,
   SwaggerRegisterDevice,
 } from './devices.swagger';
 import { RegisterDeviceDto } from './dto/register-device.dto';
@@ -25,7 +26,7 @@ export class DevicesController {
   @Post()
   @SwaggerRegisterDevice()
   async register(@CurrentUser() user: User, @Body() dto: RegisterDeviceDto) {
-    await this.devicesService.registerDevice(user.id, dto.token, dto.platform);
+    await this.devicesService.registerDevice(user.id, dto.token, dto.platform, dto.deviceId);
 
     return successResponse({
       data: { success: true },
@@ -41,6 +42,18 @@ export class DevicesController {
     return successResponse({
       data: { removedCount: count },
       message: `Removed ${count} device(s)`,
+    });
+  }
+
+  // Must stay above @Delete(':token') — otherwise the ':token' param route swallows this path.
+  @Delete('by-device/:deviceId')
+  @SwaggerDeleteDeviceByDeviceId()
+  async removeByDeviceId(@CurrentUser() user: User, @Param('deviceId') deviceId: string) {
+    const deleted = await this.devicesService.removeDeviceByDeviceId(user.id, deviceId);
+
+    return successResponse({
+      data: deleted ? { success: true } : null,
+      message: deleted ? 'Device removed' : 'Device not found',
     });
   }
 
