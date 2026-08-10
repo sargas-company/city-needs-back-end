@@ -284,7 +284,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
               sin(radians(${lat})) * sin(radians(l.lat))
             ))
           )
-        ) <= 3
+        ) <= 5
     `;
 
     if (rows.length === 0) {

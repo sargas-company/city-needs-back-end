@@ -1,4 +1,3 @@
-/* eslint-disable no-console */
 /**
  * Creates Firebase Auth accounts (email + generated password) for the businesses
  * imported by CityNeeds_Import_11.sql, and writes a Markdown file of the credentials.
@@ -36,7 +35,7 @@ function argValue(name: string, fallback: string): string {
   return resolve(hit ? hit.slice(name.length + 3) : fallback);
 }
 
-const SQL_PATH = argValue('sql', 'CityNeeds_Import_11.sql');
+const SQL_PATH = argValue('sql', 'CityNeeds_Import_8.sql');
 const MD_PATH = argValue('out', 'CityNeeds_Logins.md');
 const PLACEHOLDER_EMAIL_DOMAIN = '@pending.cityneeds.ca';
 
@@ -75,8 +74,11 @@ function parseSql(): Account[] {
   const accounts: Account[] = [];
   let currentName = '';
 
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+
     const header = line.match(/^-- =+ (.+?) \((?:Listing Form|Leads)\) =+/);
+
     if (header) {
       currentName = header[1];
       continue;
@@ -84,10 +86,16 @@ function parseSql(): Account[] {
 
     if (!line.startsWith('INSERT INTO users ')) continue;
 
-    const values = line.match(/VALUES \('([^']+)', '([^']+)', '([^']+)', '([^']+)'/);
-    if (!values) throw new Error(`Could not parse users INSERT: ${line.slice(0, 120)}`);
+    const valuesLine = lines[i + 1];
+
+    const values = valuesLine?.match(/^VALUES \('([^']+)', '([^']+)', '([^']+)', '([^']+)'/);
+
+    if (!values) {
+      throw new Error(`Could not parse users INSERT: ${line.slice(0, 120)}\n${valuesLine ?? ''}`);
+    }
 
     const [, , authExternalId, email, phone] = values;
+
     if (email.endsWith(PLACEHOLDER_EMAIL_DOMAIN)) {
       console.warn(`  skipping ${currentName} — placeholder email ${email}`);
       continue;
@@ -117,7 +125,9 @@ function buildMarkdown(accounts: Account[], projectId: string): string {
       (failed.length ? ` · not created: ${failed.length}` : ''),
   );
   out.push('');
-  out.push('The owner enters the email and password in the app and lands straight in their profile.');
+  out.push(
+    'The owner enters the email and password in the app and lands straight in their profile.',
+  );
   out.push('');
 
   out.push('## Credentials');
@@ -181,7 +191,8 @@ async function main() {
 
   if (!apply) {
     console.log('DRY RUN — nothing written to Firebase. Re-run with --apply to create accounts.\n');
-    for (const acc of accounts) console.log(`  would create ${acc.email.padEnd(34)} uid=${acc.uid}`);
+    for (const acc of accounts)
+      console.log(`  would create ${acc.email.padEnd(34)} uid=${acc.uid}`);
     // Deliberately no file on a dry run: the passwords above were never set on any
     // account, so writing them out would leave a credentials file nobody can log in with.
     console.log(`\nNo file written (dry run). ${MD_PATH} left untouched.`);
