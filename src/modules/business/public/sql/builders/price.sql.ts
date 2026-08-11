@@ -94,7 +94,15 @@ export function buildPriceBusinessesSql(
               : buildServiceSearchSql(query, 'b')
           }
 
-        GROUP BY b.id, b.price, ${isSavedExpr}, ${isPremiumExpr}, ${isVerifiedExpr}
+        -- b.id is the primary key, so Postgres's functional-dependency rule already
+        -- allows the SELECT list to use any businesses column (b.price) and any
+        -- subquery correlated on b (isPremium/isVerified) without listing them here.
+        -- sb.id has to be grouped explicitly — it belongs to another table; the
+        -- @@unique([userId, businessId]) on SavedBusiness keeps it to one row per
+        -- business, so this cannot multiply rows. Never inline isSavedExpr here: it
+        -- collapses to the bare constant FALSE for anonymous users, and Postgres
+        -- rejects constants in GROUP BY (they read as SELECT-column ordinals).
+        GROUP BY b.id${userId ? Prisma.sql`, sb.id` : Prisma.empty}
       `
     : Prisma.sql`
         SELECT

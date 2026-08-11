@@ -12,6 +12,7 @@ import { executeBusinessesQuery } from './sql/execute-businesses-query';
 import { City } from '../../../common/config/cities.config';
 import { BusinessSource, ExternalBusinessDto } from '../../google-places/dto/external-business.dto';
 import { GooglePlacesService } from '../../google-places/google-places.service';
+import { SearchTermsService } from '../../search-terms/search-terms.service';
 import { SmsService } from '../../sms/sms.service';
 
 @Injectable()
@@ -22,6 +23,7 @@ export class BusinessPublicService {
     private readonly prisma: PrismaService,
     private readonly googleFallback: GooglePlacesService,
     private readonly smsService: SmsService,
+    private readonly searchTerms: SearchTermsService,
   ) {}
 
   async getBusinesses(
@@ -31,7 +33,11 @@ export class BusinessPublicService {
     // ---------------------------------------
     // 1. Normalize + validate
     // ---------------------------------------
-    const query = normalizeBusinessesQuery(rawQuery, userId);
+    // Resolved here rather than inside the SQL layer: this is the last async
+    // step before query building, so the builders stay synchronous.
+    const genericSearchTerms = await this.searchTerms.getActiveTerms();
+
+    const query = normalizeBusinessesQuery(rawQuery, userId, genericSearchTerms);
     validateBusinessesQuery(query);
     // ---------------------------------------
     // 2. totalCount

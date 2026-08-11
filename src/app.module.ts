@@ -46,6 +46,7 @@ import { SavesModule } from './modules/reels/saves/saves.module';
 import { ViewsModule } from './modules/reels/views/views.module';
 import { ReviewModule } from './modules/review/review.module';
 import { SavedBusinessesModule } from './modules/saved-businesses/saved-businesses.module';
+import { SearchTermsModule } from './modules/search-terms/search-terms.module';
 import { ShareModule } from './modules/share/share.module';
 import { StatusModule } from './modules/status/status.module';
 import { TopPicksModule } from './modules/top-picks/top-picks.module';
@@ -126,6 +127,7 @@ import { StorageModule } from './storage/storage.module';
     NotificationsModule,
     MailModule,
     TopPicksModule,
+    SearchTermsModule,
     HealthModule,
     ShareModule,
     MapPointsModule,

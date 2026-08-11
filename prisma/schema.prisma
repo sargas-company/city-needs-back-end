@@ -1336,3 +1336,16 @@ model LaunchProgramSetting {
 
   @@map("launch_program_settings")
 }
+
+/// Words too common across the catalog to filter search on ("services", "studio").
+/// Business search treats them as optional so a query like "Courier services"
+/// isn't satisfied by any business that merely has "services" somewhere.
+/// Managed from the admin panel; seeded from DEFAULT_GENERIC_SEARCH_TERMS.
+model GenericSearchTerm {
+  id        String   @id @default(uuid())
+  term      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("generic_search_terms")
+}

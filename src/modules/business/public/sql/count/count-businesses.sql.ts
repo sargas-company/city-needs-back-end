@@ -48,8 +48,7 @@ export function buildBusinessesCountSql(query: NormalizedBusinessesQuery): Prism
         WHERE b.status = 'ACTIVE'
           ${buildBaseBusinessFiltersSql(query)}
           ${openNow ? buildOpenNowSql('b') : Prisma.empty}
-          ${buildServiceSearchSql(query, 'b')}
-          ${buildAvailabilitySql(query, 'b')}
+          ${buildServiceFilterSql(query, 'b')}
           ${buildBusinessPriceFilterSql(query, 'b')}
           AND ${distanceSql} <= ${radiusMeters}
       ) sub

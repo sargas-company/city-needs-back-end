@@ -1,6 +1,7 @@
 // src/modules/auth/password-reset.service.ts
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { resolveAppUrl } from 'src/common/utils/app-url.util';
 
 import { FirebaseService } from '../../firebase/firebase.service';
 import { MailService } from '../mail/mail.service';
@@ -16,12 +17,12 @@ export class PasswordResetService {
   ) {}
 
   private getAppUrl(): string {
-    const appUrl = this.configService.get<string>('APP_URL');
-    if (!appUrl) {
+    try {
+      return resolveAppUrl(this.configService.get<string>('APP_URL'));
+    } catch (error) {
       this.logger.error('APP_URL is not configured');
-      throw new BadRequestException('APP_URL is not configured');
+      throw error;
     }
-    return appUrl;
   }
 
   async requestPasswordReset(email: string): Promise<void> {
@@ -31,10 +32,11 @@ export class PasswordResetService {
       throw new BadRequestException('Email is required');
     }
 
+    const normalizedEmail = email.trim().toLowerCase();
     const appUrl = this.getAppUrl();
 
     this.logger.debug(
-      `Sending password reset email via Firebase for email=${email}`,
+      `Sending password reset email via Firebase for email=${normalizedEmail}`,
       PasswordResetService.name,
     );
 
@@ -44,41 +46,43 @@ export class PasswordResetService {
         handleCodeInApp: false,
       };
 
-      try {
-        const link = await this.firebaseService
-          .getAuth()
-          .generatePasswordResetLink(email, actionCodeSettings);
+      const link = await this.firebaseService
+        .getAuth()
+        .generatePasswordResetLink(normalizedEmail, actionCodeSettings);
 
-        await this.mailService.sendPasswordResetEmail(email, link);
-      } catch (error: unknown) {
-        if ((error as { code?: string })?.code === 'auth/user-not-found') {
-          this.logger.warn(`Password reset requested for non-existing email=${email}`);
-          return; // stay silent, same as before
-        }
-        this.logger.error(`Failed to send password reset email for email=${email}`);
-        throw new BadRequestException('Failed to send password reset email');
-      }
+      await this.mailService.sendPasswordResetEmail(normalizedEmail, link);
 
       this.logger.log(
-        `Password reset email sent successfully for email=${email}`,
+        `Password reset email sent successfully for email=${normalizedEmail}`,
         PasswordResetService.name,
       );
-    } catch (error: any) {
-      const firebaseError = error?.response?.data?.error?.message as string | undefined;
+    } catch (error: unknown) {
+      const code = (error as { code?: string })?.code;
+      const message = error instanceof Error ? error.message : JSON.stringify(error);
 
-      if (firebaseError === 'EMAIL_NOT_FOUND') {
+      // Firebase reports an unknown address as auth/email-not-found when generating a password
+      // reset link, and as auth/user-not-found elsewhere. Stay silent so this endpoint cannot be
+      // used to probe whether an email is registered.
+      if (code === 'auth/email-not-found' || code === 'auth/user-not-found') {
         this.logger.warn(
-          `Password reset requested for non-existing email=${email} (Firebase EMAIL_NOT_FOUND)`,
+          `Password reset requested for non-existing email=${normalizedEmail}`,
           PasswordResetService.name,
         );
         return;
       }
 
       this.logger.error(
-        `Failed to send password reset email for email=${email}, firebaseError=${firebaseError}`,
-        error instanceof Error ? error.stack : JSON.stringify(error),
+        `Failed to send password reset email for email=${normalizedEmail}, code=${code}, message=${message}`,
+        error instanceof Error ? error.stack : undefined,
         PasswordResetService.name,
       );
+
+      if (code === 'auth/too-many-requests') {
+        throw new HttpException(
+          'Password reset email was requested too many times. Please try again later.',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
 
       throw new BadRequestException('Failed to send password reset email');
     }

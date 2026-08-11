@@ -12,6 +12,11 @@ export type NormalizedBusinessesQuery = {
 
   search?: string;
   searchTokens?: string[];
+  /**
+   * Admin-managed generic terms, resolved by the caller and carried on the query
+   * so the SQL layer can stay synchronous. See SearchTermsService.getActiveTerms.
+   */
+  genericSearchTerms: string[];
   categoryId?: string;
   city?: string;
   onlyGoogleBusinesses?: boolean;
@@ -47,6 +52,7 @@ export type NormalizedBusinessesQuery = {
 export function normalizeBusinessesQuery(
   query: GetBusinessesQueryDto,
   userId?: string,
+  genericSearchTerms: string[] = [],
 ): NormalizedBusinessesQuery {
   const hasExplicitSort = !!query.sort;
   const hasBestPrice = query.bestPrice === true;
@@ -161,6 +167,7 @@ export function normalizeBusinessesQuery(
 
     search,
     searchTokens,
+    genericSearchTerms,
     categoryId: query.categoryId,
     city: query.city,
     onlyGoogleBusinesses,

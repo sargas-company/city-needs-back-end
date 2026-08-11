@@ -15,6 +15,7 @@ import { BusinessServicesService } from './services/business-services.service';
 import { AvailabilityModule } from '../availability/availability.module';
 import { BookingModule } from '../booking/booking.module';
 import { GooglePlacesModule } from '../google-places/google-places.module';
+import { SearchTermsModule } from '../search-terms/search-terms.module';
 import { SmsModule } from '../sms/sms.module';
 import { VerificationFilesModule } from '../verification-files/verification-files.module';
 import { VideoProcessingModule } from '../video-processing/video-processing.module';
@@ -29,6 +30,7 @@ import { VideoProcessingModule } from '../video-processing/video-processing.modu
     BookingModule,
     VerificationFilesModule,
     VideoProcessingModule,
+    SearchTermsModule,
   ],
   controllers: [
     BusinessController,

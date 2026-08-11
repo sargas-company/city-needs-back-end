@@ -8,6 +8,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { resolveAppUrl } from 'src/common/utils/app-url.util';
 import { FirebaseService } from 'src/firebase/firebase.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 
@@ -34,12 +35,12 @@ export class EmailVerificationService {
   }
 
   private getAppUrl(): string {
-    const appUrl = this.configService.get<string>('APP_URL');
-    if (!appUrl) {
+    try {
+      return resolveAppUrl(this.configService.get<string>('APP_URL'));
+    } catch (error) {
       this.logger.error('APP_URL is not configured');
-      throw new BadRequestException('APP_URL is not configured');
+      throw error;
     }
-    return appUrl;
   }
 
   async sendVerificationEmail(userId: string): Promise<void> {
@@ -107,7 +108,23 @@ export class EmailVerificationService {
           EmailVerificationService.name,
         );
       }
-    } catch {
+    } catch (error: unknown) {
+      const code = (error as { code?: string })?.code;
+      const message = error instanceof Error ? error.message : JSON.stringify(error);
+
+      this.logger.error(
+        `Failed to send verification email for userId=${userId}, code=${code}, message=${message}`,
+        error instanceof Error ? error.stack : undefined,
+        EmailVerificationService.name,
+      );
+
+      if (code === 'auth/too-many-requests') {
+        throw new HttpException(
+          'Verification email was requested too many times. Please try again later.',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+
       throw new BadRequestException('Failed to send verification email');
     }
   }
