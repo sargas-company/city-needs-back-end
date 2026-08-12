@@ -56,3 +56,16 @@ export function SwaggerAuthMe() {
     }),
   );
 }
+
+export function SwaggerChangePassword() {
+  return applyDecorators(
+    ApiTags('Auth'),
+    ApiOkResponse({
+      description:
+        'Returns text with confirmation, that password change notification was sent successfully',
+    }),
+    ApiUnauthorizedResponse({
+      description: 'Invalid or missing Firebase ID token',
+    }),
+  );
+}

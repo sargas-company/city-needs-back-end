@@ -11,7 +11,12 @@ import { FirebaseAuthGuard } from 'src/common/guards/firebase-auth.guard';
 import { successResponse } from 'src/common/utils/response.util';
 
 import { AuthService } from './auth.service';
-import { SwaggerAuthMe, SwaggerAuthSync, SwaggerCheckAvailability } from './auth.swagger';
+import {
+  SwaggerAuthMe,
+  SwaggerAuthSync,
+  SwaggerChangePassword,
+  SwaggerCheckAvailability,
+} from './auth.swagger';
 import { AuthSyncRequestDto } from './dto/auth-sync-request.dto';
 import { CheckAvailabilityDto } from './dto/check-availability.dto';
 import { RequestPasswordResetDto } from './dto/request-password-reset.dto';
@@ -80,6 +85,24 @@ export class AuthController {
     return successResponse({
       data: null,
       message: 'Verification email sent',
+    });
+  }
+
+  // The password itself is changed client-side via the Firebase SDK; this only sends the
+  // "your password was changed" notification. Email is taken from the authenticated user,
+  // never from the body. Throttled so it cannot be used as a mailer.
+  @Post('password-changed')
+  @UseGuards(DbUserAuthGuard, ThrottlerGuard)
+  @SkipBusinessVerification()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @SwaggerChangePassword()
+  async passwordChanged(@CurrentUser() user: User) {
+    await this.passwordResetService.notifyPasswordChanged(user);
+
+    return successResponse({
+      data: null,
+      message: 'Notification sent',
     });
   }
 

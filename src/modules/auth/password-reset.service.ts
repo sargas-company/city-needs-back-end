@@ -83,4 +83,58 @@ export class PasswordResetService {
       throw new BadRequestException('Failed to send password reset email');
     }
   }
+
+  /**
+   * Notifies the user that their password has just been changed (the change itself happens
+   * client-side via the Firebase SDK). Never throws: the password is already changed by the time
+   * this runs, so a failing notification must not surface as an error to the client.
+   */
+  async notifyPasswordChanged(user: { id: string; email: string | null }): Promise<void> {
+    const email = user.email?.trim().toLowerCase();
+
+    if (!email) {
+      this.logger.warn(
+        `Password change notification skipped, user=${user.id} has no email`,
+        PasswordResetService.name,
+      );
+      return;
+    }
+
+    try {
+      // Best effort "this wasn't me" link. A failure here must not block the notification itself.
+      const link = await this.generateResetLink(email);
+
+      await this.mailService.sendPasswordChangedEmail(email, link);
+
+      this.logger.log(
+        `Password change notification queued for user=${user.id}`,
+        PasswordResetService.name,
+      );
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : JSON.stringify(error);
+
+      this.logger.error(
+        `Failed to queue password change notification for user=${user.id}, message=${message}`,
+        error instanceof Error ? error.stack : undefined,
+        PasswordResetService.name,
+      );
+    }
+  }
+
+  private async generateResetLink(email: string): Promise<string | undefined> {
+    try {
+      return await this.firebaseService.getAuth().generatePasswordResetLink(email, {
+        url: `${this.getAppUrl()}/password-reset-success`,
+        handleCodeInApp: false,
+      });
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : JSON.stringify(error);
+
+      this.logger.warn(
+        `Could not generate reset link for password change notification, message=${message}`,
+        PasswordResetService.name,
+      );
+      return undefined;
+    }
+  }
 }
