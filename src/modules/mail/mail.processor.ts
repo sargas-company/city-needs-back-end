@@ -2,7 +2,11 @@ import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Inject, Logger } from '@nestjs/common';
 import { Job } from 'bullmq';
 
-import { passwordResetTemplate, verificationTemplate } from './mail.templates';
+import {
+  passwordChangedTemplate,
+  passwordResetTemplate,
+  verificationTemplate,
+} from './mail.templates';
 import { MailJobPayload } from './mail.types';
 import { MAIL_PROVIDER, MailProvider } from './providers/mail-provider.interface';
 
@@ -15,20 +19,30 @@ export class MailProcessor extends WorkerHost {
   }
 
   async process(job: Job<MailJobPayload>): Promise<void> {
-    const { kind, to, link } = job.data;
+    const payload = job.data;
 
-    if (kind === 'verification') {
-      await this.provider.send({
-        to,
-        subject: 'Verify your email',
-        html: verificationTemplate(link),
-      });
-    } else {
-      await this.provider.send({
-        to,
-        subject: 'Reset your password',
-        html: passwordResetTemplate(link),
-      });
+    switch (payload.kind) {
+      case 'verification':
+        await this.provider.send({
+          to: payload.to,
+          subject: 'Verify your email',
+          html: verificationTemplate(payload.link),
+        });
+        return;
+      case 'password-reset':
+        await this.provider.send({
+          to: payload.to,
+          subject: 'Reset your password',
+          html: passwordResetTemplate(payload.link),
+        });
+        return;
+      case 'password-changed':
+        await this.provider.send({
+          to: payload.to,
+          subject: 'Your password was changed',
+          html: passwordChangedTemplate(payload.changedAt, payload.link),
+        });
+        return;
     }
   }
 
