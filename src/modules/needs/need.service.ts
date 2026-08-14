@@ -1,10 +1,9 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { NeedStatus, NeedUrgency, OfferStatus, Prisma, UserRole } from '@prisma/client';
 import { decodeCursor, encodeCursor } from 'src/common/utils/cursor.util';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
 import { PrismaService } from 'src/prisma/prisma.service';
-
-const NEARBY_RADIUS_KM = 5;
 
 import { CreateNeedDto } from './dto/create-need.dto';
 import { GetMyNeedsQueryDto } from './dto/get-my-needs-query.dto';
@@ -62,6 +61,7 @@ export class NeedService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notificationsService: NotificationsService,
+    private readonly configService: ConfigService,
   ) {}
 
   async createNeed(userId: string, dto: CreateNeedDto): Promise<NeedResponseDto> {
@@ -333,7 +333,7 @@ export class NeedService {
               sin(radians(${lat})) * sin(radians(n.lat))
             ))
           )
-        ) <= ${NEARBY_RADIUS_KM}
+        ) <= ${Number(this.configService.get('NEARBY_NEED_RADIUS_KM', '20'))}
         ${cursorCondition}
       ORDER BY n."createdAt" DESC, n.id DESC
       LIMIT ${limit + 1}

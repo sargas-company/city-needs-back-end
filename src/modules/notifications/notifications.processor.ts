@@ -1,5 +1,6 @@
 import { InjectQueue, OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger, OnModuleDestroy } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { BookingStatus, DevicePlatform, NotificationType } from '@prisma/client';
 import { Job, Queue } from 'bullmq';
 import { ApnsService } from 'src/apns/apns.service';
@@ -57,6 +58,8 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
     private readonly prisma: PrismaService,
     private readonly firebaseService: FirebaseService,
     private readonly apnsService: ApnsService,
+    private readonly configService: ConfigService,
+
     @InjectQueue('notifications')
     private readonly notificationQueue: Queue,
   ) {
@@ -284,7 +287,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
               sin(radians(${lat})) * sin(radians(l.lat))
             ))
           )
-        ) <= 5
+        ) <= ${Number(this.configService.get('NEARBY_NEED_RADIUS_KM', '20'))}
     `;
 
     if (rows.length === 0) {
