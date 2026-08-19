@@ -66,48 +66,137 @@ function mdCell(v: string): string {
 }
 
 /**
- * Pulls (uid, email, phone) out of the users INSERTs and the business name out of
- * the section header comment that precedes each block.
+ * Splits one `VALUES (...)` tuple into its raw values, respecting '' escaping inside string
+ * literals — so a description carrying a comma or an apostrophe cannot shift the columns.
+ */
+function splitTuple(valuesLine: string): string[] | null {
+  const open = valuesLine.indexOf('(');
+
+  if (!valuesLine.startsWith('VALUES ') || open === -1) return null;
+
+  const out: string[] = [];
+  let current = '';
+  let inString = false;
+  // now() and other calls nest parens/commas that must not be read as value separators.
+  let depth = 0;
+
+  for (let i = open + 1; i < valuesLine.length; i++) {
+    const ch = valuesLine[i];
+
+    if (inString) {
+      if (ch !== "'") {
+        current += ch;
+      } else if (valuesLine[i + 1] === "'") {
+        current += "'";
+        i++;
+      } else {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === "'") inString = true;
+    else if (ch === '(') {
+      depth++;
+      current += ch;
+    } else if (ch === ')' && depth > 0) {
+      depth--;
+      current += ch;
+    } else if (ch === ',' && depth === 0) {
+      out.push(current.trim());
+      current = '';
+    } else if (ch === ')') {
+      out.push(current.trim());
+      return out;
+    } else current += ch;
+  }
+
+  return null;
+}
+
+/** Maps an `INSERT INTO <table> (a, "b")` line plus its `VALUES (...)` line to { column: value }. */
+function parseInsert(
+  insertLine: string,
+  valuesLine: string | undefined,
+): Record<string, string> | null {
+  const columns = insertLine.match(/\(([^)]*)\)/)?.[1];
+
+  if (!columns || valuesLine === undefined) return null;
+
+  const names = columns.split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
+  const values = splitTuple(valuesLine.trim());
+
+  if (!values || values.length !== names.length) return null;
+
+  return Object.fromEntries(names.map((name, i) => [name, values[i]]));
+}
+
+/**
+ * Pulls (uid, email, phone) out of the users INSERTs, and the business name out of the
+ * businesses INSERT that owns each of them. The `-- ==== <name> (Listing Form) ====` section
+ * header is only a fallback now: when it failed to match, every Business cell in the generated
+ * credentials file came out blank with nothing in the output saying so.
  */
 function parseSql(): Account[] {
-  const lines = readFileSync(SQL_PATH, 'utf8').split('\n');
+  const lines = readFileSync(SQL_PATH, 'utf8')
+    .split('\n')
+    .map((l) => l.replace(/\r$/, ''));
   const accounts: Account[] = [];
+  const byUserId = new Map<string, Account>();
   let currentName = '';
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
 
-    const header = line.match(/^-- =+ (.+?) \((?:Listing Form|Leads)\) =+/);
+    const header = line.match(/^--\s*=+\s*(.+?)\s*\((?:Listing Form|Leads)\)/);
 
     if (header) {
       currentName = header[1];
       continue;
     }
 
-    if (!line.startsWith('INSERT INTO users ')) continue;
+    if (line.startsWith('INSERT INTO businesses ')) {
+      const row = parseInsert(line, lines[i + 1]);
+      const owner = row?.ownerUserId ? byUserId.get(row.ownerUserId) : undefined;
 
-    const valuesLine = lines[i + 1];
-
-    const values = valuesLine?.match(/^VALUES \('([^']+)', '([^']+)', '([^']+)', '([^']+)'/);
-
-    if (!values) {
-      throw new Error(`Could not parse users INSERT: ${line.slice(0, 120)}\n${valuesLine ?? ''}`);
-    }
-
-    const [, , authExternalId, email, phone] = values;
-
-    if (email.endsWith(PLACEHOLDER_EMAIL_DOMAIN)) {
-      console.warn(`  skipping ${currentName} — placeholder email ${email}`);
+      if (row?.name && owner) owner.businessName = row.name;
       continue;
     }
 
-    accounts.push({
+    if (!line.startsWith('INSERT INTO users ')) continue;
+
+    const row = parseInsert(line, lines[i + 1]);
+
+    if (!row?.id || !row.authExternalId || !row.email) {
+      throw new Error(`Could not parse users INSERT: ${line.slice(0, 120)}\n${lines[i + 1] ?? ''}`);
+    }
+
+    if (row.email.endsWith(PLACEHOLDER_EMAIL_DOMAIN)) {
+      console.warn(`  skipping ${currentName} — placeholder email ${row.email}`);
+      continue;
+    }
+
+    const account: Account = {
       businessName: currentName,
-      uid: authExternalId,
-      email,
-      phone,
+      uid: row.authExternalId,
+      email: row.email,
+      phone: row.phone ?? '',
       password: generatePassword(),
-    });
+    };
+
+    byUserId.set(row.id, account);
+    accounts.push(account);
+  }
+
+  const unnamed = accounts.filter((a) => !a.businessName);
+
+  if (unnamed.length) {
+    throw new Error(
+      `No business name for: ${unnamed.map((a) => a.email).join(', ')}.\n` +
+        'Every account needs one — the credentials file is handed to the owners by name. ' +
+        'Add a `-- ==== <name> (Listing Form) ====` header above the block, or an ' +
+        '`INSERT INTO businesses` whose "ownerUserId" points at the user.',
+    );
   }
 
   return accounts;
@@ -192,7 +281,9 @@ async function main() {
   if (!apply) {
     console.log('DRY RUN — nothing written to Firebase. Re-run with --apply to create accounts.\n');
     for (const acc of accounts)
-      console.log(`  would create ${acc.email.padEnd(34)} uid=${acc.uid}`);
+      console.log(
+        `  would create ${acc.email.padEnd(34)} ${acc.businessName.padEnd(30)} uid=${acc.uid}`,
+      );
     // Deliberately no file on a dry run: the passwords above were never set on any
     // account, so writing them out would leave a credentials file nobody can log in with.
     console.log(`\nNo file written (dry run). ${MD_PATH} left untouched.`);
@@ -229,8 +320,18 @@ async function main() {
 
       if (code === 'auth/uid-already-exists') {
         // Re-run: reset the password to the freshly generated one so the file stays truthful.
-        await auth.updateUser(acc.uid, { email: acc.email, password: acc.password });
-        console.log(`  updated  ${acc.email.padEnd(34)} uid=${acc.uid} (already existed)`);
+        // Keep the failure local — one bad account must not abort the loop and cost every
+        // other account its (already set) password, which only exists in memory until the
+        // Markdown file is written at the end.
+        try {
+          await auth.updateUser(acc.uid, { email: acc.email, password: acc.password });
+          console.log(`  updated  ${acc.email.padEnd(34)} uid=${acc.uid} (already existed)`);
+        } catch (updateErr: any) {
+          acc.failure = `uid exists but could not be updated: ${
+            updateErr?.errorInfo?.code ?? String(updateErr)
+          }`;
+          console.error(`  FAILED   ${acc.email} — ${acc.failure}`);
+        }
       } else if (code === 'auth/email-already-exists') {
         acc.failure = 'email already belongs to a different Firebase UID — resolve manually';
         console.error(`  SKIPPED  ${acc.email} — ${acc.failure}`);
