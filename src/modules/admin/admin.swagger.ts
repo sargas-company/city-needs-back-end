@@ -5,6 +5,8 @@ import { ActivateBusinessResponseDto } from './dto/activate-business-response.dt
 import { AdminBusinessDetailDto } from './dto/admin-business-detail.dto';
 import { AdminBusinessVideoActionResponseDto } from './dto/admin-business-video-action-response.dto';
 import { AdminBusinessesResponseDto } from './dto/admin-businesses-response.dto';
+import { AdminNeedDetailDto } from './dto/admin-need-detail.dto';
+import { AdminNeedsResponseDto } from './dto/admin-needs-response.dto';
 import { AdminStatisticsSummaryDto } from './dto/admin-statistics-summary.dto';
 import { AdminVerificationActionResponseDto } from './dto/admin-verification-action-response.dto';
 import { AdminVerificationDetailDto } from './dto/admin-verification-detail.dto';
@@ -52,6 +54,36 @@ export function SwaggerAdminGetBusiness() {
     ApiResponse({
       status: 404,
       description: 'Business not found',
+    }),
+  );
+}
+
+export function SwaggerAdminGetNeeds() {
+  return applyDecorators(
+    ApiTags('Admin'),
+    ApiBearerAuth(),
+    ApiOperation({ summary: 'Get all needs, newest first (admin only)' }),
+    ApiResponse({
+      status: 200,
+      description: 'Cursor-paginated list of needs',
+      type: AdminNeedsResponseDto,
+    }),
+  );
+}
+
+export function SwaggerAdminGetNeed() {
+  return applyDecorators(
+    ApiTags('Admin'),
+    ApiBearerAuth(),
+    ApiOperation({ summary: 'Get full need details (admin only)' }),
+    ApiResponse({
+      status: 200,
+      description: 'Need details',
+      type: AdminNeedDetailDto,
+    }),
+    ApiResponse({
+      status: 404,
+      description: 'Need not found',
     }),
   );
 }

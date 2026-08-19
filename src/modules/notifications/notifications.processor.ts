@@ -9,6 +9,7 @@ import { FirebaseService } from 'src/firebase/firebase.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 import { NOTIFICATION_TEMPLATES } from './notification.templates';
+import { MailService } from '../mail/mail.service';
 
 const FCM_MAX_TOKENS = 500;
 
@@ -59,6 +60,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
     private readonly firebaseService: FirebaseService,
     private readonly apnsService: ApnsService,
     private readonly configService: ConfigService,
+    private readonly mailService: MailService,
 
     @InjectQueue('notifications')
     private readonly notificationQueue: Queue,
@@ -289,6 +291,24 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
           )
         ) <= ${Number(this.configService.get('NEARBY_NEED_RADIUS_KM', '20'))}
     `;
+
+    // Recorded before the zero-match early return: needs with no match must still be reported.
+    // A failure here must not abort the push dispatch — reaching business owners outweighs the
+    // admin-panel column, and a BullMQ retry rewrites the same values.
+    try {
+      await this.prisma.need.update({
+        where: { id: needId },
+        data: { matchedBusinessCount: rows.length, matchedAt: new Date() },
+      });
+    } catch (error: unknown) {
+      this.logger.error(`Failed to store match result for need ${needId}: ${String(error)}`);
+    }
+
+    // Queued, not awaited: the alert has its own retrying mail queue, and a SendGrid outage
+    // must not fail this job and re-run the whole push fan-out.
+    void this.mailService.sendAdminNewNeedAlert(needId).catch((error: unknown) => {
+      this.logger.error(`Failed to queue admin alert for need ${needId}: ${String(error)}`);
+    });
 
     if (rows.length === 0) {
       this.logger.log(`No nearby businesses found for need ${needId}`);

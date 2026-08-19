@@ -3,6 +3,7 @@ import { Inject, Logger } from '@nestjs/common';
 import { Job } from 'bullmq';
 
 import {
+  adminNewNeedTemplate,
   passwordChangedTemplate,
   passwordResetTemplate,
   verificationTemplate,
@@ -41,6 +42,13 @@ export class MailProcessor extends WorkerHost {
           to: payload.to,
           subject: 'Your password was changed',
           html: passwordChangedTemplate(payload.changedAt, payload.link),
+        });
+        return;
+      case 'admin-new-need':
+        await this.provider.send({
+          to: payload.to,
+          subject: `New Need: ${payload.need.title}`,
+          html: adminNewNeedTemplate(payload.need, payload.link),
         });
         return;
     }
