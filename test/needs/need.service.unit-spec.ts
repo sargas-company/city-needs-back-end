@@ -1,4 +1,5 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { NeedStatus, NeedUrgency, OfferStatus, Prisma, UserRole } from '@prisma/client';
 
@@ -24,6 +25,17 @@ const EXPIRES_AT = new Date('2026-04-08T10:00:00.000Z');
 const CREATED_AT = new Date('2026-04-07T10:00:00.000Z');
 const UPDATED_AT = new Date('2026-04-07T10:00:00.000Z');
 
+const makeCategoryRow = () => ({
+  id: CATEGORY_ID,
+  title: 'Plumbing',
+  slug: 'plumbing',
+  description: 'Plumbing services',
+  imageUrl: null,
+  bgColor: null,
+  requiresVerification: false,
+  gracePeriodHours: 0,
+});
+
 const makeNeedRow = (overrides = {}) => ({
   id: NEED_ID,
   userId: USER_ID,
@@ -38,6 +50,7 @@ const makeNeedRow = (overrides = {}) => ({
   expiresAt: EXPIRES_AT,
   createdAt: CREATED_AT,
   updatedAt: UPDATED_AT,
+  _count: { offers: 0 },
   ...overrides,
 });
 
@@ -67,9 +80,11 @@ describe('NeedService', () => {
       updateMany: jest.Mock;
       count: jest.Mock;
     };
-    offer: { updateMany: jest.Mock };
+    offer: { updateMany: jest.Mock; findFirst: jest.Mock; count: jest.Mock };
     location: { findUnique: jest.Mock };
     business: { findUnique: jest.Mock };
+    category: { findUniqueOrThrow: jest.Mock };
+    needView: { upsert: jest.Mock };
   };
   let notificationsService: { sendNeedCreatedNotification: jest.Mock };
 
@@ -90,9 +105,11 @@ describe('NeedService', () => {
         updateMany: jest.fn(),
         count: jest.fn(),
       },
-      offer: { updateMany: jest.fn() },
+      offer: { updateMany: jest.fn(), findFirst: jest.fn(), count: jest.fn() },
       location: { findUnique: jest.fn() },
       business: { findUnique: jest.fn() },
+      category: { findUniqueOrThrow: jest.fn() },
+      needView: { upsert: jest.fn() },
     };
 
     notificationsService = {
@@ -104,12 +121,18 @@ describe('NeedService', () => {
         NeedService,
         { provide: PrismaService, useValue: prisma },
         { provide: NotificationsService, useValue: notificationsService },
+        {
+          provide: ConfigService,
+          useValue: { get: (_key: string, fallback?: string) => fallback },
+        },
       ],
     }).compile();
 
     service = module.get<NeedService>(NeedService);
     setupTransaction();
     prisma.need.count.mockResolvedValue(0);
+    prisma.business.findUnique.mockResolvedValue(null);
+    prisma.category.findUniqueOrThrow.mockResolvedValue(makeCategoryRow());
   });
 
   // ── createNeed ────────────────────────────────────────────────────────────
@@ -354,6 +377,58 @@ describe('NeedService', () => {
         await expect(
           service.getNeedById(USER_ID, UserRole.BUSINESS_OWNER, NEED_ID),
         ).rejects.toThrow(NotFoundException);
+      });
+    });
+
+    // The view is recorded fire-and-forget, so assertions run after pending microtasks flush.
+    describe('need view telemetry', () => {
+      const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+      it('should record the view once when a business owner opens a need', async () => {
+        prisma.need.findUnique.mockResolvedValue(makeNeedRow({ status: NeedStatus.OPEN }));
+        prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+        prisma.offer.findFirst.mockResolvedValue(null);
+        prisma.needView.upsert.mockResolvedValue({});
+
+        await service.getNeedById(USER_ID, UserRole.BUSINESS_OWNER, NEED_ID);
+        await flush();
+
+        expect(prisma.needView.upsert).toHaveBeenCalledWith({
+          where: { needId_businessId: { needId: NEED_ID, businessId: BUSINESS_ID } },
+          create: { needId: NEED_ID, businessId: BUSINESS_ID },
+          update: {},
+        });
+      });
+
+      it('should not record a view when an end user opens their own need', async () => {
+        prisma.need.findUnique.mockResolvedValue(makeNeedRow());
+
+        await service.getNeedById(USER_ID, UserRole.END_USER, NEED_ID);
+        await flush();
+
+        expect(prisma.needView.upsert).not.toHaveBeenCalled();
+      });
+
+      it('should not record a view when the owner has no business', async () => {
+        prisma.need.findUnique.mockResolvedValue(makeNeedRow({ status: NeedStatus.OPEN }));
+        prisma.business.findUnique.mockResolvedValue(null);
+
+        await service.getNeedById(USER_ID, UserRole.BUSINESS_OWNER, NEED_ID);
+        await flush();
+
+        expect(prisma.needView.upsert).not.toHaveBeenCalled();
+      });
+
+      it('should still return the need when recording the view fails', async () => {
+        prisma.need.findUnique.mockResolvedValue(makeNeedRow({ status: NeedStatus.OPEN }));
+        prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+        prisma.offer.findFirst.mockResolvedValue(null);
+        prisma.needView.upsert.mockRejectedValue(new Error('db down'));
+
+        const result = await service.getNeedById(USER_ID, UserRole.BUSINESS_OWNER, NEED_ID);
+        await flush();
+
+        expect(result.id).toBe(NEED_ID);
       });
     });
   });

@@ -1,16 +1,21 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
+  BillingSubscriptionStatus,
   BusinessStatus,
   BusinessVerificationStatus,
+  LaunchProgramStatus,
   BusinessVideoVerificationStatus,
   Prisma,
   VideoProcessingStatus,
 } from '@prisma/client';
+import { withinNearbyRadiusSql } from 'src/common/sql/geo-distance.sql';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 import { decodeAdminCursor } from './cursor/decode-admin-cursor';
 import { encodeAdminCursor } from './cursor/encode-admin-cursor';
 import { ActivateBusinessResponseDto } from './dto/activate-business-response.dto';
+import { AdminBusinessActivityItemDto } from './dto/admin-business-activity-item.dto';
+import { AdminBusinessActivityResponseDto } from './dto/admin-business-activity-response.dto';
 import { AdminBusinessDetailDto } from './dto/admin-business-detail.dto';
 import { AdminBusinessListItemDto } from './dto/admin-business-list-item.dto';
 import { AdminBusinessVideoActionResponseDto } from './dto/admin-business-video-action-response.dto';
@@ -19,9 +24,49 @@ import { AdminStatisticsSummaryDto } from './dto/admin-statistics-summary.dto';
 import { AdminVerificationDetailDto } from './dto/admin-verification-detail.dto';
 import { AdminVerificationsResponseDto } from './dto/admin-verifications-response.dto';
 import { DeactivateBusinessResponseDto } from './dto/deactivate-business-response.dto';
+import {
+  GetAdminBusinessActivityQueryDto,
+  NEVER_ACTIVE,
+} from './dto/get-admin-business-activity-query.dto';
 import { GetAdminBusinessesQueryDto } from './dto/get-admin-businesses-query.dto';
 import { GetAdminVerificationsQueryDto } from './dto/get-admin-verifications-query.dto';
+import { buildProfileCompletionSql } from './sql/business-profile-completion.sql';
+import { BILLING_GRACE_PERIOD_DAYS } from '../billing/config/billing-grace-period.config';
 import { LaunchProgramService } from '../launch-program/launch-program.service';
+
+import type { GeoPointSql } from 'src/common/sql/geo-distance.sql';
+
+/**
+ * Shape of one raw row returned by the business activity query.
+ *
+ * Postgres `COUNT(*)` arrives as `bigint`, which Prisma surfaces as `BigInt` —
+ * every counter is narrowed to `number` when mapping to the DTO.
+ */
+interface AdminBusinessActivityRow {
+  id: string;
+  name: string;
+  city: string | null;
+  categoryId: string;
+  categoryTitle: string;
+  createdAt: Date;
+  lastActiveAt: Date | null;
+  launchProgramStatus: LaunchProgramStatus;
+  profileCompletion: number;
+  needsReceived: bigint;
+  needsOpened: bigint;
+  offersSubmitted: bigint;
+  contactsInitiated: bigint;
+  bookings: bigint;
+  reels: bigint;
+  billingStatus: BillingSubscriptionStatus | null;
+  isInGracePeriod: boolean;
+}
+
+/** Business row of the activity report's `page` CTE, as a geo point. */
+const BUSINESS_PAGE_POINT: GeoPointSql = { lat: Prisma.raw('p.lat'), lng: Prisma.raw('p.lng') };
+
+/** Need row of the needs-received subquery, as a geo point. */
+const NEED_POINT: GeoPointSql = { lat: Prisma.raw('n.lat'), lng: Prisma.raw('n.lng') };
 
 @Injectable()
 export class AdminService {
@@ -156,6 +201,199 @@ export class AdminService {
         username: b.owner.username,
       },
       video: b.businessVideo ?? null,
+    }));
+
+    return {
+      items: mapped,
+      meta: {
+        nextCursor,
+        hasNextPage,
+      },
+    };
+  }
+
+  /**
+   * Business activity report.
+   *
+   * One raw query: the page of businesses is selected first (filters + cursor +
+   * LIMIT n+1), and the nine activity aggregates are computed only for that page
+   * through correlated subqueries — never over the whole tables.
+   */
+  async getBusinessActivity(
+    query: GetAdminBusinessActivityQueryDto,
+  ): Promise<AdminBusinessActivityResponseDto> {
+    const limit = query.limit ?? 20;
+
+    const searchPattern = query.search ? `%${query.search}%` : null;
+    const city = query.city ?? null;
+    const categoryId = query.categoryId ?? null;
+    const status = query.status ?? null;
+    // `inactiveDays` is either a day count or the `never` literal; they map to
+    // two different SQL predicates, so split them here.
+    const neverActive = query.inactiveDays === NEVER_ACTIVE;
+    const inactiveDays = typeof query.inactiveDays === 'number' ? query.inactiveDays : null;
+
+    const cursor = query.cursor ? decodeAdminCursor(query.cursor) : null;
+    const cursorCreatedAt = cursor?.createdAt ?? null;
+    const cursorId = cursor?.id ?? null;
+
+    // `p` is the alias of the page CTE, which carries the raw `businesses` columns
+    // the checklist reads (id, logo, description, phone, email).
+    const profileCompletion = Prisma.raw(buildProfileCompletionSql('p'));
+
+    const rows = await this.prisma.$queryRaw<AdminBusinessActivityRow[]>`
+      WITH page AS (
+        SELECT
+          b.id,
+          b.name,
+          b."createdAt",
+          b."ownerUserId",
+          b."launchProgramStatus",
+          b.logo,
+          b.description,
+          b.phone,
+          b.email,
+          a.city AS city,
+          c.id AS "categoryId",
+          c.title AS "categoryTitle",
+          u."lastActiveAt",
+          loc.lat AS lat,
+          loc.lng AS lng
+        FROM businesses b
+        JOIN users u ON u.id = b."ownerUserId"
+        JOIN categories c ON c.id = b."categoryId"
+        LEFT JOIN addresses a ON a."businessId" = b.id
+        LEFT JOIN locations loc ON loc."businessId" = b.id
+        WHERE (${searchPattern}::text IS NULL OR b.name ILIKE ${searchPattern}::text)
+          AND (${city}::text IS NULL OR a.city = ${city}::text)
+          AND (${categoryId}::text IS NULL OR b."categoryId" = ${categoryId}::text)
+          AND (${status}::text IS NULL OR b.status::text = ${status}::text)
+          -- Owners who never logged in are NOT part of a day-count bucket: the
+          -- comparison below is NULL for them, so they drop out. They are only
+          -- reachable through inactiveDays=never.
+          AND (
+            ${inactiveDays}::int IS NULL
+            OR u."lastActiveAt"
+                 < (NOW() AT TIME ZONE 'UTC') - make_interval(days => ${inactiveDays}::int)
+          )
+          AND (${neverActive}::boolean IS NOT TRUE OR u."lastActiveAt" IS NULL)
+          AND (
+            ${cursorCreatedAt}::timestamp IS NULL
+            OR (b."createdAt", b.id) < (${cursorCreatedAt}::timestamp, ${cursorId}::text)
+          )
+        ORDER BY b."createdAt" DESC, b.id DESC
+        LIMIT ${limit + 1}
+      )
+
+      SELECT
+        p.id,
+        p.name,
+        p.city,
+        p."categoryId",
+        p."categoryTitle",
+        p."createdAt",
+        p."lastActiveAt",
+        p."launchProgramStatus",
+
+        ${profileCompletion} AS "profileCompletion",
+
+        -- Recomputed from needs rather than counted off the
+        -- NEED_CREATED_NEARBY notifications: those rows only exist for needs
+        -- created while the business was already registered and ACTIVE, so a
+        -- freshly approved business showed 0 here while its marketplace was
+        -- already listing needs. Same category + radius match the marketplace
+        -- runs (NeedService.getNearbyNeeds), minus the status/expiresAt
+        -- filters -- this column is cumulative, not "visible right now".
+        --
+        -- A need counts once it could have reached the business: created after
+        -- it registered, or still unexpired at that moment (needs live 24h, so
+        -- a new business inherits at most a day of backlog -- exactly what its
+        -- marketplace showed it on day one).
+        (SELECT COUNT(*)
+           FROM needs n
+          WHERE p.lat IS NOT NULL
+            AND p.lng IS NOT NULL
+            AND n."categoryId" = p."categoryId"
+            AND n."expiresAt" > p."createdAt"
+            AND ${withinNearbyRadiusSql(BUSINESS_PAGE_POINT, NEED_POINT)})    AS "needsReceived",
+
+        (SELECT COUNT(*)
+           FROM need_views nv
+          WHERE nv."businessId" = p.id)                               AS "needsOpened",
+
+        (SELECT COUNT(*)
+           FROM offers o
+          WHERE o."businessId" = p.id)                                AS "offersSubmitted",
+
+        (SELECT COUNT(DISTINCT m."chatId")
+           FROM messages m
+           JOIN chats ch ON ch.id = m."chatId"
+          WHERE ch."businessId" = p.id
+            AND m."senderId" = p."ownerUserId")                       AS "contactsInitiated",
+
+        (SELECT COUNT(*)
+           FROM bookings bk
+          WHERE bk."businessId" = p.id)                               AS "bookings",
+
+        (SELECT COUNT(*)
+           FROM reels r
+          WHERE r."businessId" = p.id
+            AND r.status = 'ACTIVE')                                  AS "reels",
+
+        sub.status                                                    AS "billingStatus",
+
+        -- Mirrors BillingService.isInGracePeriod(): only PAST_DUE has a grace
+        -- window, and it still counts as PAID until it closes.
+        COALESCE(
+          sub.status = 'PAST_DUE'
+          AND sub."currentPeriodEndAt"
+                + make_interval(days => ${BILLING_GRACE_PERIOD_DAYS}::int) >= NOW(),
+          FALSE
+        )                                                             AS "isInGracePeriod"
+
+      FROM page p
+      -- One LATERAL instead of a correlated subquery per column: status and
+      -- currentPeriodEndAt have to come from the same (latest) subscription row.
+      LEFT JOIN LATERAL (
+        SELECT bs.status, bs."currentPeriodEndAt"
+          FROM billing_subscriptions bs
+         WHERE bs."businessId" = p.id
+         ORDER BY bs."createdAt" DESC
+         LIMIT 1
+      ) sub ON TRUE
+      ORDER BY p."createdAt" DESC, p.id DESC
+    `;
+
+    const hasNextPage = rows.length > limit;
+    const items = hasNextPage ? rows.slice(0, limit) : rows;
+
+    let nextCursor: string | null = null;
+    if (hasNextPage && items.length > 0) {
+      const lastItem = items[items.length - 1];
+      nextCursor = encodeAdminCursor({
+        createdAt: lastItem.createdAt.toISOString(),
+        id: lastItem.id,
+      });
+    }
+
+    const mapped: AdminBusinessActivityItemDto[] = items.map((row) => ({
+      id: row.id,
+      name: row.name,
+      city: row.city,
+      category: { id: row.categoryId, title: row.categoryTitle },
+      lastActiveAt: row.lastActiveAt ? row.lastActiveAt.toISOString() : null,
+      profileCompletion: Number(row.profileCompletion),
+      needsReceived: Number(row.needsReceived),
+      needsOpened: Number(row.needsOpened),
+      offersSubmitted: Number(row.offersSubmitted),
+      contactsInitiated: Number(row.contactsInitiated),
+      bookings: Number(row.bookings),
+      reels: Number(row.reels),
+      subscription: {
+        billing: row.billingStatus,
+        launchProgram: row.launchProgramStatus,
+        isInGracePeriod: row.isInGracePeriod,
+      },
     }));
 
     return {

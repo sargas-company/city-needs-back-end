@@ -1,6 +1,6 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { NeedStatus, NeedUrgency, OfferStatus, Prisma, UserRole } from '@prisma/client';
+import { distanceKmSql, withinNearbyRadiusSql } from 'src/common/sql/geo-distance.sql';
 import { decodeCursor, encodeCursor } from 'src/common/utils/cursor.util';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -15,6 +15,7 @@ import {
   NeedResponseDto,
 } from './dto/need-response.dto';
 
+import type { GeoPointSql } from 'src/common/sql/geo-distance.sql';
 import type { PaginationCursor } from 'src/common/utils/cursor.util';
 
 // ---------------------------------------------------------------------------
@@ -56,12 +57,16 @@ type NeedRow = Prisma.NeedGetPayload<{ select: typeof NEED_SELECT }>;
 // Service
 // ---------------------------------------------------------------------------
 
+/** The need row in the nearby query, as a geo point. */
+const NEED_POINT: GeoPointSql = { lat: Prisma.raw('n.lat'), lng: Prisma.raw('n.lng') };
+
 @Injectable()
 export class NeedService {
+  private readonly logger = new Logger(NeedService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly notificationsService: NotificationsService,
-    private readonly configService: ConfigService,
   ) {}
 
   async createNeed(userId: string, dto: CreateNeedDto): Promise<NeedResponseDto> {
@@ -213,6 +218,8 @@ export class NeedService {
     let myOfferId: string | null = null;
 
     if (business) {
+      this.recordNeedView(needId, business.id);
+
       const offer = await this.prisma.offer.findFirst({
         where: { needId, businessId: business.id, status: OfferStatus.ACTIVE },
         select: { id: true },
@@ -224,6 +231,25 @@ export class NeedService {
     }
 
     return NeedService.toDto(need, { hasMyOffer, myOfferId });
+  }
+
+  /**
+   * Activity telemetry for the admin business-activity report: the unique index makes this
+   * "how many distinct needs the business opened", not "how many times it tapped". Fire and
+   * forget on purpose: telemetry must never delay or break the need response.
+   */
+  private recordNeedView(needId: string, businessId: string): void {
+    void this.prisma.needView
+      .upsert({
+        where: { needId_businessId: { needId, businessId } },
+        create: { needId, businessId },
+        update: {},
+      })
+      .catch((error: unknown) => {
+        this.logger.warn(
+          `Failed to record need view (need ${needId}, business ${businessId}): ${String(error)}`,
+        );
+      });
   }
 
   async getNearbyNeeds(
@@ -249,6 +275,7 @@ export class NeedService {
 
     const { lat, lng } = business.location;
     const { id: businessId, categoryId } = business;
+    const businessPoint: GeoPointSql = { lat: Prisma.sql`${lat}`, lng: Prisma.sql`${lng}` };
 
     // [2] categoryId = NULL → comparison always false, bail early
     if (!categoryId) {
@@ -297,14 +324,7 @@ export class NeedService {
         n.lat,
         n.lng,
         n."createdAt",
-        (
-          6371 * acos(
-            LEAST(1.0, GREATEST(-1.0,
-              cos(radians(${lat})) * cos(radians(n.lat)) * cos(radians(n.lng) - radians(${lng})) +
-              sin(radians(${lat})) * sin(radians(n.lat))
-            ))
-          )
-        ) AS distance,
+        ${distanceKmSql(businessPoint, NEED_POINT)} AS distance,
         (
           SELECT COUNT(*) FROM offers o
           WHERE o."needId" = n.id AND o.status = ${OfferStatus.ACTIVE}
@@ -326,14 +346,7 @@ export class NeedService {
         AND n.lat IS NOT NULL
         AND n.lng IS NOT NULL
         AND (n."expiresAt" IS NULL OR n."expiresAt" > NOW())
-        AND (
-          6371 * acos(
-            LEAST(1.0, GREATEST(-1.0,
-              cos(radians(${lat})) * cos(radians(n.lat)) * cos(radians(n.lng) - radians(${lng})) +
-              sin(radians(${lat})) * sin(radians(n.lat))
-            ))
-          )
-        ) <= ${Number(this.configService.get('NEARBY_NEED_RADIUS_KM', '20'))}
+        AND ${withinNearbyRadiusSql(businessPoint, NEED_POINT)}
         ${cursorCondition}
       ORDER BY n."createdAt" DESC, n.id DESC
       LIMIT ${limit + 1}

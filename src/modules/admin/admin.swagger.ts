@@ -2,6 +2,7 @@ import { applyDecorators } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 
 import { ActivateBusinessResponseDto } from './dto/activate-business-response.dto';
+import { AdminBusinessActivityResponseDto } from './dto/admin-business-activity-response.dto';
 import { AdminBusinessDetailDto } from './dto/admin-business-detail.dto';
 import { AdminBusinessVideoActionResponseDto } from './dto/admin-business-video-action-response.dto';
 import { AdminBusinessesResponseDto } from './dto/admin-businesses-response.dto';
@@ -33,6 +34,26 @@ export function SwaggerAdminGetBusinesses() {
       status: 200,
       description: 'List of all businesses',
       type: AdminBusinessesResponseDto,
+    }),
+  );
+}
+
+export function SwaggerAdminGetBusinessActivity() {
+  return applyDecorators(
+    ApiTags('Admin'),
+    ApiBearerAuth(),
+    ApiOperation({
+      summary: 'Business activity report (admin only)',
+      description:
+        'All registered businesses with their activity counters, profile completion and ' +
+        'subscription state. Supports search, city / category / status filters and an ' +
+        '`inactiveDays` filter (day buckets cover only owners who logged in at least ' +
+        'once; `inactiveDays=never` returns the ones who never did).',
+    }),
+    ApiResponse({
+      status: 200,
+      description: 'Page of businesses with activity metrics',
+      type: AdminBusinessActivityResponseDto,
     }),
   );
 }

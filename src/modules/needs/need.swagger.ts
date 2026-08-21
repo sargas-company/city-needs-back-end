@@ -79,7 +79,7 @@ export function SwaggerGetNearbyNeeds() {
     ApiBearerAuth(),
     ApiUnauthorizedResponse({ description: 'Unauthorized' }),
     ApiForbiddenResponse({ description: 'Only BUSINESS_OWNER can access nearby needs' }),
-    ApiOperation({ summary: 'Get nearby open needs matching business category (within 3km)' }),
+    ApiOperation({ summary: 'Get nearby open needs matching business category (within 20km)' }),
     ApiQuery({
       name: 'cursor',
       required: false,

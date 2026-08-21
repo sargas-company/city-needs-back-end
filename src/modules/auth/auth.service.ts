@@ -27,6 +27,8 @@ import { UserDto } from './dto/user.dto';
 import { BillingLimitsService } from '../billing/services/billing-limits.service';
 import { LaunchProgramService } from '../launch-program/launch-program.service';
 
+const LAST_ACTIVE_THROTTLE_MS = 15 * 60 * 1000;
+
 type MeLoadedUser = Prisma.UserGetPayload<{
   include: {
     business: {
@@ -78,6 +80,8 @@ export class AuthService {
     if (!user) {
       throw new NotFoundException('User is not synced');
     }
+
+    this.touchLastActiveAt(user);
 
     const location = await this.prisma.location.findUnique({
       where: { userId: user.id },
@@ -241,6 +245,28 @@ export class AuthService {
       location: locationDto,
       billing,
     };
+  }
+
+  /**
+   * Activity telemetry for the admin business-activity report. `/auth/me` is hit on login and on
+   * every session restore, so it is throttled to one write per LAST_ACTIVE_THROTTLE_MS. Fire and
+   * forget on purpose: telemetry must never delay or break the auth response.
+   */
+  private touchLastActiveAt(user: User): void {
+    const isFresh =
+      user.lastActiveAt !== null &&
+      Date.now() - user.lastActiveAt.getTime() < LAST_ACTIVE_THROTTLE_MS;
+
+    if (isFresh) return;
+
+    void this.prisma.user
+      .update({
+        where: { id: user.id },
+        data: { lastActiveAt: new Date() },
+      })
+      .catch((error: unknown) => {
+        this.logger.warn(`Failed to update lastActiveAt for user ${user.id}: ${String(error)}`);
+      });
   }
 
   /**

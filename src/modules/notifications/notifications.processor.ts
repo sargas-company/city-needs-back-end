@@ -1,9 +1,9 @@
 import { InjectQueue, OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger, OnModuleDestroy } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { BookingStatus, DevicePlatform, NotificationType } from '@prisma/client';
+import { BookingStatus, DevicePlatform, NotificationType, Prisma } from '@prisma/client';
 import { Job, Queue } from 'bullmq';
 import { ApnsService } from 'src/apns/apns.service';
+import { withinNearbyRadiusSql } from 'src/common/sql/geo-distance.sql';
 import { chunkArray } from 'src/common/utils/array.util';
 import { FirebaseService } from 'src/firebase/firebase.service';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -58,7 +58,6 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
     private readonly prisma: PrismaService,
     private readonly firebaseService: FirebaseService,
     private readonly apnsService: ApnsService,
-    private readonly configService: ConfigService,
 
     @InjectQueue('notifications')
     private readonly notificationQueue: Queue,
@@ -280,14 +279,10 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
       JOIN locations l ON l."businessId" = b.id
       WHERE b."categoryId" = ${categoryId}
         AND b.status = 'ACTIVE'
-        AND (
-          6371 * acos(
-            LEAST(1.0, GREATEST(-1.0,
-              cos(radians(${lat})) * cos(radians(l.lat)) * cos(radians(l.lng) - radians(${lng})) +
-              sin(radians(${lat})) * sin(radians(l.lat))
-            ))
-          )
-        ) <= ${Number(this.configService.get('NEARBY_NEED_RADIUS_KM', '20'))}
+        AND ${withinNearbyRadiusSql(
+          { lat: Prisma.sql`${lat}`, lng: Prisma.sql`${lng}` },
+          { lat: Prisma.raw('l.lat'), lng: Prisma.raw('l.lng') },
+        )}
     `;
 
     if (rows.length === 0) {

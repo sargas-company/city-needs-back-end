@@ -17,6 +17,7 @@ model User {
   emailVerified               Boolean          @default(false)
   lastVerificationEmailSentAt DateTime?
   onboardingStep              Int?
+  lastActiveAt                DateTime?
   createdAt                   DateTime         @default(now())
   updatedAt                   DateTime         @updatedAt
   analyticsEvents             AnalyticsEvent[]
@@ -46,6 +47,7 @@ model User {
   needs                       Need[]
   uploadedFiles               File[]            @relation("FileUploadedBy")
 
+  @@index([lastActiveAt])
   @@map("users")
 }
 
@@ -116,6 +118,7 @@ model Business {
   topPickItems              TopPickItem[]
   chats                     Chat[]
   offers                    Offer[]      @relation("BusinessOffers")
+  needViews                   NeedView[]
 
   @@index([categoryId])
   @@index([status, categoryId])
@@ -667,6 +670,7 @@ model Notification {
   @@index([userId, createdAt])
   @@index([userId, readAt])
   @@index([userId, readAt, createdAt])
+  @@index([userId, type])
   @@map("notifications")
 }
 
@@ -1181,6 +1185,7 @@ model Message {
 
   @@index([chatId, createdAt, id])
   @@index([senderId])
+  @@index([senderId, chatId])
   @@map("messages")
 }
 
@@ -1240,6 +1245,7 @@ model Need {
   category      Category  @relation("NeedCategory", fields: [categoryId], references: [id], onDelete: Restrict)
   offers        Offer[]   @relation("NeedOffers")
   selectedOffer Offer?    @relation("SelectedOffer", fields: [selectedOfferId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  views         NeedView[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1272,6 +1278,22 @@ model Offer {
   @@index([needId, status])
   @@index([businessId])
   @@map("offers")
+}
+
+/// One row per (need, business) pair: "this business opened this need", not "how many times".
+/// Written by GET /needs/:id, read by the admin business-activity report.
+model NeedView {
+  id         String   @id @default(uuid())
+  needId     String
+  businessId String
+  createdAt  DateTime @default(now())
+
+  need     Need     @relation(fields: [needId], references: [id], onDelete: Cascade)
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@unique([needId, businessId])
+  @@index([businessId])
+  @@map("need_views")
 }
 
 enum GamificationEventType {

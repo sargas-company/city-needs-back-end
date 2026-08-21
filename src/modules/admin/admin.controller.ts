@@ -14,6 +14,7 @@ import {
   SwaggerAdminApproveVerification,
   SwaggerAdminDeactivateBusiness,
   SwaggerAdminGetBusiness,
+  SwaggerAdminGetBusinessActivity,
   SwaggerAdminGetBusinesses,
   SwaggerAdminGetStatisticsSummary,
   SwaggerAdminGetVerifications,
@@ -24,6 +25,7 @@ import {
 } from './admin.swagger';
 import { AdminBusinessVideoActionResponseDto } from './dto/admin-business-video-action-response.dto';
 import { AdminVerificationActionResponseDto } from './dto/admin-verification-action-response.dto';
+import { GetAdminBusinessActivityQueryDto } from './dto/get-admin-business-activity-query.dto';
 import { GetAdminBusinessesQueryDto } from './dto/get-admin-businesses-query.dto';
 import { GetAdminVerificationsQueryDto } from './dto/get-admin-verifications-query.dto';
 import { RejectBusinessVideoDto } from './dto/reject-business-video.dto';
@@ -41,6 +43,15 @@ export class AdminController {
   @SwaggerAdminGetBusinesses()
   async getBusinesses(@Query() query: GetAdminBusinessesQueryDto) {
     const result = await this.adminService.getBusinesses(query);
+    return successResponse(result);
+  }
+
+  // NB: must stay above `@Get('businesses/:id')` — otherwise Nest routes
+  // /businesses/activity into the :id handler.
+  @Get('businesses/activity')
+  @SwaggerAdminGetBusinessActivity()
+  async getBusinessActivity(@Query() query: GetAdminBusinessActivityQueryDto) {
+    const result = await this.adminService.getBusinessActivity(query);
     return successResponse(result);
   }
 

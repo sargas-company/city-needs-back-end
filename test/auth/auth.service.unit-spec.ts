@@ -1,6 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
-import { Prisma, UserStatus } from '@prisma/client';
+import { Prisma, UserRole, UserStatus } from '@prisma/client';
 
 import { FirebaseService } from '../../src/firebase/firebase.service';
 import { AuthService } from '../../src/modules/auth/auth.service';
@@ -19,6 +19,9 @@ describe('AuthService', () => {
       create: jest.Mock;
       update: jest.Mock;
       upsert: jest.Mock;
+    };
+    location: {
+      findUnique: jest.Mock;
     };
   };
   let firebaseAuth: { getUserByEmail: jest.Mock };
@@ -48,6 +51,9 @@ describe('AuthService', () => {
         update: jest.fn(),
         upsert: jest.fn(),
       },
+      location: {
+        findUnique: jest.fn().mockResolvedValue(null),
+      },
     };
     firebaseAuth = { getUserByEmail: jest.fn() };
 
@@ -63,6 +69,72 @@ describe('AuthService', () => {
     }).compile();
 
     service = module.get<AuthService>(AuthService);
+  });
+
+  // ── getMe: lastActiveAt telemetry ─────────────────────────
+
+  describe('getMe (lastActiveAt)', () => {
+    const THROTTLE_MS = 15 * 60 * 1000;
+
+    // The stamp is fire-and-forget, so the assertions run after the pending microtasks flush.
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+    const endUser = (lastActiveAt: Date | null) => ({
+      id: 'user-1',
+      authExternalId: uid,
+      email: 'user@example.com',
+      phone: null,
+      username: null,
+      role: UserRole.END_USER,
+      status: UserStatus.ACTIVE,
+      emailVerified: true,
+      onboardingStep: null,
+      lastActiveAt,
+      business: null,
+      avatar: null,
+    });
+
+    it('should stamp lastActiveAt for a user who has never been seen', async () => {
+      prisma.user.findUnique.mockResolvedValue(endUser(null));
+      prisma.user.update.mockResolvedValue({});
+
+      await service.getMe('user-1');
+      await flush();
+
+      expect(prisma.user.update).toHaveBeenCalledWith({
+        where: { id: 'user-1' },
+        data: { lastActiveAt: expect.any(Date) },
+      });
+    });
+
+    it('should stamp lastActiveAt again once the throttle window has passed', async () => {
+      prisma.user.findUnique.mockResolvedValue(endUser(new Date(Date.now() - THROTTLE_MS - 1_000)));
+      prisma.user.update.mockResolvedValue({});
+
+      await service.getMe('user-1');
+      await flush();
+
+      expect(prisma.user.update).toHaveBeenCalledTimes(1);
+    });
+
+    it('should not stamp lastActiveAt inside the throttle window', async () => {
+      prisma.user.findUnique.mockResolvedValue(endUser(new Date(Date.now() - 60_000)));
+
+      await service.getMe('user-1');
+      await flush();
+
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('should still return the profile when the lastActiveAt write fails', async () => {
+      prisma.user.findUnique.mockResolvedValue(endUser(null));
+      prisma.user.update.mockRejectedValue(new Error('db down'));
+
+      const me = await service.getMe('user-1');
+      await flush();
+
+      expect(me.user.id).toBe('user-1');
+    });
   });
 
   // ── syncUser: creating a new user ─────────────────────────
