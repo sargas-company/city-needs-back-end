@@ -78,7 +78,12 @@ export class AuthService {
     });
 
     if (!user) {
-      throw new NotFoundException('User is not synced');
+      throw new NotFoundException({
+        statusCode: 404,
+        error: 'Not Found',
+        errorCode: 'USER_NOT_SYNCED',
+        message: 'User is not synced',
+      });
     }
 
     this.touchLastActiveAt(user);
@@ -412,7 +417,12 @@ export class AuthService {
         `Suspended user tried to sync: id=${existing.id}, uid=${uid}`,
         AuthService.name,
       );
-      throw new ForbiddenException('User is suspended');
+      throw new ForbiddenException({
+        statusCode: 403,
+        error: 'Forbidden',
+        errorCode: 'USER_SUSPENDED',
+        message: 'User is suspended',
+      });
     }
 
     if (existing.status === UserStatus.DELETED) {
@@ -420,7 +430,12 @@ export class AuthService {
         `Deleted user tried to sync: id=${existing.id}, uid=${uid}`,
         AuthService.name,
       );
-      throw new ForbiddenException('User is deleted');
+      throw new ForbiddenException({
+        statusCode: 403,
+        error: 'Forbidden',
+        errorCode: 'USER_DELETED',
+        message: 'User is deleted',
+      });
     }
 
     const updateData: Prisma.UserUpdateInput = {};
@@ -572,7 +587,12 @@ export class AuthService {
 
     if (!user) {
       this.logger.warn(`Not synced user tried to get me: uid=${uid}`, AuthService.name);
-      throw new NotFoundException('User is not synced');
+      throw new NotFoundException({
+        statusCode: 404,
+        error: 'Not Found',
+        errorCode: 'USER_NOT_SYNCED',
+        message: 'User is not synced',
+      });
     }
 
     return user;

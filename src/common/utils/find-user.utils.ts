@@ -33,15 +33,30 @@ export async function findUser(
     // the token, retried, got 401 again and force-logged the user out into guest mode, so the
     // "sync on 404" recovery never ran and orphans could never sign in
     // (docs/auth-signup-orphan-fix.md §2.4).
-    throw new NotFoundException('User is not synced');
+    throw new NotFoundException({
+      statusCode: 404,
+      error: 'Not Found',
+      errorCode: 'USER_NOT_SYNCED',
+      message: 'User is not synced',
+    });
   }
 
   if (dbUser.status === UserStatus.SUSPENDED) {
-    throw new ForbiddenException('User is suspended');
+    throw new ForbiddenException({
+      statusCode: 403,
+      error: 'Forbidden',
+      errorCode: 'USER_SUSPENDED',
+      message: 'User is suspended',
+    });
   }
 
   if (dbUser.status === UserStatus.DELETED) {
-    throw new ForbiddenException('User is deleted');
+    throw new ForbiddenException({
+      statusCode: 403,
+      error: 'Forbidden',
+      errorCode: 'USER_DELETED',
+      message: 'User is deleted',
+    });
   }
 
   request.user = dbUser;

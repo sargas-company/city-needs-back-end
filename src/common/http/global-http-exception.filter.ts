@@ -45,8 +45,13 @@ export class GlobalHttpExceptionFilter implements ExceptionFilter {
       typeof payload === 'object'
         ? payload
         : { code: status, details: { message: String(payload) } };
+    const errorCode =
+      typeof (body as { errorCode?: unknown }).errorCode === 'string'
+        ? (body as { errorCode: string }).errorCode
+        : (HttpStatus[status] ?? `HTTP_${status}`);
 
     res.status(status).json({
+      errorCode,
       ...body,
       path: req.url,
       timestamp: new Date().toISOString(),

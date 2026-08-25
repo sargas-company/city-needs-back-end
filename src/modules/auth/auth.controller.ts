@@ -6,6 +6,7 @@ import * as admin from 'firebase-admin';
 import { CurrentFirebaseUser } from 'src/common/decorators/current-firebase-user.decorator';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
 import { SkipBusinessVerification } from 'src/common/decorators/skip-business-verification.decorator';
+import { StrictAuth } from 'src/common/decorators/strict-auth.decorator';
 import { DbUserAuthGuard } from 'src/common/guards/db-user-auth.guard';
 import { FirebaseAuthGuard } from 'src/common/guards/firebase-auth.guard';
 import { successResponse } from 'src/common/utils/response.util';
@@ -93,6 +94,7 @@ export class AuthController {
   // never from the body. Throttled so it cannot be used as a mailer.
   @Post('password-changed')
   @UseGuards(DbUserAuthGuard, ThrottlerGuard)
+  @StrictAuth()
   @SkipBusinessVerification()
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)

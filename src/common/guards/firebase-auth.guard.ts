@@ -4,6 +4,8 @@ import { Request } from 'express';
 import * as admin from 'firebase-admin';
 import { FirebaseService } from 'src/firebase/firebase.service';
 
+import { verifyToken } from '../utils/verify-token.util';
+
 @Injectable()
 export class FirebaseAuthGuard implements CanActivate {
   constructor(private readonly firebaseService: FirebaseService) {}
@@ -19,20 +21,10 @@ export class FirebaseAuthGuard implements CanActivate {
       throw new UnauthorizedException('Authorization header is missing');
     }
 
-    const [scheme, token] = authHeader.split(' ');
+    // Shared with DbUserAuthGuard so both classify failures identically: a bad token is 401/403,
+    // an unreachable Firebase is 503. See verify-token.util.ts.
+    await verifyToken(authHeader, request, this.firebaseService);
 
-    if (scheme !== 'Bearer' || !token) {
-      throw new UnauthorizedException('Invalid authorization header format');
-    }
-
-    try {
-      const decodedToken = await this.firebaseService.getAuth().verifyIdToken(token, true);
-
-      request.firebaseUser = decodedToken;
-
-      return true;
-    } catch {
-      throw new UnauthorizedException('Invalid or expired Firebase ID token');
-    }
+    return true;
   }
 }

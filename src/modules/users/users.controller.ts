@@ -16,6 +16,7 @@ import { User } from '@prisma/client';
 import { memoryStorage } from 'multer';
 import { CurrentFirebaseUser } from 'src/common/decorators/current-firebase-user.decorator';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
+import { StrictAuth } from 'src/common/decorators/strict-auth.decorator';
 import { DbUserAuthGuard } from 'src/common/guards/db-user-auth.guard';
 import { successResponse } from 'src/common/utils/response.util';
 
@@ -53,6 +54,7 @@ export class UsersController {
   }
 
   @Delete('me')
+  @StrictAuth()
   @HttpCode(HttpStatus.NO_CONTENT)
   @SwaggerDeleteMe()
   async deleteMe(
