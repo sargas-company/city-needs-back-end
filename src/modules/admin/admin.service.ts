@@ -36,7 +36,15 @@ const ADMIN_NEED_LIST_SELECT = {
   description: true,
   status: true,
   createdAt: true,
+  price: true,
+  urgency: true,
+  lat: true,
+  lng: true,
+  expiresAt: true,
   matchedBusinessCount: true,
+  noMatchReason: true,
+  matchRadiusKm: true,
+  matchedAt: true,
   category: { select: { id: true, title: true } },
   user: {
     select: {
@@ -196,6 +204,21 @@ export class AdminService {
   async getNeeds(query: GetAdminNeedsQueryDto): Promise<AdminNeedsResponseDto> {
     const limit = query.limit ?? 20;
 
+    // Build WHERE clause
+    const where: Prisma.NeedWhereInput = {
+      ...(query.unmatchedOnly && { noMatchReason: { not: null } }),
+      ...(query.categoryId && { categoryId: query.categoryId }),
+      // A need has coordinates but no city of its own — the author's address supplies it,
+      // the same value the admin list renders in its Location column.
+      ...(query.city && { user: { address: { city: query.city } } }),
+      ...((query.createdFrom || query.createdTo) && {
+        createdAt: {
+          ...(query.createdFrom && { gte: new Date(query.createdFrom) }),
+          ...(query.createdTo && { lte: new Date(query.createdTo) }),
+        },
+      }),
+    };
+
     // Decode cursor if provided
     let cursorCondition: Prisma.NeedWhereInput = {};
     if (query.cursor) {
@@ -219,7 +242,9 @@ export class AdminService {
 
     // Fetch items (limit + 1 to check hasNextPage)
     const needs = await this.prisma.need.findMany({
-      where: cursorCondition,
+      where: {
+        AND: [where, cursorCondition],
+      },
       take: limit + 1,
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       select: ADMIN_NEED_LIST_SELECT,
@@ -258,12 +283,6 @@ export class AdminService {
       where: { id: needId },
       select: {
         ...ADMIN_NEED_LIST_SELECT,
-        price: true,
-        urgency: true,
-        lat: true,
-        lng: true,
-        matchedAt: true,
-        expiresAt: true,
         updatedAt: true,
         _count: { select: { offers: true } },
       },
@@ -275,12 +294,6 @@ export class AdminService {
 
     return {
       ...this.mapNeedListItem(need),
-      price: need.price,
-      urgency: need.urgency,
-      lat: need.lat,
-      lng: need.lng,
-      matchedAt: need.matchedAt?.toISOString() ?? null,
-      expiresAt: need.expiresAt.toISOString(),
       updatedAt: need.updatedAt.toISOString(),
       offersCount: need._count.offers,
     };
@@ -294,7 +307,15 @@ export class AdminService {
       description: need.description,
       status: need.status,
       createdAt: need.createdAt.toISOString(),
+      price: need.price,
+      urgency: need.urgency,
+      lat: need.lat,
+      lng: need.lng,
+      expiresAt: need.expiresAt.toISOString(),
       matchedBusinessCount: need.matchedBusinessCount,
+      noMatchReason: need.noMatchReason,
+      matchRadiusKm: need.matchRadiusKm,
+      matchedAt: need.matchedAt?.toISOString() ?? null,
       category: need.category,
       user: need.user,
     };

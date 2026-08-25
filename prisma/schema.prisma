@@ -1215,6 +1215,13 @@ enum NeedStatus {
   EXPIRED
 }
 
+enum NeedNoMatchReason {
+  NO_BUSINESS_IN_CATEGORY
+  NO_ACTIVE_BUSINESS
+  OUT_OF_RADIUS
+  NO_LOCATION
+}
+
 enum OfferStatus {
   ACTIVE
   ACCEPTED
@@ -1242,6 +1249,8 @@ model Need {
   selectedOffer Offer?    @relation("SelectedOffer", fields: [selectedOfferId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   matchedBusinessCount Int?
+  noMatchReason        NeedNoMatchReason?
+  matchRadiusKm        Float?
   matchedAt            DateTime?
 
   createdAt DateTime @default(now())
@@ -1253,6 +1262,7 @@ model Need {
   @@index([userId])
   @@index([userId, createdAt])
   @@index([categoryId, status])
+  @@index([noMatchReason, createdAt])
   @@map("needs")
 }
 

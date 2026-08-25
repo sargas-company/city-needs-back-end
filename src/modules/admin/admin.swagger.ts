@@ -62,7 +62,10 @@ export function SwaggerAdminGetNeeds() {
   return applyDecorators(
     ApiTags('Admin'),
     ApiBearerAuth(),
-    ApiOperation({ summary: 'Get all needs, newest first (admin only)' }),
+    ApiOperation({
+      summary:
+        'Get needs, newest first, optionally filtered by category or match result (admin only)',
+    }),
     ApiResponse({
       status: 200,
       description: 'Cursor-paginated list of needs',
