@@ -6,6 +6,7 @@ import { FirebaseService } from 'src/firebase/firebase.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
+import { STRICT_AUTH_KEY } from '../decorators/strict-auth.decorator';
 import { AuthedRequestGate } from '../types/request-content.type';
 import { findUser } from '../utils/find-user.utils';
 import { verifyToken } from '../utils/verify-token.util';
@@ -42,7 +43,12 @@ export class DbUserAuthGuard implements CanActivate {
       throw new UnauthorizedException('Authorization header is missing');
     }
 
-    const uid = await verifyToken(authHeader, request, this.firebaseService);
+    const strictAuth = this.reflector.getAllAndOverride<boolean>(STRICT_AUTH_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+
+    const uid = await verifyToken(authHeader, request, this.firebaseService, strictAuth === true);
 
     await findUser(uid, request, this.prisma);
     return true;

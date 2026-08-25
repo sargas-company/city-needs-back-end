@@ -3,6 +3,11 @@ import * as process from 'node:process';
 import { INestApplication } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 
+// The scheme name must stay 'bearer': every controller declares a bare `@ApiBearerAuth()`, which
+// resolves to that default name. It was previously registered under a different name, so no
+// endpoint was ever covered by the Authorize button and the prefilled token went nowhere.
+const BEARER_SCHEME = 'bearer';
+
 export function setupSwagger(app: INestApplication) {
   const config = new DocumentBuilder()
     .setTitle(`${process.env.PROJECT_NAME}`)
@@ -15,7 +20,7 @@ export function setupSwagger(app: INestApplication) {
         scheme: 'bearer',
         bearerFormat: 'JWT',
       },
-      'clerk-auth',
+      BEARER_SCHEME,
     )
     .build();
 
@@ -26,8 +31,8 @@ export function setupSwagger(app: INestApplication) {
       defaultModelsExpandDepth: -1,
       persistAuthorization: true,
       authAction: {
-        'clerk-auth': {
-          name: 'clerk-auth',
+        [BEARER_SCHEME]: {
+          name: BEARER_SCHEME,
           schema: {
             type: 'http',
             in: 'header',
@@ -35,7 +40,8 @@ export function setupSwagger(app: INestApplication) {
             scheme: 'bearer',
             bearerFormat: 'JWT',
           },
-          value: `${process.env.CLERK_USER_JWT_FOR_SWAGGER}`,
+          // Optional: a Firebase ID token to prefill the Authorize dialog in local development.
+          value: process.env.SWAGGER_BEARER_TOKEN ?? '',
         },
       },
     },

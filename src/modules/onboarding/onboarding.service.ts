@@ -66,8 +66,22 @@ export class OnboardingService {
 
     const user = await this.loadUser(uid);
 
-    if (user.status === UserStatus.SUSPENDED) throw new ForbiddenException('User is suspended');
-    if (user.status === UserStatus.DELETED) throw new ForbiddenException('User is deleted');
+    if (user.status === UserStatus.SUSPENDED) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        error: 'Forbidden',
+        errorCode: 'USER_SUSPENDED',
+        message: 'User is suspended',
+      });
+    }
+    if (user.status === UserStatus.DELETED) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        error: 'Forbidden',
+        errorCode: 'USER_DELETED',
+        message: 'User is deleted',
+      });
+    }
 
     if (user.role === null) {
       throw new ConflictException('User role is not selected. Call /auth/sync with role first.');

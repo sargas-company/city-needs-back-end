@@ -4,6 +4,7 @@ import { User } from '@prisma/client';
 import { Response } from 'express';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
 import { Public } from 'src/common/decorators/public.decorator';
+import { StrictAuth } from 'src/common/decorators/strict-auth.decorator';
 import { DbUserAuthGuard } from 'src/common/guards/db-user-auth.guard';
 import { successResponse } from 'src/common/utils/response.util';
 
@@ -60,6 +61,7 @@ export class BillingController {
   }
 
   @Post('subscription/cancel')
+  @StrictAuth()
   @SwaggerBillingCancelSubscription()
   async cancel(@CurrentUser() user: User) {
     const result = await this.billingService.cancelAtPeriodEnd(user);
@@ -71,6 +73,7 @@ export class BillingController {
   }
 
   @Post('subscription/resume')
+  @StrictAuth()
   @SwaggerBillingResumeSubscription()
   async resume(@CurrentUser() user: User) {
     const result = await this.billingService.resumeSubscription(user);
