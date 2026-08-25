@@ -16,6 +16,8 @@ import {
   SwaggerAdminGetBusiness,
   SwaggerAdminGetBusinessActivity,
   SwaggerAdminGetBusinesses,
+  SwaggerAdminGetNeed,
+  SwaggerAdminGetNeeds,
   SwaggerAdminGetStatisticsSummary,
   SwaggerAdminGetVerifications,
   SwaggerAdminRejectBusinessVideo,
@@ -27,6 +29,7 @@ import { AdminBusinessVideoActionResponseDto } from './dto/admin-business-video-
 import { AdminVerificationActionResponseDto } from './dto/admin-verification-action-response.dto';
 import { GetAdminBusinessActivityQueryDto } from './dto/get-admin-business-activity-query.dto';
 import { GetAdminBusinessesQueryDto } from './dto/get-admin-businesses-query.dto';
+import { GetAdminNeedsQueryDto } from './dto/get-admin-needs-query.dto';
 import { GetAdminVerificationsQueryDto } from './dto/get-admin-verifications-query.dto';
 import { RejectBusinessVideoDto } from './dto/reject-business-video.dto';
 import { RejectVerificationDto } from './dto/reject-verification.dto';
@@ -56,9 +59,16 @@ export class AdminController {
   }
 
   @Get('needs')
-  // @SwaggerGetAllNeeds()
-  async getAllNeeds() {
-    const result = await this.adminService.getNeeds();
+  @SwaggerAdminGetNeeds()
+  async getNeeds(@Query() query: GetAdminNeedsQueryDto) {
+    const result = await this.adminService.getNeeds(query);
+    return successResponse(result);
+  }
+
+  @Get('needs/:id')
+  @SwaggerAdminGetNeed()
+  async getNeed(@Param('id') id: string) {
+    const result = await this.adminService.getNeed(id);
     return successResponse(result);
   }
 

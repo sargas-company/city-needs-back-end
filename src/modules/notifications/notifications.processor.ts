@@ -1,6 +1,14 @@
 import { InjectQueue, OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger, OnModuleDestroy } from '@nestjs/common';
-import { BookingStatus, DevicePlatform, NotificationType, Prisma } from '@prisma/client';
+import { ConfigService } from '@nestjs/config';
+import {
+  BookingStatus,
+  BusinessStatus,
+  DevicePlatform,
+  NeedNoMatchReason,
+  NotificationType,
+  Prisma
+} from '@prisma/client';
 import { Job, Queue } from 'bullmq';
 import { ApnsService } from 'src/apns/apns.service';
 import { withinNearbyRadiusSql } from 'src/common/sql/geo-distance.sql';
@@ -9,6 +17,7 @@ import { FirebaseService } from 'src/firebase/firebase.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 import { NOTIFICATION_TEMPLATES } from './notification.templates';
+import { MailService } from '../mail/mail.service';
 
 const FCM_MAX_TOKENS = 500;
 
@@ -58,6 +67,8 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
     private readonly prisma: PrismaService,
     private readonly firebaseService: FirebaseService,
     private readonly apnsService: ApnsService,
+    private readonly configService: ConfigService,
+    private readonly mailService: MailService,
 
     @InjectQueue('notifications')
     private readonly notificationQueue: Queue,
@@ -270,6 +281,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
 
   private async processNeedCreatedDispatch(job: Job<NeedCreatedDispatchJobPayload>): Promise<void> {
     const { needId, lat, lng, categoryId } = job.data;
+    const radiusKm = Number(this.configService.get('NEARBY_NEED_RADIUS_KM', '20'));
 
     type NearbyBusinessRow = { ownerUserId: string };
 
@@ -285,8 +297,40 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
         )}
     `;
 
+    // Recorded before the zero-match early return: needs with no match must still be reported.
+    // A failure here must not abort the push dispatch — reaching business owners outweighs the
+    // admin-panel column, and a BullMQ retry rewrites the same values.
+    try {
+      const noMatchReason = rows.length === 0 ? await this.resolveNoMatchReason(categoryId) : null;
+
+      await this.prisma.need.update({
+        where: { id: needId },
+        data: {
+          matchedBusinessCount: rows.length,
+          matchRadiusKm: radiusKm,
+          matchedAt: new Date(),
+          noMatchReason,
+        },
+      });
+    } catch (error: unknown) {
+      this.logger.error(`Failed to store match result for need ${needId}: ${String(error)}`);
+    }
+
+    // Queued, not awaited: the alert has its own retrying mail queue, and a SendGrid outage
+    // must not fail this job and re-run the whole push fan-out.
+    void this.mailService.sendAdminNewNeedAlert(needId).catch((error: unknown) => {
+      this.logger.error(`Failed to queue admin alert for need ${needId}: ${String(error)}`);
+    });
+
     if (rows.length === 0) {
       this.logger.log(`No nearby businesses found for need ${needId}`);
+
+      // Queued the same way as the alert above: the no-match mail is an extra, and a mail
+      // failure must not re-run a dispatch that has already done its work.
+      void this.mailService.sendAdminNoMatchAlert(needId).catch((error: unknown) => {
+        this.logger.error(`Failed to queue no-match alert for need ${needId}: ${String(error)}`);
+      });
+
       return;
     }
 
@@ -316,6 +360,34 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
     this.logger.log(
       `Need ${needId}: dispatched ${batches.length} batch(es) for ${ownerUserIds.length} business owner(s)`,
     );
+  }
+
+  /**
+   * Narrows down why the radius query came back empty, from the broadest cause to the narrowest:
+   * every counter is only reached when the previous one did find businesses, so the first zero
+   * is the reason. Runs once per unmatched need, on existing indexes.
+   */
+  private async resolveNoMatchReason(categoryId: string): Promise<NeedNoMatchReason> {
+    const inCategory = await this.prisma.business.count({ where: { categoryId } });
+    if (inCategory === 0) {
+      return NeedNoMatchReason.NO_BUSINESS_IN_CATEGORY;
+    }
+
+    const active = await this.prisma.business.count({
+      where: { categoryId, status: BusinessStatus.ACTIVE },
+    });
+    if (active === 0) {
+      return NeedNoMatchReason.NO_ACTIVE_BUSINESS;
+    }
+
+    const located = await this.prisma.business.count({
+      where: { categoryId, status: BusinessStatus.ACTIVE, location: { isNot: null } },
+    });
+    if (located === 0) {
+      return NeedNoMatchReason.NO_LOCATION;
+    }
+
+    return NeedNoMatchReason.OUT_OF_RADIUS;
   }
 
   private async processNeedCreatedBatch(job: Job<NeedCreatedBatchJobPayload>): Promise<void> {

@@ -20,6 +20,9 @@ import { AdminBusinessDetailDto } from './dto/admin-business-detail.dto';
 import { AdminBusinessListItemDto } from './dto/admin-business-list-item.dto';
 import { AdminBusinessVideoActionResponseDto } from './dto/admin-business-video-action-response.dto';
 import { AdminBusinessesResponseDto } from './dto/admin-businesses-response.dto';
+import { AdminNeedDetailDto } from './dto/admin-need-detail.dto';
+import { AdminNeedListItemDto } from './dto/admin-need-list-item.dto';
+import { AdminNeedsResponseDto } from './dto/admin-needs-response.dto';
 import { AdminStatisticsSummaryDto } from './dto/admin-statistics-summary.dto';
 import { AdminVerificationDetailDto } from './dto/admin-verification-detail.dto';
 import { AdminVerificationsResponseDto } from './dto/admin-verifications-response.dto';
@@ -29,6 +32,7 @@ import {
   NEVER_ACTIVE,
 } from './dto/get-admin-business-activity-query.dto';
 import { GetAdminBusinessesQueryDto } from './dto/get-admin-businesses-query.dto';
+import { GetAdminNeedsQueryDto } from './dto/get-admin-needs-query.dto';
 import { GetAdminVerificationsQueryDto } from './dto/get-admin-verifications-query.dto';
 import { buildProfileCompletionSql } from './sql/business-profile-completion.sql';
 import { BILLING_GRACE_PERIOD_DAYS } from '../billing/config/billing-grace-period.config';
@@ -67,6 +71,36 @@ const BUSINESS_PAGE_POINT: GeoPointSql = { lat: Prisma.raw('p.lat'), lng: Prisma
 
 /** Need row of the needs-received subquery, as a geo point. */
 const NEED_POINT: GeoPointSql = { lat: Prisma.raw('n.lat'), lng: Prisma.raw('n.lng') };
+
+/**
+ * Shared by the needs list and the single-need card so both render the same columns from the same
+ * shape — the card only adds fields on top.
+ */
+const ADMIN_NEED_LIST_SELECT = {
+  id: true,
+  description: true,
+  status: true,
+  createdAt: true,
+  price: true,
+  urgency: true,
+  lat: true,
+  lng: true,
+  expiresAt: true,
+  matchedBusinessCount: true,
+  noMatchReason: true,
+  matchRadiusKm: true,
+  matchedAt: true,
+  category: { select: { id: true, title: true } },
+  user: {
+    select: {
+      id: true,
+      username: true,
+      email: true,
+      phone: true,
+      address: { select: { city: true } },
+    },
+  },
+} satisfies Prisma.NeedSelect;
 
 @Injectable()
 export class AdminService {
@@ -405,22 +439,124 @@ export class AdminService {
     };
   }
 
-  async getNeeds() {
-    const needs = await this.prisma.need.findMany({
-      orderBy: { createdAt: 'desc' },
-      select: {
-        id: true,
-        description: true,
-        createdAt: true,
-        user: {
-          select: {
-            username: true,
-          },
+  async getNeeds(query: GetAdminNeedsQueryDto): Promise<AdminNeedsResponseDto> {
+    const limit = query.limit ?? 20;
+
+    // Build WHERE clause
+    const where: Prisma.NeedWhereInput = {
+      ...(query.unmatchedOnly && { noMatchReason: { not: null } }),
+      ...(query.categoryId && { categoryId: query.categoryId }),
+      // A need has coordinates but no city of its own — the author's address supplies it,
+      // the same value the admin list renders in its Location column.
+      ...(query.city && { user: { address: { city: query.city } } }),
+      ...((query.createdFrom || query.createdTo) && {
+        createdAt: {
+          ...(query.createdFrom && { gte: new Date(query.createdFrom) }),
+          ...(query.createdTo && { lte: new Date(query.createdTo) }),
         },
+      }),
+    };
+
+    // Decode cursor if provided
+    let cursorCondition: Prisma.NeedWhereInput = {};
+    if (query.cursor) {
+      const decoded = decodeAdminCursor(query.cursor);
+      cursorCondition = {
+        OR: [
+          {
+            createdAt: {
+              lt: new Date(decoded.createdAt),
+            },
+          },
+          {
+            createdAt: new Date(decoded.createdAt),
+            id: {
+              lt: decoded.id,
+            },
+          },
+        ],
+      };
+    }
+
+    // Fetch items (limit + 1 to check hasNextPage)
+    const needs = await this.prisma.need.findMany({
+      where: {
+        AND: [where, cursorCondition],
+      },
+      take: limit + 1,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: ADMIN_NEED_LIST_SELECT,
+    });
+
+    const hasNextPage = needs.length > limit;
+    const items = hasNextPage ? needs.slice(0, limit) : needs;
+
+    // Encode next cursor
+    let nextCursor: string | null = null;
+    if (hasNextPage && items.length > 0) {
+      const lastItem = items[items.length - 1];
+      nextCursor = encodeAdminCursor({
+        createdAt: lastItem.createdAt.toISOString(),
+        id: lastItem.id,
+      });
+    }
+
+    return {
+      items: items.map((need) => this.mapNeedListItem(need)),
+      meta: {
+        nextCursor,
+        hasNextPage,
+      },
+    };
+  }
+
+  /**
+   * Full card for a single need.
+   *
+   * Separate from the list on purpose: the alert mail links straight here by id, and by the time
+   * an admin opens it the need may sit far beyond the first page of the cursor-paginated list.
+   */
+  async getNeed(needId: string): Promise<AdminNeedDetailDto> {
+    const need = await this.prisma.need.findUnique({
+      where: { id: needId },
+      select: {
+        ...ADMIN_NEED_LIST_SELECT,
+        updatedAt: true,
+        _count: { select: { offers: true } },
       },
     });
 
-    return { items: needs };
+    if (!need) {
+      throw new NotFoundException('Need not found');
+    }
+
+    return {
+      ...this.mapNeedListItem(need),
+      updatedAt: need.updatedAt.toISOString(),
+      offersCount: need._count.offers,
+    };
+  }
+
+  private mapNeedListItem(
+    need: Prisma.NeedGetPayload<{ select: typeof ADMIN_NEED_LIST_SELECT }>,
+  ): AdminNeedListItemDto {
+    return {
+      id: need.id,
+      description: need.description,
+      status: need.status,
+      createdAt: need.createdAt.toISOString(),
+      price: need.price,
+      urgency: need.urgency,
+      lat: need.lat,
+      lng: need.lng,
+      expiresAt: need.expiresAt.toISOString(),
+      matchedBusinessCount: need.matchedBusinessCount,
+      noMatchReason: need.noMatchReason,
+      matchRadiusKm: need.matchRadiusKm,
+      matchedAt: need.matchedAt?.toISOString() ?? null,
+      category: need.category,
+      user: need.user,
+    };
   }
 
   async getBusiness(businessId: string): Promise<AdminBusinessDetailDto> {

@@ -9,6 +9,7 @@ import { PrismaModule } from 'src/prisma/prisma.module';
 import { NotificationsController } from './notifications.controller';
 import { NotificationsProcessor } from './notifications.processor';
 import { NotificationsService } from './notifications.service';
+import { MailModule } from '../mail/mail.module';
 
 @Module({
   imports: [
@@ -16,6 +17,7 @@ import { NotificationsService } from './notifications.service';
     ApnsModule,
     FirebaseModule,
     QueueModule,
+    MailModule,
     BullBoardModule.forFeature({
       name: 'notifications',
       adapter: BullMQAdapter,
