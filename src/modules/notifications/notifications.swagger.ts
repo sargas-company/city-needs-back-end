@@ -78,6 +78,54 @@ export function SwaggerMarkAsRead() {
   );
 }
 
+export function SwaggerConfirmDelivered() {
+  return applyDecorators(
+    ApiTags('Notifications'),
+    ApiBearerAuth(),
+    ApiOperation({
+      summary: 'Confirm push delivery',
+      description:
+        'Called by the app when the push behind a notification arrives on the device. ' +
+        'Notifications that are not delivery-tracked answer 200 without changing anything.',
+    }),
+    ApiParam({
+      name: 'id',
+      description: 'Notification ID',
+      example: 'uuid',
+    }),
+    ApiOkResponse({
+      description: 'Delivery confirmed',
+    }),
+    ApiUnauthorizedResponse({
+      description: 'Unauthorized',
+    }),
+  );
+}
+
+export function SwaggerConfirmOpened() {
+  return applyDecorators(
+    ApiTags('Notifications'),
+    ApiBearerAuth(),
+    ApiOperation({
+      summary: 'Confirm push opened',
+      description:
+        'Called by the app when the user taps the push. Also marks the notification as read, ' +
+        'so it replaces a separate mark-as-read call.',
+    }),
+    ApiParam({
+      name: 'id',
+      description: 'Notification ID',
+      example: 'uuid',
+    }),
+    ApiOkResponse({
+      description: 'Open confirmed',
+    }),
+    ApiUnauthorizedResponse({
+      description: 'Unauthorized',
+    }),
+  );
+}
+
 export function SwaggerMarkAllAsRead() {
   return applyDecorators(
     ApiTags('Notifications'),

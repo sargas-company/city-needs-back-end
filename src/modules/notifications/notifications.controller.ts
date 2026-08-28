@@ -9,6 +9,8 @@ import { successResponse } from 'src/common/utils/response.util';
 
 import { NotificationsService } from './notifications.service';
 import {
+  SwaggerConfirmDelivered,
+  SwaggerConfirmOpened,
   SwaggerListNotifications,
   SwaggerMarkAllAsRead,
   SwaggerMarkAsRead,
@@ -58,6 +60,28 @@ export class NotificationsController {
     return successResponse({
       data: found ? { success: true } : null,
       message: found ? 'Notification marked as read' : 'Notification not found',
+    });
+  }
+
+  @Post(':id/delivered')
+  @SwaggerConfirmDelivered()
+  async confirmDelivered(@CurrentUser() user: User, @Param('id') id: string) {
+    const found = await this.notificationsService.confirmDelivered(user.id, id);
+
+    return successResponse({
+      data: found ? { success: true } : null,
+      message: found ? 'Notification delivery confirmed' : 'Notification not found',
+    });
+  }
+
+  @Post(':id/opened')
+  @SwaggerConfirmOpened()
+  async confirmOpened(@CurrentUser() user: User, @Param('id') id: string) {
+    const found = await this.notificationsService.confirmOpened(user.id, id);
+
+    return successResponse({
+      data: found ? { success: true } : null,
+      message: found ? 'Notification open confirmed' : 'Notification not found',
     });
   }
 

@@ -5,6 +5,7 @@ import {
   BusinessVerificationStatus,
   LaunchProgramStatus,
   BusinessVideoVerificationStatus,
+  NeedNotificationStatus,
   Prisma,
   VideoProcessingStatus,
 } from '@prisma/client';
@@ -12,7 +13,9 @@ import { withinNearbyRadiusSql } from 'src/common/sql/geo-distance.sql';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 import { decodeAdminCursor } from './cursor/decode-admin-cursor';
+import { decodeNeedNotificationCursor } from './cursor/decode-need-notification-cursor';
 import { encodeAdminCursor } from './cursor/encode-admin-cursor';
+import { encodeNeedNotificationCursor } from './cursor/encode-need-notification-cursor';
 import { ActivateBusinessResponseDto } from './dto/activate-business-response.dto';
 import { AdminBusinessActivityItemDto } from './dto/admin-business-activity-item.dto';
 import { AdminBusinessActivityResponseDto } from './dto/admin-business-activity-response.dto';
@@ -22,6 +25,8 @@ import { AdminBusinessVideoActionResponseDto } from './dto/admin-business-video-
 import { AdminBusinessesResponseDto } from './dto/admin-businesses-response.dto';
 import { AdminNeedDetailDto } from './dto/admin-need-detail.dto';
 import { AdminNeedListItemDto } from './dto/admin-need-list-item.dto';
+import { AdminNeedNotificationStatsDto } from './dto/admin-need-notification-stats.dto';
+import { AdminNeedNotificationsResponseDto } from './dto/admin-need-notifications-response.dto';
 import { AdminNeedsResponseDto } from './dto/admin-needs-response.dto';
 import { AdminStatisticsSummaryDto } from './dto/admin-statistics-summary.dto';
 import { AdminVerificationDetailDto } from './dto/admin-verification-detail.dto';
@@ -32,6 +37,7 @@ import {
   NEVER_ACTIVE,
 } from './dto/get-admin-business-activity-query.dto';
 import { GetAdminBusinessesQueryDto } from './dto/get-admin-businesses-query.dto';
+import { GetAdminNeedNotificationsQueryDto } from './dto/get-admin-need-notifications-query.dto';
 import { GetAdminNeedsQueryDto } from './dto/get-admin-needs-query.dto';
 import { GetAdminVerificationsQueryDto } from './dto/get-admin-verifications-query.dto';
 import { buildProfileCompletionSql } from './sql/business-profile-completion.sql';
@@ -101,6 +107,32 @@ const ADMIN_NEED_LIST_SELECT = {
     },
   },
 } satisfies Prisma.NeedSelect;
+
+/**
+ * A need matches the businesses of one category inside `NEARBY_NEED_RADIUS_KM` — dozens in
+ * practice — so a page this size usually swallows the whole log in one request.
+ */
+const ADMIN_NEED_NOTIFICATIONS_DEFAULT_LIMIT = 50;
+
+/**
+ * The delivery statuses in the order `orderBy: { status: 'desc' }` returns them.
+ *
+ * Prisma generates the enum object in schema declaration order, which is the Postgres enum's own
+ * order and therefore the one it sorts by; reversing it gives the descending sequence, `FAILED`
+ * first. Derived rather than hand-written so a status added to the schema stays in step here.
+ */
+const NEED_NOTIFICATION_STATUSES_DESC = Object.values(NeedNotificationStatus).reverse();
+
+/**
+ * The statuses that sort strictly after `status` — the `<` half of a keyset comparison, spelled
+ * out as a set.
+ *
+ * Prisma has no `lt`/`gt` for enum fields (only `equals`/`in`/`notIn`/`not`), so the comparison
+ * cannot be expressed directly. With five members enumerating the tail is both exact and cheap.
+ */
+function statusesBelow(status: NeedNotificationStatus): NeedNotificationStatus[] {
+  return NEED_NOTIFICATION_STATUSES_DESC.slice(NEED_NOTIFICATION_STATUSES_DESC.indexOf(status) + 1);
+}
 
 @Injectable()
 export class AdminService {
@@ -534,6 +566,143 @@ export class AdminService {
       ...this.mapNeedListItem(need),
       updatedAt: need.updatedAt.toISOString(),
       offersCount: need._count.offers,
+      notificationStats: await this.getNeedNotificationStats(needId, need.matchedBusinessCount),
+    };
+  }
+
+  /**
+   * Per-recipient delivery log for one need: who the push was aimed at, how far it got and, when
+   * it failed, why.
+   *
+   * Failed rows come first: the whole point of the screen is "which business did not get it".
+   * `status` is a Postgres enum, so ordering it `desc` puts `FAILED` (declared last) on top and
+   * walks the rest of the ladder down from `OPENED`; a page boundary therefore never hides a
+   * failure behind a delivered row.
+   *
+   * `businessId` closes the ordering. Business names are not unique, and a cursor can only resume
+   * from a position it can compare in full — without the tie-breaker a boundary landing between
+   * two same-named businesses would drop or repeat one of them.
+   */
+  async getNeedNotifications(
+    needId: string,
+    query: GetAdminNeedNotificationsQueryDto,
+  ): Promise<AdminNeedNotificationsResponseDto> {
+    const limit = query.limit ?? ADMIN_NEED_NOTIFICATIONS_DEFAULT_LIMIT;
+
+    // 404 on every page, not just the first: the log of a deleted need is not an empty log.
+    const need = await this.prisma.need.findUnique({
+      where: { id: needId },
+      select: { id: true },
+    });
+
+    if (!need) {
+      throw new NotFoundException('Need not found');
+    }
+
+    let cursorCondition: Prisma.NeedNotificationDeliveryWhereInput = {};
+    if (query.cursor) {
+      const decoded = decodeNeedNotificationCursor(query.cursor);
+      cursorCondition = {
+        OR: [
+          // Past the cursor's rung of the ladder entirely.
+          { status: { in: statusesBelow(decoded.status) } },
+          // Same rung, further down the alphabet.
+          { status: decoded.status, business: { name: { gt: decoded.businessName } } },
+          // Same rung, same name — split by id.
+          {
+            status: decoded.status,
+            business: { name: decoded.businessName },
+            businessId: { gt: decoded.businessId },
+          },
+        ],
+      };
+    }
+
+    const deliveries = await this.prisma.needNotificationDelivery.findMany({
+      where: { AND: [{ needId }, cursorCondition] },
+      take: limit + 1,
+      orderBy: [{ status: 'desc' }, { business: { name: 'asc' } }, { businessId: 'asc' }],
+      select: {
+        businessId: true,
+        status: true,
+        failureReason: true,
+        failureDetail: true,
+        attemptedAt: true,
+        sentAt: true,
+        deliveredAt: true,
+        openedAt: true,
+        business: { select: { name: true } },
+      },
+    });
+
+    const hasNextPage = deliveries.length > limit;
+    const items = hasNextPage ? deliveries.slice(0, limit) : deliveries;
+
+    let nextCursor: string | null = null;
+    if (hasNextPage && items.length > 0) {
+      const lastItem = items[items.length - 1];
+      nextCursor = encodeNeedNotificationCursor({
+        status: lastItem.status,
+        businessName: lastItem.business.name,
+        businessId: lastItem.businessId,
+      });
+    }
+
+    return {
+      items: items.map((delivery) => ({
+        businessId: delivery.businessId,
+        businessName: delivery.business.name,
+        status: delivery.status,
+        failureReason: delivery.failureReason,
+        failureDetail: delivery.failureDetail,
+        attemptedAt: delivery.attemptedAt.toISOString(),
+        sentAt: delivery.sentAt?.toISOString() ?? null,
+        deliveredAt: delivery.deliveredAt?.toISOString() ?? null,
+        openedAt: delivery.openedAt?.toISOString() ?? null,
+      })),
+      meta: {
+        nextCursor,
+        hasNextPage,
+      },
+    };
+  }
+
+  /**
+   * Rolls the delivery rows of one need up into a funnel.
+   *
+   * The ladder only moves forward, so each counter includes the rows that went past it — a row in
+   * `OPENED` was also sent and (unless it was tapped from the lock screen) delivered.
+   *
+   * With no rows at all the need either predates delivery tracking or never went through matching:
+   * `matchedBusinessCount` still answers "how many businesses were on the list", so it fills
+   * `attempted`, and `tracked: false` tells the panel the rest of the funnel is unknown rather
+   * than zero.
+   */
+  private async getNeedNotificationStats(
+    needId: string,
+    matchedBusinessCount: number | null,
+  ): Promise<AdminNeedNotificationStatsDto> {
+    const grouped = await this.prisma.needNotificationDelivery.groupBy({
+      by: ['status'],
+      where: { needId },
+      _count: { _all: true },
+    });
+
+    const countOf = (status: NeedNotificationStatus): number =>
+      grouped.find((row) => row.status === status)?._count._all ?? 0;
+
+    const total = grouped.reduce((sum, row) => sum + row._count._all, 0);
+    const opened = countOf(NeedNotificationStatus.OPENED);
+    const delivered = countOf(NeedNotificationStatus.DELIVERED) + opened;
+    const sent = countOf(NeedNotificationStatus.SENT) + delivered;
+
+    return {
+      attempted: total > 0 ? total : (matchedBusinessCount ?? 0),
+      sent,
+      delivered,
+      opened,
+      failed: countOf(NeedNotificationStatus.FAILED),
+      tracked: total > 0,
     };
   }
 

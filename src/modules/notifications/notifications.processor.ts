@@ -6,8 +6,10 @@ import {
   BusinessStatus,
   DevicePlatform,
   NeedNoMatchReason,
+  NeedNotificationFailure,
+  NeedNotificationStatus,
   NotificationType,
-  Prisma
+  Prisma,
 } from '@prisma/client';
 import { Job, Queue } from 'bullmq';
 import { ApnsService } from 'src/apns/apns.service';
@@ -52,10 +54,31 @@ export interface NeedCreatedDispatchJobPayload {
   categoryId: string;
 }
 
+/**
+ * One matched business and the owner who receives the push on its behalf.
+ * The business travels with the owner because the delivery row is keyed by it.
+ */
+export interface NeedNotificationRecipient {
+  ownerUserId: string;
+  businessId: string;
+}
+
 export interface NeedCreatedBatchJobPayload {
   needId: string;
-  ownerUserIds: string[];
+  recipients: NeedNotificationRecipient[];
 }
+
+/**
+ * What one `sendPush` call achieved, for callers that record delivery telemetry.
+ * `ok` means at least one device on any platform was accepted by APNS or FCM;
+ * anything else carries the reason the owner was not reached.
+ */
+export type PushOutcome =
+  | { ok: true; sentDeviceCount: number }
+  | { ok: false; reason: NeedNotificationFailure; detail?: string };
+
+/** One rejected device, already classified, collected while fanning out to both platforms. */
+type PushFailure = { reason: NeedNotificationFailure; detail?: string };
 
 @Processor('notifications', {
   concurrency: 5,
@@ -283,10 +306,12 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
     const { needId, lat, lng, categoryId } = job.data;
     const radiusKm = Number(this.configService.get('NEARBY_NEED_RADIUS_KM', '20'));
 
-    type NearbyBusinessRow = { ownerUserId: string };
+    // One row per business: `Business.ownerUserId` and `Location.businessId` are both unique,
+    // so the join cannot fan a business out into several rows.
+    type NearbyBusinessRow = { businessId: string; ownerUserId: string };
 
     const rows = await this.prisma.$queryRaw<NearbyBusinessRow[]>`
-      SELECT b."ownerUserId"
+      SELECT b.id AS "businessId", b."ownerUserId"
       FROM businesses b
       JOIN locations l ON l."businessId" = b.id
       WHERE b."categoryId" = ${categoryId}
@@ -316,6 +341,28 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
       this.logger.error(`Failed to store match result for need ${needId}: ${String(error)}`);
     }
 
+    const recipients: NeedNotificationRecipient[] = rows.map((r) => ({
+      ownerUserId: r.ownerUserId,
+      businessId: r.businessId,
+    }));
+
+    // Every matched business gets its row before any batch job can run, so the batch only ever
+    // moves an existing row forward. `skipDuplicates` keeps a BullMQ retry from re-seeding rows
+    // whose outcome is already recorded, and a failure here must not abort the dispatch: reaching
+    // business owners outweighs the telemetry, exactly as for the match result above.
+    if (recipients.length > 0) {
+      try {
+        await this.prisma.needNotificationDelivery.createMany({
+          data: recipients.map((recipient) => ({ needId, businessId: recipient.businessId })),
+          skipDuplicates: true,
+        });
+      } catch (error: unknown) {
+        this.logger.error(
+          `Failed to seed notification deliveries for need ${needId}: ${String(error)}`,
+        );
+      }
+    }
+
     // Queued, not awaited: the alert has its own retrying mail queue, and a SendGrid outage
     // must not fail this job and re-run the whole push fan-out.
     void this.mailService.sendAdminNewNeedAlert(needId).catch((error: unknown) => {
@@ -334,14 +381,13 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
       return;
     }
 
-    const ownerUserIds = rows.map((r) => r.ownerUserId);
-    const batches = chunkArray(ownerUserIds, 100);
+    const batches = chunkArray(recipients, 100);
 
     for (let i = 0; i < batches.length; i++) {
       try {
         await this.notificationQueue.add(
           'need-created-batch',
-          { needId, ownerUserIds: batches[i] } satisfies NeedCreatedBatchJobPayload,
+          { needId, recipients: batches[i] } satisfies NeedCreatedBatchJobPayload,
           {
             jobId: `need-created-${needId}-batch-${i}`,
             attempts: 3,
@@ -358,7 +404,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
     }
 
     this.logger.log(
-      `Need ${needId}: dispatched ${batches.length} batch(es) for ${ownerUserIds.length} business owner(s)`,
+      `Need ${needId}: dispatched ${batches.length} batch(es) for ${recipients.length} business owner(s)`,
     );
   }
 
@@ -391,10 +437,12 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
   }
 
   private async processNeedCreatedBatch(job: Job<NeedCreatedBatchJobPayload>): Promise<void> {
-    const { needId, ownerUserIds } = job.data;
+    const { needId, recipients } = job.data;
     const template = NOTIFICATION_TEMPLATES[NotificationType.NEED_CREATED_NEARBY];
 
-    for (const userId of ownerUserIds) {
+    for (const { ownerUserId: userId, businessId } of recipients) {
+      let notificationId: string;
+
       try {
         const created = await this.prisma.notification.create({
           data: {
@@ -405,25 +453,90 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
             data: { needId },
           },
         });
-
-        await this.sendPush(userId, {
-          title: template.title,
-          body: template.body,
-          type: NotificationType.NEED_CREATED_NEARBY,
-          data: { needId, notificationId: created.id },
-        });
+        notificationId = created.id;
       } catch (error: unknown) {
         this.logger.error(
           `Failed to notify business owner ${userId} for need ${needId}: ${String(error)}`,
         );
+        await this.recordDeliveryOutcome(needId, businessId, {
+          status: NeedNotificationStatus.FAILED,
+          failureReason: NeedNotificationFailure.INTERNAL_ERROR,
+          failureDetail: String(error),
+        });
+        continue;
       }
+
+      let outcome: PushOutcome;
+      try {
+        outcome = await this.sendPush(userId, {
+          title: template.title,
+          body: template.body,
+          type: NotificationType.NEED_CREATED_NEARBY,
+          data: { needId, notificationId },
+        });
+      } catch (error: unknown) {
+        // `sendPush` swallows provider errors itself, so anything thrown here is on our side
+        // (the device or unread-count query), not a verdict from APNS or FCM.
+        this.logger.error(
+          `Failed to notify business owner ${userId} for need ${needId}: ${String(error)}`,
+        );
+        outcome = {
+          ok: false,
+          reason: NeedNotificationFailure.INTERNAL_ERROR,
+          detail: String(error),
+        };
+      }
+
+      await this.recordDeliveryOutcome(
+        needId,
+        businessId,
+        outcome.ok
+          ? { status: NeedNotificationStatus.SENT, sentAt: new Date(), notificationId }
+          : {
+              status: NeedNotificationStatus.FAILED,
+              failureReason: outcome.reason,
+              failureDetail: outcome.detail,
+              notificationId,
+            },
+      );
     }
 
     this.logger.log(
-      `Need created batch completed: ${ownerUserIds.length} business owner(s) for need ${needId}`,
+      `Need created batch completed: ${recipients.length} business owner(s) for need ${needId}`,
     );
   }
 
+  /**
+   * Moves one delivery row off `ATTEMPTED` to the outcome the send produced.
+   *
+   * Guarded by the current status so a BullMQ retry cannot walk a row backwards: a push already
+   * confirmed as delivered or opened by the device keeps that status. Telemetry is the lesser
+   * duty here — a write that fails is logged and the fan-out carries on.
+   */
+  private async recordDeliveryOutcome(
+    needId: string,
+    businessId: string,
+    data: Prisma.NeedNotificationDeliveryUncheckedUpdateManyInput,
+  ): Promise<void> {
+    try {
+      await this.prisma.needNotificationDelivery.updateMany({
+        where: { needId, businessId, status: NeedNotificationStatus.ATTEMPTED },
+        data,
+      });
+    } catch (error: unknown) {
+      this.logger.error(
+        `Failed to record notification delivery for need ${needId}, business ${businessId}: ${String(error)}`,
+      );
+    }
+  }
+
+  /**
+   * Fans a push out to every device of a user and reports what came of it.
+   *
+   * Callers that only need the side effect ignore the return value; the need-created
+   * dispatch uses it to record why a business owner was, or was not, reached.
+   * Invalid tokens are still cleaned up here, in the same order as before.
+   */
   private async sendPush(
     userId: string,
     payload: {
@@ -432,7 +545,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
       type: string;
       data?: Record<string, string>;
     },
-  ): Promise<void> {
+  ): Promise<PushOutcome> {
     const [devices, unreadCount] = await Promise.all([
       this.prisma.device.findMany({ where: { userId } }),
       this.prisma.notification.count({ where: { userId, readAt: null } }),
@@ -440,7 +553,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
 
     if (devices.length === 0) {
       this.logger.warn(`No devices found for user ${userId}`);
-      return;
+      return { ok: false, reason: NeedNotificationFailure.NO_DEVICE };
     }
 
     const iosDevices = devices.filter((d) => d.platform === DevicePlatform.IOS);
@@ -452,6 +565,8 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
       ...(payload.data ?? {}),
     };
     const allInvalidTokens: string[] = [];
+    const failures: PushFailure[] = [];
+    let sentDeviceCount = 0;
 
     // iOS → APNS (direct)
     if (iosDevices.length > 0) {
@@ -466,11 +581,44 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
           );
           this.logger.log(`APNS: ${result.successCount} success, ${result.failureCount} failed`);
           allInvalidTokens.push(...result.invalidTokens);
+          sentDeviceCount += result.successCount;
+
+          const invalidTokenSet = new Set(result.invalidTokens);
+          for (const sendResult of result.results) {
+            if (sendResult.success) continue;
+
+            if (invalidTokenSet.has(sendResult.token)) {
+              failures.push({
+                reason: NeedNotificationFailure.INVALID_TOKEN,
+                detail: sendResult.error,
+              });
+            } else if (sendResult.statusCode === undefined) {
+              // No HTTP status means we never got an answer: timeout or a dead connection,
+              // not a verdict from Apple about this message.
+              failures.push({
+                reason: NeedNotificationFailure.PROVIDER_UNAVAILABLE,
+                detail: sendResult.error,
+              });
+            } else {
+              failures.push({
+                reason: NeedNotificationFailure.PROVIDER_REJECTED,
+                detail: sendResult.error,
+              });
+            }
+          }
         } catch (error: unknown) {
           this.logger.error(`APNS multicast failed for user ${userId}: ${String(error)}`);
+          failures.push({
+            reason: NeedNotificationFailure.PROVIDER_UNAVAILABLE,
+            detail: String(error),
+          });
         }
       } else {
         this.logger.warn('APNS not configured - skipping iOS push notifications');
+        failures.push({
+          reason: NeedNotificationFailure.PROVIDER_UNAVAILABLE,
+          detail: 'APNS is not configured',
+        });
       }
     }
 
@@ -495,6 +643,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
           });
 
           this.logger.log(`FCM: ${response.successCount} success, ${response.failureCount} failed`);
+          sentDeviceCount += response.successCount;
 
           response.responses.forEach((resp, idx) => {
             if (resp.error) {
@@ -504,13 +653,25 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
                 code === 'messaging/registration-token-not-registered'
               ) {
                 allInvalidTokens.push(tokens[idx]);
+                failures.push({
+                  reason: NeedNotificationFailure.INVALID_TOKEN,
+                  detail: code,
+                });
               } else {
                 this.logger.error(`FCM failed for token ${tokens[idx]}: ${resp.error.message}`);
+                failures.push({
+                  reason: NeedNotificationFailure.PROVIDER_REJECTED,
+                  detail: `${code}: ${resp.error.message}`,
+                });
               }
             }
           });
         } catch (error: unknown) {
           this.logger.error(`FCM multicast failed for user ${userId}: ${String(error)}`);
+          failures.push({
+            reason: NeedNotificationFailure.PROVIDER_UNAVAILABLE,
+            detail: String(error),
+          });
         }
       }
     }
@@ -526,6 +687,40 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
         this.logger.error(`Failed to cleanup invalid tokens: ${String(error)}`);
       }
     }
+
+    if (sentDeviceCount > 0) {
+      return { ok: true, sentDeviceCount };
+    }
+
+    return { ok: false, ...this.summarizePushFailures(failures) };
+  }
+
+  /**
+   * Boils per-device rejections down to the one reason worth showing.
+   *
+   * Order matters: dead tokens only explain the failure when every device was dead, and a
+   * provider outage outranks a per-message rejection because it is the transient one — a
+   * rejection is about this push, an outage is about all of them.
+   */
+  private summarizePushFailures(failures: PushFailure[]): PushFailure {
+    if (failures.length === 0) {
+      // Devices existed, yet no platform branch produced a verdict — treat as an outage
+      // rather than claiming the push was rejected.
+      return {
+        reason: NeedNotificationFailure.PROVIDER_UNAVAILABLE,
+        detail: 'No push provider handled the message',
+      };
+    }
+
+    if (failures.every((f) => f.reason === NeedNotificationFailure.INVALID_TOKEN)) {
+      return failures[0];
+    }
+
+    return (
+      failures.find((f) => f.reason === NeedNotificationFailure.PROVIDER_UNAVAILABLE) ??
+      failures.find((f) => f.reason === NeedNotificationFailure.PROVIDER_REJECTED) ??
+      failures[0]
+    );
   }
 
   async onModuleDestroy() {

@@ -7,6 +7,7 @@ import { AdminBusinessDetailDto } from './dto/admin-business-detail.dto';
 import { AdminBusinessVideoActionResponseDto } from './dto/admin-business-video-action-response.dto';
 import { AdminBusinessesResponseDto } from './dto/admin-businesses-response.dto';
 import { AdminNeedDetailDto } from './dto/admin-need-detail.dto';
+import { AdminNeedNotificationsResponseDto } from './dto/admin-need-notifications-response.dto';
 import { AdminNeedsResponseDto } from './dto/admin-needs-response.dto';
 import { AdminStatisticsSummaryDto } from './dto/admin-statistics-summary.dto';
 import { AdminVerificationActionResponseDto } from './dto/admin-verification-action-response.dto';
@@ -104,6 +105,29 @@ export function SwaggerAdminGetNeed() {
       status: 200,
       description: 'Need details',
       type: AdminNeedDetailDto,
+    }),
+    ApiResponse({
+      status: 404,
+      description: 'Need not found',
+    }),
+  );
+}
+
+export function SwaggerAdminGetNeedNotifications() {
+  return applyDecorators(
+    ApiTags('Admin'),
+    ApiBearerAuth(),
+    ApiOperation({
+      summary: 'Get the push delivery log of a need (admin only)',
+      description:
+        'One row per matched business: how far the push got and, when it failed, why. ' +
+        'Failed recipients first, cursor-paginated. Empty for needs created before delivery ' +
+        'tracking shipped.',
+    }),
+    ApiResponse({
+      status: 200,
+      description: 'One page of delivery rows for the need',
+      type: AdminNeedNotificationsResponseDto,
     }),
     ApiResponse({
       status: 404,

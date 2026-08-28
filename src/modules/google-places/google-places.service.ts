@@ -183,7 +183,7 @@ export class GooglePlacesService {
   }
 
   shouldFallback(cnCount: number): boolean {
-    if (!this.isFallbackEnabled()) return false;
+    if (this.isFallbackEnabled().trim() === 'false') return false;
     return cnCount < this.fallbackThreshold();
   }
 
@@ -219,8 +219,8 @@ export class GooglePlacesService {
     return this.config.get<number>('GOOGLE_FALLBACK_CACHE_TTL_S', 1200);
   }
 
-  private isFallbackEnabled(): boolean {
-    return this.config.get<boolean>('GOOGLE_FALLBACK_ENABLED', true);
+  private isFallbackEnabled(): string {
+    return this.config.get<string>('GOOGLE_FALLBACK_ENABLED', 'true');
   }
 
   private fallbackThreshold(): number {
