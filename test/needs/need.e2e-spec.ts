@@ -1,4 +1,9 @@
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import {
+  BadRequestException,
+  INestApplication,
+  NotFoundException,
+  ValidationPipe,
+} from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { NeedStatus, NeedUrgency, OfferStatus, UserRole } from '@prisma/client';
@@ -54,6 +59,7 @@ describe('NeedController (e2e)', () => {
     getNearbyNeeds: jest.Mock;
     getNeedById: jest.Mock;
     cancelNeed: jest.Mock;
+    completeNeed: jest.Mock;
   };
   let offerService: { getOffersForNeed: jest.Mock };
   let currentUser: ReturnType<typeof makeUser>;
@@ -65,6 +71,7 @@ describe('NeedController (e2e)', () => {
       getNearbyNeeds: jest.fn(),
       getNeedById: jest.fn(),
       cancelNeed: jest.fn(),
+      completeNeed: jest.fn(),
     };
     offerService = { getOffersForNeed: jest.fn() };
     currentUser = makeUser();
@@ -210,7 +217,7 @@ describe('NeedController (e2e)', () => {
       expect(res.body.data).toHaveLength(1);
     });
 
-    it('should pass status filter to service', async () => {
+    it('should pass status filter to service as a single-item list', async () => {
       needService.getMyNeeds.mockResolvedValue({
         data: [],
         meta: { nextCursor: null, hasNextPage: false },
@@ -220,8 +227,64 @@ describe('NeedController (e2e)', () => {
 
       expect(needService.getMyNeeds).toHaveBeenCalledWith(
         currentUser.id,
-        expect.objectContaining({ status: NeedStatus.CANCELLED }),
+        expect.objectContaining({ status: [NeedStatus.CANCELLED] }),
       );
+    });
+
+    it('should split a comma-separated status filter into a list', async () => {
+      needService.getMyNeeds.mockResolvedValue({
+        data: [],
+        meta: { nextCursor: null, hasNextPage: false },
+      });
+
+      await request(app.getHttpServer())
+        .get('/needs')
+        .query({ status: 'OPEN,MATCHED,BUSINESS_RESPONDED' });
+
+      expect(needService.getMyNeeds).toHaveBeenCalledWith(
+        currentUser.id,
+        expect.objectContaining({
+          status: [NeedStatus.OPEN, NeedStatus.MATCHED, NeedStatus.BUSINESS_RESPONDED],
+        }),
+      );
+    });
+
+    it('should tolerate spaces and a trailing comma in the status list', async () => {
+      needService.getMyNeeds.mockResolvedValue({
+        data: [],
+        meta: { nextCursor: null, hasNextPage: false },
+      });
+
+      await request(app.getHttpServer()).get('/needs').query({ status: 'OPEN, MATCHED,' });
+
+      expect(needService.getMyNeeds).toHaveBeenCalledWith(
+        currentUser.id,
+        expect.objectContaining({ status: [NeedStatus.OPEN, NeedStatus.MATCHED] }),
+      );
+    });
+
+    it('should treat an empty status param as no filter', async () => {
+      needService.getMyNeeds.mockResolvedValue({
+        data: [],
+        meta: { nextCursor: null, hasNextPage: false },
+      });
+
+      const res = await request(app.getHttpServer()).get('/needs').query({ status: '' });
+
+      expect(res.status).toBe(200);
+      expect(needService.getMyNeeds).toHaveBeenCalledWith(
+        currentUser.id,
+        expect.objectContaining({ status: undefined }),
+      );
+    });
+
+    it('should return 400 when the status list contains an unknown value', async () => {
+      const res = await request(app.getHttpServer())
+        .get('/needs')
+        .query({ status: 'OPEN,NOT_A_STATUS' });
+
+      expect(res.status).toBe(400);
+      expect(needService.getMyNeeds).not.toHaveBeenCalled();
     });
   });
 
@@ -328,11 +391,53 @@ describe('NeedController (e2e)', () => {
     it('should return 400 when need cannot be cancelled', async () => {
       needService.cancelNeed.mockRejectedValue(
         new (require('@nestjs/common').BadRequestException)(
-          'Need cannot be cancelled: status is CLOSED',
+          'Need cannot be cancelled: status is IN_PROGRESS',
         ),
       );
 
       const res = await request(app.getHttpServer()).post(`/needs/${NEED_UUID}/cancel`);
+
+      expect(res.status).toBe(400);
+    });
+  });
+
+  // ── POST /needs/:id/complete ──────────────────────────────────────────────
+
+  describe('POST /needs/:id/complete', () => {
+    it('should return 201 on successful complete', async () => {
+      needService.completeNeed.mockResolvedValue({
+        id: NEED_UUID,
+        status: NeedStatus.COMPLETED,
+        updatedAt: '2026-04-07T11:00:00.000Z',
+      });
+
+      const res = await request(app.getHttpServer()).post(`/needs/${NEED_UUID}/complete`);
+
+      expect(res.status).toBe(201);
+      expect(res.body.data.status).toBe(NeedStatus.COMPLETED);
+      expect(needService.completeNeed).toHaveBeenCalledWith('user-uuid-1', NEED_UUID);
+    });
+
+    it('should return 400 for invalid UUID param', async () => {
+      const res = await request(app.getHttpServer()).post('/needs/not-a-uuid/complete');
+
+      expect(res.status).toBe(400);
+    });
+
+    it('should return 404 when need not found', async () => {
+      needService.completeNeed.mockRejectedValue(new NotFoundException('Need not found'));
+
+      const res = await request(app.getHttpServer()).post(`/needs/${NEED_UUID}/complete`);
+
+      expect(res.status).toBe(404);
+    });
+
+    it('should return 400 when need is not in progress', async () => {
+      needService.completeNeed.mockRejectedValue(
+        new BadRequestException('Need cannot be completed: status is OPEN'),
+      );
+
+      const res = await request(app.getHttpServer()).post(`/needs/${NEED_UUID}/complete`);
 
       expect(res.status).toBe(400);
     });

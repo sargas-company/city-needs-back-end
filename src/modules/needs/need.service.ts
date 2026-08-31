@@ -9,11 +9,12 @@ import { CreateNeedDto } from './dto/create-need.dto';
 import { GetMyNeedsQueryDto } from './dto/get-my-needs-query.dto';
 import { GetNearbyNeedsQueryDto } from './dto/get-nearby-needs-query.dto';
 import {
-  CancelNeedResponseDto,
   NearbyNeedListResponseDto,
   NeedListResponseDto,
   NeedResponseDto,
+  NeedStatusChangeResponseDto,
 } from './dto/need-response.dto';
+import { NEED_ACTIVE_STATUSES, NEED_CANCELLABLE_STATUSES } from './need-status.constants';
 
 import type { GeoPointSql } from 'src/common/sql/geo-distance.sql';
 import type { PaginationCursor } from 'src/common/utils/cursor.util';
@@ -102,7 +103,7 @@ export class NeedService {
     }
 
     const openCount = await this.prisma.need.count({
-      where: { userId, status: NeedStatus.OPEN },
+      where: { userId, status: { in: NEED_ACTIVE_STATUSES } },
     });
 
     if (openCount >= 5) {
@@ -148,7 +149,7 @@ export class NeedService {
 
     const where: Prisma.NeedWhereInput = {
       userId,
-      ...(query.status !== undefined && { status: query.status }),
+      ...(query.status !== undefined && { status: { in: query.status } }),
     };
 
     let decoded: PaginationCursor | undefined;
@@ -201,8 +202,8 @@ export class NeedService {
       select: { id: true },
     });
 
-    // BUSINESS_OWNER: visible if need is OPEN, or they have any offer on it
-    if (need.status !== NeedStatus.OPEN) {
+    // BUSINESS_OWNER: visible if need is still active, or they have any offer on it
+    if (!NEED_ACTIVE_STATUSES.includes(need.status)) {
       const hasOffer =
         business !== null &&
         (await this.prisma.offer.count({
@@ -308,6 +309,7 @@ export class NeedService {
       createdAt: Date;
       distance: number;
       offersCount: bigint;
+      status: NeedStatus;
       userId: string;
       username: string | null;
       avatarId: string | null;
@@ -324,6 +326,7 @@ export class NeedService {
         n.lat,
         n.lng,
         n."createdAt",
+        n.status,
         ${distanceKmSql(businessPoint, NEED_POINT)} AS distance,
         (
           SELECT COUNT(*) FROM offers o
@@ -341,7 +344,7 @@ export class NeedService {
       FROM needs n
       JOIN users u ON u.id = n."userId"
       LEFT JOIN files f ON f."userId" = n."userId"
-      WHERE n.status = ${NeedStatus.OPEN}
+      WHERE n.status IN (${Prisma.join(NEED_ACTIVE_STATUSES)})
         AND n."categoryId" = ${categoryId}
         AND n.lat IS NOT NULL
         AND n.lng IS NOT NULL
@@ -371,6 +374,7 @@ export class NeedService {
         urgency: row.urgency as NeedUrgency | null,
         lat: row.lat,
         lng: row.lng,
+        status: row.status,
         createdAt: row.createdAt.toISOString(),
         distance: Number(row.distance),
         offersCount: Number(row.offersCount),
@@ -390,11 +394,11 @@ export class NeedService {
     };
   }
 
-  async cancelNeed(userId: string, needId: string): Promise<CancelNeedResponseDto> {
+  async cancelNeed(userId: string, needId: string): Promise<NeedStatusChangeResponseDto> {
     const updatedAt = await this.prisma.$transaction(async (tx) => {
       const updatedAt = new Date();
       const result = await tx.need.updateMany({
-        where: { id: needId, userId, status: NeedStatus.OPEN },
+        where: { id: needId, userId, status: { in: NEED_CANCELLABLE_STATUSES } },
         data: { status: NeedStatus.CANCELLED, updatedAt },
       });
 
@@ -424,6 +428,39 @@ export class NeedService {
     });
 
     return { id: needId, status: NeedStatus.CANCELLED, updatedAt: updatedAt.toISOString() };
+  }
+
+  async completeNeed(userId: string, needId: string): Promise<NeedStatusChangeResponseDto> {
+    const updatedAt = new Date();
+    const result = await this.prisma.need.updateMany({
+      where: { id: needId, userId, status: NeedStatus.IN_PROGRESS },
+      data: { status: NeedStatus.COMPLETED, updatedAt },
+    });
+
+    // Offers are left alone: the accepted one is already ACCEPTED and the rest were REJECTED
+    // when it was accepted, so there is nothing to transition here — hence no transaction.
+    if (result.count === 0) {
+      const need = await this.prisma.need.findUnique({
+        where: { id: needId },
+        select: { userId: true, status: true, updatedAt: true },
+      });
+
+      if (!need || need.userId !== userId) {
+        throw new NotFoundException('Need not found');
+      }
+
+      if (need.status === NeedStatus.COMPLETED) {
+        return {
+          id: needId,
+          status: NeedStatus.COMPLETED,
+          updatedAt: need.updatedAt.toISOString(),
+        }; // already completed — idempotent
+      }
+
+      throw new BadRequestException(`Need cannot be completed: status is ${need.status}`);
+    }
+
+    return { id: needId, status: NeedStatus.COMPLETED, updatedAt: updatedAt.toISOString() };
   }
 
   private static toDto(

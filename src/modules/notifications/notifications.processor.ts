@@ -8,6 +8,7 @@ import {
   NeedNoMatchReason,
   NeedNotificationFailure,
   NeedNotificationStatus,
+  NeedStatus,
   NotificationType,
   Prisma,
 } from '@prisma/client';
@@ -335,6 +336,11 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
           matchRadiusKm: radiusKm,
           matchedAt: new Date(),
           noMatchReason,
+          // Zero matches leave the need OPEN on purpose: nobody was reached, so it keeps
+          // waiting until `expiresAt`. No status guard is needed here — this job runs seconds
+          // after creation, when the need is still OPEN, and a BullMQ retry rewrites the same
+          // value.
+          ...(rows.length > 0 && { status: NeedStatus.MATCHED }),
         },
       });
     } catch (error: unknown) {

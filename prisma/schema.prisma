@@ -1217,7 +1217,10 @@ enum NeedUrgency {
 
 enum NeedStatus {
   OPEN
-  CLOSED
+  MATCHED
+  BUSINESS_RESPONDED
+  IN_PROGRESS
+  COMPLETED
   CANCELLED
   EXPIRED
 }
@@ -1261,6 +1264,7 @@ model Need {
   noMatchReason        NeedNoMatchReason?
   matchRadiusKm        Float?
   matchedAt            DateTime?
+  inProgressAt         DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1268,6 +1272,7 @@ model Need {
   @@unique([createdAt, id])
   @@index([status, createdAt])
   @@index([status, expiresAt])
+  @@index([status, inProgressAt])
   @@index([userId])
   @@index([userId, createdAt])
   @@index([categoryId, status])
