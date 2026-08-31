@@ -45,6 +45,7 @@ model User {
   sentMessages                Message[]
   chats                       Chat[]
   needs                       Need[]
+  needFeedbacks               NeedFeedback[]
   uploadedFiles               File[]            @relation("FileUploadedBy")
 
   @@index([lastActiveAt])
@@ -119,6 +120,7 @@ model Business {
   chats                     Chat[]
   offers                    Offer[]      @relation("BusinessOffers")
   needViews                   NeedView[]
+  needFeedbacks               NeedFeedback[] @relation("HiredBusinessFeedbacks")
 
   @@index([categoryId])
   @@index([status, categoryId])
@@ -876,6 +878,7 @@ enum NotificationType {
   REEL_FROM_SAVED_BUSINESS
   GAMIFICATION_LEVEL_UP
   NEED_CREATED_NEARBY
+  NEED_FEEDBACK_REQUEST
   OFFER_CREATED
   OFFER_ACCEPTED
   CHAT_MESSAGE
@@ -1227,6 +1230,14 @@ enum NeedNoMatchReason {
   NO_LOCATION
 }
 
+enum NeedOutcomeStatus {
+  PENDING
+  SOLVED
+  MATCHED_ONLY
+  UNSOLVED
+  NO_MATCH
+}
+
 enum OfferStatus {
   ACTIVE
   ACCEPTED
@@ -1253,11 +1264,13 @@ model Need {
   offers        Offer[]   @relation("NeedOffers")
   selectedOffer Offer?    @relation("SelectedOffer", fields: [selectedOfferId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   views         NeedView[]
+  feedback      NeedFeedback?
 
   matchedBusinessCount Int?
   noMatchReason        NeedNoMatchReason?
   matchRadiusKm        Float?
   matchedAt            DateTime?
+  feedbackPromptSentAt DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1307,6 +1320,29 @@ model NeedView {
   @@unique([needId, businessId])
   @@index([businessId])
   @@map("need_views")
+}
+
+model NeedFeedback {
+  id              String            @id @default(uuid())
+  needId          String            @unique
+  userId          String
+  wasContacted    Boolean
+  hiredBusiness   Boolean
+  hiredBusinessId String?
+  stillNeedHelp   Boolean
+  comments        String?
+  outcomeStatus   NeedOutcomeStatus @default(PENDING)
+
+  need             Need      @relation(fields: [needId], references: [id], onDelete: Cascade)
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hiredBusinessRel Business? @relation("HiredBusinessFeedbacks", fields: [hiredBusinessId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@index([outcomeStatus])
+  @@map("need_feedbacks")
 }
 
 enum GamificationEventType {

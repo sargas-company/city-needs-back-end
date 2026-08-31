@@ -29,6 +29,10 @@ export const NOTIFICATION_TEMPLATES: Record<NotificationType, { title: string; b
     title: 'New need in your area',
     body: 'Someone nearby needs a service in your category',
   },
+  NEED_FEEDBACK_REQUEST: {
+    title: 'How did it go with your request?',
+    body: 'Tell us if you were contacted or found help for your need.',
+  },
   OFFER_CREATED: {
     title: 'New offer',
     body: 'You received a new offer for your need',

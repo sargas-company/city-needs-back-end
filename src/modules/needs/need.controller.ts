@@ -20,6 +20,7 @@ import { successResponse } from 'src/common/utils/response.util';
 import { CreateNeedDto } from './dto/create-need.dto';
 import { GetMyNeedsQueryDto } from './dto/get-my-needs-query.dto';
 import { GetNearbyNeedsQueryDto } from './dto/get-nearby-needs-query.dto';
+import { SubmitNeedFeedbackDto } from './dto/submit-need-feedback.dto';
 import { NeedService } from './need.service';
 import {
   SwaggerCancelNeed,
@@ -27,6 +28,7 @@ import {
   SwaggerGetMyNeeds,
   SwaggerGetNearbyNeeds,
   SwaggerGetNeedById,
+  SwaggerSubmitNeedFeedback,
 } from './need.swagger';
 import { GetOffersByNeedQueryDto } from '../offers/dto/get-offers-by-need-query.dto';
 import { OfferService } from '../offers/offer.service';
@@ -83,6 +85,19 @@ export class NeedController {
   async cancel(@CurrentUser() user: User, @Param('id', new ParseUUIDPipe()) needId: string) {
     const result = await this.needService.cancelNeed(user.id, needId);
     return successResponse({ data: result });
+  }
+
+  @Post(':id/feedback')
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @SwaggerSubmitNeedFeedback()
+  async submitFeedback(
+    @CurrentUser() user: User,
+    @Param('id', new ParseUUIDPipe()) needId: string,
+    @Body() dto: SubmitNeedFeedbackDto,
+  ) {
+    const result = await this.needService.submitFeedback(user.id, needId, dto);
+    return successResponse({ data: result }, 201);
   }
 
   @Get(':id/offers')

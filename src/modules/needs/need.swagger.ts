@@ -16,6 +16,7 @@ import { NeedStatus } from '@prisma/client';
 import {
   CancelNeedResponseDto,
   NearbyNeedListResponseDto,
+  NeedFeedbackResponseDto,
   NeedListResponseDto,
   NeedResponseDto,
 } from './dto/need-response.dto';
@@ -113,5 +114,21 @@ export function SwaggerCancelNeed() {
     ApiNotFoundResponse({ description: 'Need not found' }),
     ApiForbiddenResponse({ description: 'Not owner of this need' }),
     ApiBadRequestResponse({ description: 'Need is not open' }),
+  );
+}
+
+export function SwaggerSubmitNeedFeedback() {
+  return applyDecorators(
+    ...COMMON,
+    ApiOperation({ summary: 'Submit feedback / outcome survey for a need' }),
+    ApiParam({
+      name: 'id',
+      description: 'Need ID',
+      example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890',
+    }),
+    ApiCreatedResponse({ description: 'Feedback submitted successfully', type: NeedFeedbackResponseDto }),
+    ApiNotFoundResponse({ description: 'Need not found' }),
+    ApiForbiddenResponse({ description: 'Not owner of this need' }),
+    ApiBadRequestResponse({ description: 'Invalid input or hiredBusinessId' }),
   );
 }
