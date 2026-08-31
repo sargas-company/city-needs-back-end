@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { NeedStatus, NeedUrgency, OfferStatus, Prisma, UserRole } from '@prisma/client';
 
+import { NEED_ACTIVE_STATUSES } from '../../src/modules/needs/need-status.constants';
 import { NeedService } from '../../src/modules/needs/need.service';
 import { NotificationsService } from '../../src/modules/notifications/notifications.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
@@ -290,12 +291,38 @@ describe('NeedService', () => {
     it('should filter by status when provided', async () => {
       prisma.need.findMany.mockResolvedValue([]);
 
-      await service.getMyNeeds(USER_ID, { status: NeedStatus.CANCELLED });
+      await service.getMyNeeds(USER_ID, { status: [NeedStatus.CANCELLED] });
 
       expect(prisma.need.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: expect.objectContaining({ status: NeedStatus.CANCELLED }),
+          where: expect.objectContaining({ status: { in: [NeedStatus.CANCELLED] } }),
         }),
+      );
+    });
+
+    it('should filter by several statuses at once', async () => {
+      prisma.need.findMany.mockResolvedValue([]);
+
+      await service.getMyNeeds(USER_ID, { status: [...NEED_ACTIVE_STATUSES] });
+
+      expect(prisma.need.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            status: {
+              in: [NeedStatus.OPEN, NeedStatus.MATCHED, NeedStatus.BUSINESS_RESPONDED],
+            },
+          }),
+        }),
+      );
+    });
+
+    it('should not filter by status when not provided', async () => {
+      prisma.need.findMany.mockResolvedValue([]);
+
+      await service.getMyNeeds(USER_ID, {});
+
+      expect(prisma.need.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { userId: USER_ID } }),
       );
     });
 
@@ -347,8 +374,8 @@ describe('NeedService', () => {
         expect(result.id).toBe(NEED_ID);
       });
 
-      it('should throw NotFoundException for CLOSED need', async () => {
-        prisma.need.findUnique.mockResolvedValue(makeNeedRow({ status: NeedStatus.CLOSED }));
+      it('should throw NotFoundException for IN_PROGRESS need', async () => {
+        prisma.need.findUnique.mockResolvedValue(makeNeedRow({ status: NeedStatus.IN_PROGRESS }));
 
         await expect(
           service.getNeedById(USER_ID, UserRole.BUSINESS_OWNER, NEED_ID),
@@ -582,11 +609,11 @@ describe('NeedService', () => {
       await expect(service.cancelNeed(USER_ID, NEED_ID)).rejects.toThrow(NotFoundException);
     });
 
-    it('should throw BadRequestException for CLOSED need', async () => {
+    it('should throw BadRequestException for COMPLETED need', async () => {
       prisma.need.updateMany.mockResolvedValue({ count: 0 });
       prisma.need.findUnique.mockResolvedValue({
         userId: USER_ID,
-        status: NeedStatus.CLOSED,
+        status: NeedStatus.COMPLETED,
         updatedAt: new Date(),
       });
 
@@ -612,6 +639,77 @@ describe('NeedService', () => {
       await service.cancelNeed(USER_ID, NEED_ID);
 
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // ── completeNeed ──────────────────────────────────────────────────────────
+
+  describe('completeNeed', () => {
+    it('should complete an IN_PROGRESS need', async () => {
+      prisma.need.updateMany.mockResolvedValue({ count: 1 });
+
+      const result = await service.completeNeed(USER_ID, NEED_ID);
+
+      expect(result.id).toBe(NEED_ID);
+      expect(result.status).toBe(NeedStatus.COMPLETED);
+      expect(prisma.need.updateMany).toHaveBeenCalledWith({
+        where: { id: NEED_ID, userId: USER_ID, status: NeedStatus.IN_PROGRESS },
+        data: { status: NeedStatus.COMPLETED, updatedAt: expect.any(Date) },
+      });
+    });
+
+    it('should leave offers untouched', async () => {
+      prisma.need.updateMany.mockResolvedValue({ count: 1 });
+
+      await service.completeNeed(USER_ID, NEED_ID);
+
+      expect(prisma.offer.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('should be idempotent if need is already COMPLETED', async () => {
+      const updatedAt = new Date('2026-04-07T11:00:00Z');
+      prisma.need.updateMany.mockResolvedValue({ count: 0 });
+      prisma.need.findUnique.mockResolvedValue({
+        userId: USER_ID,
+        status: NeedStatus.COMPLETED,
+        updatedAt,
+      });
+
+      const result = await service.completeNeed(USER_ID, NEED_ID);
+
+      expect(result.status).toBe(NeedStatus.COMPLETED);
+      expect(result.updatedAt).toBe(updatedAt.toISOString());
+    });
+
+    it('should throw NotFoundException when need not found', async () => {
+      prisma.need.updateMany.mockResolvedValue({ count: 0 });
+      prisma.need.findUnique.mockResolvedValue(null);
+
+      await expect(service.completeNeed(USER_ID, NEED_ID)).rejects.toThrow(NotFoundException);
+    });
+
+    it('should throw NotFoundException when need belongs to another user', async () => {
+      prisma.need.updateMany.mockResolvedValue({ count: 0 });
+      prisma.need.findUnique.mockResolvedValue({
+        userId: OTHER_USER_ID,
+        status: NeedStatus.IN_PROGRESS,
+        updatedAt: new Date(),
+      });
+
+      await expect(service.completeNeed(USER_ID, NEED_ID)).rejects.toThrow(NotFoundException);
+    });
+
+    it('should throw BadRequestException with the current status for an OPEN need', async () => {
+      prisma.need.updateMany.mockResolvedValue({ count: 0 });
+      prisma.need.findUnique.mockResolvedValue({
+        userId: USER_ID,
+        status: NeedStatus.OPEN,
+        updatedAt: new Date(),
+      });
+
+      await expect(service.completeNeed(USER_ID, NEED_ID)).rejects.toThrow(
+        'Need cannot be completed: status is OPEN',
+      );
     });
   });
 });

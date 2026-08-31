@@ -14,10 +14,10 @@ import {
 import { NeedStatus } from '@prisma/client';
 
 import {
-  CancelNeedResponseDto,
   NearbyNeedListResponseDto,
   NeedListResponseDto,
   NeedResponseDto,
+  NeedStatusChangeResponseDto,
 } from './dto/need-response.dto';
 
 const COMMON = [
@@ -43,7 +43,13 @@ export function SwaggerGetMyNeeds() {
       name: 'status',
       required: false,
       enum: NeedStatus,
-      description: 'Filter by status',
+      isArray: true,
+      style: 'form',
+      explode: false,
+      description:
+        'Filter by status. Accepts a comma-separated list (e.g. OPEN,MATCHED,BUSINESS_RESPONDED) ' +
+        'or a single value.',
+      example: 'OPEN,MATCHED,BUSINESS_RESPONDED',
     }),
     ApiQuery({
       name: 'cursor',
@@ -109,9 +115,29 @@ export function SwaggerCancelNeed() {
       description: 'Need ID',
       example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890',
     }),
-    ApiOkResponse({ description: 'Need cancelled', type: CancelNeedResponseDto }),
+    ApiOkResponse({ description: 'Need cancelled', type: NeedStatusChangeResponseDto }),
     ApiNotFoundResponse({ description: 'Need not found' }),
     ApiForbiddenResponse({ description: 'Not owner of this need' }),
     ApiBadRequestResponse({ description: 'Need is not open' }),
+  );
+}
+
+export function SwaggerCompleteNeed() {
+  return applyDecorators(
+    ...COMMON,
+    ApiOperation({
+      summary: 'Mark a need as completed',
+      description:
+        'Only a need in IN_PROGRESS can be completed. Repeating the call on an already ' +
+        'COMPLETED need succeeds without changing anything.',
+    }),
+    ApiParam({
+      name: 'id',
+      description: 'Need ID',
+      example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890',
+    }),
+    ApiOkResponse({ description: 'Need completed', type: NeedStatusChangeResponseDto }),
+    ApiNotFoundResponse({ description: 'Need not found' }),
+    ApiBadRequestResponse({ description: 'Need is not in progress' }),
   );
 }
