@@ -10,6 +10,7 @@ import { NotificationType } from '@prisma/client';
 import { decodeCursor, encodeCursor, PaginationCursor } from 'src/common/utils/cursor.util';
 import { BILLING_GRACE_PERIOD_DAYS } from 'src/modules/billing/config/billing-grace-period.config';
 import { buildIsPremiumSql } from 'src/modules/business/public/sql/fragments/is-premium.sql';
+import { NEED_ACTIVE_STATUSES } from 'src/modules/needs/need-status.constants';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 
@@ -171,7 +172,7 @@ export class OfferService {
 
     const businessId = await this.getBusinessIdOrThrow(userId);
 
-    type NeedLock = { id: string; userId: string; status: string };
+    type NeedLock = { id: string; userId: string; status: NeedStatus };
 
     try {
       const cleanMessage = message?.trim();
@@ -185,7 +186,7 @@ export class OfferService {
           throw new NotFoundException('Need not found');
         }
 
-        if (need.status !== NeedStatus.OPEN) {
+        if (!NEED_ACTIVE_STATUSES.includes(need.status)) {
           throw new BadRequestException('Cannot submit offer: need is not open');
         }
 
@@ -198,6 +199,15 @@ export class OfferService {
             status: OfferStatus.ACTIVE,
           },
           select: OFFER_SELECT,
+        });
+
+        // First offer moves the need forward; later offers find the guard already closed and
+        // leave the row (and its `updatedAt`) alone. `updateMany` rather than `update` because
+        // that miss is the normal case for a second offer: `update` would throw P2025 and roll
+        // the whole transaction back, losing the offer we just created.
+        await tx.need.updateMany({
+          where: { id: needId, status: { in: [NeedStatus.OPEN, NeedStatus.MATCHED] } },
+          data: { status: NeedStatus.BUSINESS_RESPONDED },
         });
 
         void this.notificationsService
@@ -488,10 +498,10 @@ export class OfferService {
     // this prevents double-accept race conditions.
 
     // Raw types for SELECT FOR UPDATE results.
-    // $queryRaw returns plain pg driver values — status is a string, not a TypeScript enum.
-    // Comparisons with OfferStatus/NeedStatus still work because they are string enums.
+    // $queryRaw returns plain pg driver values, not TypeScript enums — the annotations below
+    // are a convenience. Comparisons still work because OfferStatus/NeedStatus are string enums.
     type OfferLock = { id: string; needId: string; status: string };
-    type NeedLock = { id: string; userId: string; status: string };
+    type NeedLock = { id: string; userId: string; status: NeedStatus };
 
     try {
       const { result, offeredBusiness } = await this.prisma.$transaction(async (tx) => {
@@ -518,7 +528,7 @@ export class OfferService {
           throw new ForbiddenException('You do not have access to this need');
         }
 
-        if (need.status !== NeedStatus.OPEN) {
+        if (!NEED_ACTIVE_STATUSES.includes(need.status)) {
           throw new BadRequestException('Need is not open');
         }
 
@@ -530,7 +540,12 @@ export class OfferService {
         // Reverse order would leave offer ACCEPTED with need still OPEN (unrecoverable).
         await tx.need.update({
           where: { id: need.id },
-          data: { status: NeedStatus.CLOSED, selectedOfferId: offerId },
+          data: {
+            status: NeedStatus.IN_PROGRESS,
+            selectedOfferId: offerId,
+            // Base for the auto-complete sweep in the expiration processor.
+            inProgressAt: new Date(),
+          },
         });
 
         // Reject all other ACTIVE offers for this need so business owners know they lost,
@@ -556,7 +571,7 @@ export class OfferService {
         });
 
         return {
-          result: { ...accepted, needId: need.id, needStatus: NeedStatus.CLOSED },
+          result: { ...accepted, needId: need.id, needStatus: NeedStatus.IN_PROGRESS },
           offeredBusiness: business ?? null,
         };
       });

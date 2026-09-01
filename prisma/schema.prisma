@@ -7,22 +7,22 @@ datasource db {
 }
 
 model User {
-  id                          String           @id @default(uuid())
-  authExternalId              String           @unique
-  email                       String?          @unique
-  phone                       String?          @unique
+  id                          String                     @id @default(uuid())
+  authExternalId              String                     @unique
+  email                       String?                    @unique
+  phone                       String?                    @unique
   username                    String?
   role                        UserRole?
-  status                      UserStatus       @default(ACTIVE)
-  emailVerified               Boolean          @default(false)
+  status                      UserStatus                 @default(ACTIVE)
+  emailVerified               Boolean                    @default(false)
   lastVerificationEmailSentAt DateTime?
   onboardingStep              Int?
   lastActiveAt                DateTime?
-  createdAt                   DateTime         @default(now())
-  updatedAt                   DateTime         @updatedAt
+  createdAt                   DateTime                   @default(now())
+  updatedAt                   DateTime                   @updatedAt
   analyticsEvents             AnalyticsEvent[]
   bookings                    Booking[]
-  business                    Business?        @relation("UserBusiness")
+  business                    Business?                  @relation("UserBusiness")
   location                    Location?
   reviews                     Review[]
   savedBusinesses             SavedBusiness[]
@@ -32,10 +32,10 @@ model User {
   reelReports                 ReelReport[]
   follows                     BusinessFollower[]
   followEvents                BusinessFollowEvent[]
-  reelViewEvents              ReelViewEvent[]    @relation("ReelViewEvents")
-  reelUniqueViews             ReelUniqueView[]   @relation("ReelUniqueViews")
-  address                     Address?         @relation("UserAddress")
-  avatar                      File?            @relation("UserAvatar")
+  reelViewEvents              ReelViewEvent[]            @relation("ReelViewEvents")
+  reelUniqueViews             ReelUniqueView[]           @relation("ReelUniqueViews")
+  address                     Address?                   @relation("UserAddress")
+  avatar                      File?                      @relation("UserAvatar")
   devices                     Device[]
   notifications               Notification[]
   gamificationPointBalance    GamificationPointBalance?
@@ -46,7 +46,7 @@ model User {
   chats                       Chat[]
   needs                       Need[]
   needFeedbacks               NeedFeedback[]
-  uploadedFiles               File[]            @relation("FileUploadedBy")
+  uploadedFiles               File[]                     @relation("FileUploadedBy")
 
   @@index([lastActiveAt])
   @@map("users")
@@ -73,29 +73,29 @@ model Location {
 }
 
 model Business {
-  id                          String                 @id @default(uuid())
-  ownerUserId                 String                 @unique
+  id                          String                     @id @default(uuid())
+  ownerUserId                 String                     @unique
   name                        String
   description                 String
   phone                       String
-  launchProgramStatus         LaunchProgramStatus    @default(FREE)
+  launchProgramStatus         LaunchProgramStatus        @default(FREE)
   launchLockedAt              DateTime?
   launchDeadlineNotifiedAt    DateTime?
   activatedAt                 DateTime?
   email                       String
   price                       Int?
-  serviceOnSite               Boolean                @default(true)
-  serviceInStudio             Boolean                @default(true)
-  logoId                      String?                @unique @map("logo")
-  status                      BusinessStatus         @default(PENDING)
-  ratingAvg                   Float                  @default(0)
-  ratingCount                 Int                    @default(0)
-  acceptedOffersCount         Int                    @default(0)
+  serviceOnSite               Boolean                    @default(true)
+  serviceInStudio             Boolean                    @default(true)
+  logoId                      String?                    @unique @map("logo")
+  status                      BusinessStatus             @default(PENDING)
+  ratingAvg                   Float                      @default(0)
+  ratingCount                 Int                        @default(0)
+  acceptedOffersCount         Int                        @default(0)
   categoryId                  String
   verificationGraceDeadlineAt DateTime?
-  timeZone                    String                 @default("America/Regina")
-  createdAt                   DateTime               @default(now())
-  updatedAt                   DateTime               @updatedAt
+  timeZone                    String                     @default("America/Regina")
+  createdAt                   DateTime                   @default(now())
+  updatedAt                   DateTime                   @updatedAt
   analyticsEvents             AnalyticsEvent[]
   billingCustomer             BillingCustomer?
   billingSubscriptions        BillingSubscription[]
@@ -103,11 +103,11 @@ model Business {
   businessHours               BusinessHour[]
   services                    BusinessService[]
   verifications               BusinessVerification[]
-  address                     Address?               @relation("BusinessAddress")
-  category                    Category               @relation("BusinessCategory", fields: [categoryId], references: [id])
-  logo                        File?                  @relation("BusinessLogo", fields: [logoId], references: [id], onDelete: SetNull)
-  owner                       User                   @relation("UserBusiness", fields: [ownerUserId], references: [id], onDelete: Cascade)
-  files                       File[]                 @relation("BusinessFiles")
+  address                     Address?                   @relation("BusinessAddress")
+  category                    Category                   @relation("BusinessCategory", fields: [categoryId], references: [id])
+  logo                        File?                      @relation("BusinessLogo", fields: [logoId], references: [id], onDelete: SetNull)
+  owner                       User                       @relation("UserBusiness", fields: [ownerUserId], references: [id], onDelete: Cascade)
+  files                       File[]                     @relation("BusinessFiles")
   location                    Location?
   reels                       Reel[]
   reviews                     Review[]
@@ -115,12 +115,13 @@ model Business {
   uploadSessions              UploadSession[]
   followers                   BusinessFollower[]
   followEvents                BusinessFollowEvent[]
-  businessVideo BusinessVideo?
-  topPickItems              TopPickItem[]
-  chats                     Chat[]
-  offers                    Offer[]      @relation("BusinessOffers")
+  businessVideo               BusinessVideo?
+  topPickItems                TopPickItem[]
+  chats                       Chat[]
+  offers                      Offer[]                    @relation("BusinessOffers")
   needViews                   NeedView[]
-  needFeedbacks               NeedFeedback[] @relation("HiredBusinessFeedbacks")
+  needFeedbacks               NeedFeedback[]             @relation("HiredBusinessFeedbacks")
+  needNotificationDeliveries  NeedNotificationDelivery[]
 
   @@index([categoryId])
   @@index([status, categoryId])
@@ -241,19 +242,19 @@ model BookingService {
 }
 
 model BusinessVerification {
-  id                  String                     @id @default(uuid())
-  businessId          String
-  status              BusinessVerificationStatus @default(PENDING)
-  verificationFileId  String                     @unique
-  submittedAt         DateTime?
-  reviewedAt          DateTime?
-  reviewedByAdminId   String?
-  rejectionReason     String?
-  resubmissionReason  String?
-  createdAt           DateTime                   @default(now())
-  updatedAt           DateTime                   @updatedAt
-  business            Business                   @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  verificationFile    File                       @relation("VerificationFile", fields: [verificationFileId], references: [id], onDelete: Cascade)
+  id                 String                     @id @default(uuid())
+  businessId         String
+  status             BusinessVerificationStatus @default(PENDING)
+  verificationFileId String                     @unique
+  submittedAt        DateTime?
+  reviewedAt         DateTime?
+  reviewedByAdminId  String?
+  rejectionReason    String?
+  resubmissionReason String?
+  createdAt          DateTime                   @default(now())
+  updatedAt          DateTime                   @updatedAt
+  business           Business                   @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  verificationFile   File                       @relation("VerificationFile", fields: [verificationFileId], references: [id], onDelete: Cascade)
 
   @@index([businessId, status])
   @@map("business_verifications")
@@ -304,28 +305,28 @@ model UserCategory {
 }
 
 model File {
-  id                String                @id @default(uuid())
-  url               String
-  storageKey        String?               @unique
-  type              FileType
-  mimeType          String?
-  sizeBytes         Int?
-  originalName      String?
-  businessId        String?
-  createdAt         DateTime              @default(now())
-  updatedAt         DateTime              @updatedAt
-  userId            String?               @unique
-  uploadedByUserId  String?
-  chatId            String?
-  verification      BusinessVerification? @relation("VerificationFile")
-  logoBusiness      Business?             @relation("BusinessLogo")
-  business          Business?             @relation("BusinessFiles", fields: [businessId], references: [id], onDelete: Cascade)
-  reel              Reel?                 @relation("ReelVideo")
-  sessionItems      UploadSessionItem[]
-  userAvatar        User?                 @relation("UserAvatar", fields: [userId], references: [id], onDelete: Cascade)
-  uploadedByUser    User?                 @relation("FileUploadedBy", fields: [uploadedByUserId], references: [id], onDelete: SetNull)
-  chat              Chat?                 @relation("ChatFiles", fields: [chatId], references: [id], onDelete: SetNull)
-  businessVideo     BusinessVideo?        @relation("BusinessVideoFile")
+  id                 String                @id @default(uuid())
+  url                String
+  storageKey         String?               @unique
+  type               FileType
+  mimeType           String?
+  sizeBytes          Int?
+  originalName       String?
+  businessId         String?
+  createdAt          DateTime              @default(now())
+  updatedAt          DateTime              @updatedAt
+  userId             String?               @unique
+  uploadedByUserId   String?
+  chatId             String?
+  verification       BusinessVerification? @relation("VerificationFile")
+  logoBusiness       Business?             @relation("BusinessLogo")
+  business           Business?             @relation("BusinessFiles", fields: [businessId], references: [id], onDelete: Cascade)
+  reel               Reel?                 @relation("ReelVideo")
+  sessionItems       UploadSessionItem[]
+  userAvatar         User?                 @relation("UserAvatar", fields: [userId], references: [id], onDelete: Cascade)
+  uploadedByUser     User?                 @relation("FileUploadedBy", fields: [uploadedByUserId], references: [id], onDelete: SetNull)
+  chat               Chat?                 @relation("ChatFiles", fields: [chatId], references: [id], onDelete: SetNull)
+  businessVideo      BusinessVideo?        @relation("BusinessVideoFile")
   messageAttachments MessageAttachment[]
 
   @@index([uploadedByUserId])
@@ -461,37 +462,37 @@ model StripeWebhookEvent {
 }
 
 model Reel {
-  id          String   @id @default(uuid())
-  businessId  String
-  business    Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  videoFileId String   @unique
-  video       File     @relation("ReelVideo", fields: [videoFileId], references: [id], onDelete: Cascade)
-  processingStatus VideoProcessingStatus @default(UPLOADED)
-  status      ReelStatus @default(ACTIVE)
-  processedUrl     String?
-  thumbnailUrl     String?
-  durationSeconds  Int?
-  width            Int?
-  height           Int?
+  id                   String                @id @default(uuid())
+  businessId           String
+  business             Business              @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  videoFileId          String                @unique
+  video                File                  @relation("ReelVideo", fields: [videoFileId], references: [id], onDelete: Cascade)
+  processingStatus     VideoProcessingStatus @default(UPLOADED)
+  status               ReelStatus            @default(ACTIVE)
+  processedUrl         String?
+  thumbnailUrl         String?
+  durationSeconds      Int?
+  width                Int?
+  height               Int?
   processingStartedAt  DateTime?
   processingFinishedAt DateTime?
   lastError            String?
-  retryCount           Int       @default(0)
-  likesCount   Int @default(0)
-  savesCount   Int @default(0)
-  reportsCount Int @default(0)
+  retryCount           Int                   @default(0)
+  likesCount           Int                   @default(0)
+  savesCount           Int                   @default(0)
+  reportsCount         Int                   @default(0)
 
-  likes   ReelLike[]
-  saves   ReelSave[]
-  reports ReelReport[]
-  viewEvents       ReelViewEvent[]
-  analyticsDaily   ReelAnalyticsDaily[]
-  uniqueViews      ReelUniqueView[]
+  likes             ReelLike[]
+  saves             ReelSave[]
+  reports           ReelReport[]
+  viewEvents        ReelViewEvent[]
+  analyticsDaily    ReelAnalyticsDaily[]
+  uniqueViews       ReelUniqueView[]
   followersFromReel BusinessFollower[]    @relation("FollowerFromReel")
   followEvents      BusinessFollowEvent[] @relation("FollowEventFromReel")
 
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@index([processingStatus])
   @@index([businessId])
@@ -590,30 +591,30 @@ model BusinessFollowEvent {
 }
 
 model BusinessVideo {
-  id            String   @id @default(uuid())
-  businessId    String   @unique
-  business      Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  videoFileId   String   @unique
-  videoFile     File     @relation("BusinessVideoFile", fields: [videoFileId], references: [id], onDelete: Cascade)
-  processingStatus VideoProcessingStatus @default(UPLOADED)
-  processedUrl   String?
-  thumbnailUrl   String?
-  durationSeconds Int?
-  width Int?
-  height Int?
-  status        BusinessVideoVerificationStatus @default(PENDING)
-  submittedAt   DateTime?
-  reviewedAt    DateTime?
-  reviewedByAdminId String?
-  rejectionReason    String?
-  resubmissionReason String?
+  id                   String                          @id @default(uuid())
+  businessId           String                          @unique
+  business             Business                        @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  videoFileId          String                          @unique
+  videoFile            File                            @relation("BusinessVideoFile", fields: [videoFileId], references: [id], onDelete: Cascade)
+  processingStatus     VideoProcessingStatus           @default(UPLOADED)
+  processedUrl         String?
+  thumbnailUrl         String?
+  durationSeconds      Int?
+  width                Int?
+  height               Int?
+  status               BusinessVideoVerificationStatus @default(PENDING)
+  submittedAt          DateTime?
+  reviewedAt           DateTime?
+  reviewedByAdminId    String?
+  rejectionReason      String?
+  resubmissionReason   String?
   processingStartedAt  DateTime?
   processingFinishedAt DateTime?
   lastError            String?
-  retryCount           Int       @default(0)
+  retryCount           Int                             @default(0)
 
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@index([status])
   @@index([processingStatus])
@@ -666,7 +667,8 @@ model Notification {
   readAt    DateTime?
   createdAt DateTime         @default(now())
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user           User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  needDeliveries NeedNotificationDelivery[]
 
   @@index([userId])
   @@index([userId, createdAt])
@@ -717,10 +719,10 @@ model ReelAnalyticsDaily {
 }
 
 model ReelUniqueView {
-  id     String           @id @default(uuid())
+  id     String          @id @default(uuid())
   reelId String
   userId String
-  date   DateTime         @db.Date
+  date   DateTime        @db.Date
   source AnalyticsSource
 
   reel Reel @relation(fields: [reelId], references: [id], onDelete: Cascade)
@@ -994,7 +996,7 @@ model TransitStopTime {
 }
 
 model TransitCalendar {
-  id        String  @id @default(uuid())
+  id        String @id @default(uuid())
   serviceId String
 
   startDate Int
@@ -1034,32 +1036,32 @@ enum workflow_execution_status {
 // ==================== POI (Points of Interest) ====================
 
 model Poi {
-  id             String    @id @default(uuid())
-  source         String    // e.g., "geoapify"
-  sourceId       String    // external ID from source
+  id             String   @id @default(uuid())
+  source         String // e.g., "geoapify"
+  sourceId       String // external ID from source
   city           String
   province       String
-  country        String    @default("Canada")
+  country        String   @default("Canada")
   name           String
   normalizedName String
   latitude       Float
   longitude      Float
   type           PoiType
   subtype        String?
-  description    String?   @db.Text
+  description    String?  @db.Text
   address        String?
   postalCode     String?
   district       String?
   website        String?
   phone          String?
-  categoriesRaw  String[]  // original categories from source
-  raw            Json?     // full raw payload from source
-  imageUrl       String?   // preview image URL
-  dedupeKey      String    // computed key for deduplication
-  importBatchId  String?   // identifies import batch
-  isActive       Boolean   @default(true)
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  categoriesRaw  String[] // original categories from source
+  raw            Json? // full raw payload from source
+  imageUrl       String? // preview image URL
+  dedupeKey      String // computed key for deduplication
+  importBatchId  String? // identifies import batch
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
   @@unique([source, sourceId])
   @@index([city])
@@ -1134,16 +1136,16 @@ model Chat {
   businessId      String
   lastMessageText String?
   lastMessageAt   DateTime?
-  lastMessageId   String?  @unique
+  lastMessageId   String?   @unique
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
-  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  business     Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user         User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  business     Business          @relation(fields: [businessId], references: [id], onDelete: Cascade)
   participants ChatParticipant[]
-  messages     Message[]        @relation("ChatMessages")
-  lastMessage  Message?         @relation("ChatLastMessage", fields: [lastMessageId], references: [id], onDelete: SetNull)
-  files        File[]           @relation("ChatFiles")
+  messages     Message[]         @relation("ChatMessages")
+  lastMessage  Message?          @relation("ChatLastMessage", fields: [lastMessageId], references: [id], onDelete: SetNull)
+  files        File[]            @relation("ChatFiles")
 
   @@unique([userId, businessId])
   @@index([userId])
@@ -1181,9 +1183,9 @@ model Message {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  chat             Chat               @relation("ChatMessages", fields: [chatId], references: [id], onDelete: Cascade)
-  sender           User               @relation(fields: [senderId], references: [id], onDelete: Cascade)
-  referencedInChat Chat?              @relation("ChatLastMessage")
+  chat             Chat                @relation("ChatMessages", fields: [chatId], references: [id], onDelete: Cascade)
+  sender           User                @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  referencedInChat Chat?               @relation("ChatLastMessage")
   attachments      MessageAttachment[]
 
   @@index([chatId, createdAt, id])
@@ -1218,7 +1220,10 @@ enum NeedUrgency {
 
 enum NeedStatus {
   OPEN
-  CLOSED
+  MATCHED
+  BUSINESS_RESPONDED
+  IN_PROGRESS
+  COMPLETED
   CANCELLED
   EXPIRED
 }
@@ -1247,7 +1252,7 @@ enum OfferStatus {
 }
 
 model Need {
-  id              String     @id @default(uuid())
+  id              String       @id @default(uuid())
   userId          String
   categoryId      String
   description     String
@@ -1255,22 +1260,24 @@ model Need {
   urgency         NeedUrgency?
   lat             Float
   lng             Float
-  status          NeedStatus @default(OPEN)
+  status          NeedStatus   @default(OPEN)
   expiresAt       DateTime
-  selectedOfferId String?    @unique
+  selectedOfferId String?      @unique
 
-  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  category      Category  @relation("NeedCategory", fields: [categoryId], references: [id], onDelete: Restrict)
-  offers        Offer[]   @relation("NeedOffers")
-  selectedOffer Offer?    @relation("SelectedOffer", fields: [selectedOfferId], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  views         NeedView[]
-  feedback      NeedFeedback?
+  user                   User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category               Category                   @relation("NeedCategory", fields: [categoryId], references: [id], onDelete: Restrict)
+  offers                 Offer[]                    @relation("NeedOffers")
+  selectedOffer          Offer?                     @relation("SelectedOffer", fields: [selectedOfferId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  views                  NeedView[]
+  feedback               NeedFeedback?
+  notificationDeliveries NeedNotificationDelivery[]
 
   matchedBusinessCount Int?
   noMatchReason        NeedNoMatchReason?
   matchRadiusKm        Float?
   matchedAt            DateTime?
   feedbackPromptSentAt DateTime?
+  inProgressAt         DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1278,6 +1285,7 @@ model Need {
   @@unique([createdAt, id])
   @@index([status, createdAt])
   @@index([status, expiresAt])
+  @@index([status, inProgressAt])
   @@index([userId])
   @@index([userId, createdAt])
   @@index([categoryId, status])
@@ -1343,6 +1351,50 @@ model NeedFeedback {
   @@index([userId])
   @@index([outcomeStatus])
   @@map("need_feedbacks")
+}
+
+/// Ladder of statuses for one (need, business) notification attempt.
+/// Moves forward only: ATTEMPTED -> SENT -> DELIVERED -> OPENED, with FAILED to the side.
+enum NeedNotificationStatus {
+  ATTEMPTED
+  SENT
+  DELIVERED
+  OPENED
+  FAILED
+}
+
+enum NeedNotificationFailure {
+  NO_DEVICE
+  INVALID_TOKEN
+  PROVIDER_REJECTED
+  PROVIDER_UNAVAILABLE
+  INTERNAL_ERROR
+}
+
+/// One row per (need, business) pair the need-created dispatch tried to notify.
+/// Written by the notifications processor, read by the admin need detail screen.
+model NeedNotificationDelivery {
+  id             String                   @id @default(uuid())
+  needId         String
+  businessId     String
+  notificationId String?
+  status         NeedNotificationStatus   @default(ATTEMPTED)
+  failureReason  NeedNotificationFailure?
+  failureDetail  String?
+  attemptedAt    DateTime                 @default(now())
+  sentAt         DateTime?
+  deliveredAt    DateTime?
+  openedAt       DateTime?
+
+  need         Need          @relation(fields: [needId], references: [id], onDelete: Cascade)
+  business     Business      @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  notification Notification? @relation(fields: [notificationId], references: [id], onDelete: SetNull)
+
+  @@unique([needId, businessId])
+  @@index([needId])
+  @@index([businessId])
+  @@index([notificationId])
+  @@map("need_notification_deliveries")
 }
 
 enum GamificationEventType {

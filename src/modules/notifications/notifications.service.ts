@@ -1,6 +1,6 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable, Logger } from '@nestjs/common';
-import { NotificationType } from '@prisma/client';
+import { NeedNotificationStatus, NotificationType } from '@prisma/client';
 import { Queue } from 'bullmq';
 import { BOOKING_REMINDER_CONFIG } from 'src/common/config/booking.config';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -71,6 +71,68 @@ export class NotificationsService {
     await this.prisma.notification.update({
       where: { id: notificationId },
       data: { readAt: new Date() },
+    });
+
+    return true;
+  }
+
+  /**
+   * Records that the device actually received the push behind a notification.
+   *
+   * The delivery row is found by `notificationId`, which only the send path writes — so a
+   * confirmation that races ahead of the `SENT` write simply finds nothing and is dropped,
+   * and the send path is left free to record its own outcome. Notifications with no delivery
+   * row (bookings, reels) are a no-op: the app must not know which pushes are tracked.
+   */
+  async confirmDelivered(userId: string, notificationId: string): Promise<boolean> {
+    const notification = await this.prisma.notification.findFirst({
+      where: { id: notificationId, userId },
+      select: { id: true },
+    });
+
+    if (!notification) {
+      return false;
+    }
+
+    // Guarded by the current status: the ladder only moves forward, so a push already
+    // confirmed as opened is not walked back by a late delivery callback.
+    await this.prisma.needNotificationDelivery.updateMany({
+      where: { notificationId, status: NeedNotificationStatus.SENT },
+      data: { status: NeedNotificationStatus.DELIVERED, deliveredAt: new Date() },
+    });
+
+    return true;
+  }
+
+  /**
+   * Records a tap on the push. Also marks the notification read, replacing the separate
+   * `markAsRead` call the app used to fire from the same branch.
+   */
+  async confirmOpened(userId: string, notificationId: string): Promise<boolean> {
+    const notification = await this.prisma.notification.findFirst({
+      where: { id: notificationId, userId },
+      select: { id: true, readAt: true },
+    });
+
+    if (!notification) {
+      return false;
+    }
+
+    const now = new Date();
+
+    if (!notification.readAt) {
+      await this.prisma.notification.update({
+        where: { id: notificationId },
+        data: { readAt: now },
+      });
+    }
+
+    await this.prisma.needNotificationDelivery.updateMany({
+      where: {
+        notificationId,
+        status: { in: [NeedNotificationStatus.SENT, NeedNotificationStatus.DELIVERED] },
+      },
+      data: { status: NeedNotificationStatus.OPENED, openedAt: now },
     });
 
     return true;

@@ -7,6 +7,7 @@ import {
 import { Test, TestingModule } from '@nestjs/testing';
 import { NeedStatus, NotificationType, OfferStatus, Prisma, UserRole } from '@prisma/client';
 
+import { LaunchProgramService } from '../../src/modules/launch-program/launch-program.service';
 import { NotificationsService } from '../../src/modules/notifications/notifications.service';
 import { OfferService } from '../../src/modules/offers/offer.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
@@ -53,7 +54,7 @@ describe('OfferService', () => {
     $transaction: jest.Mock;
     $queryRaw: jest.Mock;
     business: { findUnique: jest.Mock; update: jest.Mock };
-    need: { findUnique: jest.Mock; update: jest.Mock };
+    need: { findUnique: jest.Mock; update: jest.Mock; updateMany: jest.Mock };
     offer: {
       create: jest.Mock;
       findUnique: jest.Mock;
@@ -63,6 +64,7 @@ describe('OfferService', () => {
     };
   };
   let notificationsService: { sendToUser: jest.Mock };
+  let launchProgramService: { getSettings: jest.Mock; lockBusiness: jest.Mock };
 
   const setupTransaction = () => {
     prisma.$transaction.mockImplementation((cb: (tx: typeof prisma) => Promise<unknown>) =>
@@ -75,7 +77,7 @@ describe('OfferService', () => {
       $transaction: jest.fn(),
       $queryRaw: jest.fn(),
       business: { findUnique: jest.fn(), update: jest.fn() },
-      need: { findUnique: jest.fn(), update: jest.fn() },
+      need: { findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
       offer: {
         create: jest.fn(),
         findUnique: jest.fn(),
@@ -86,12 +88,17 @@ describe('OfferService', () => {
     };
 
     notificationsService = { sendToUser: jest.fn().mockResolvedValue(undefined) };
+    launchProgramService = {
+      getSettings: jest.fn().mockResolvedValue(null),
+      lockBusiness: jest.fn().mockResolvedValue(false),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         OfferService,
         { provide: PrismaService, useValue: prisma },
         { provide: NotificationsService, useValue: notificationsService },
+        { provide: LaunchProgramService, useValue: launchProgramService },
       ],
     }).compile();
 
@@ -130,9 +137,9 @@ describe('OfferService', () => {
       await expect(service.createOffer(USER_ID, dto)).rejects.toThrow(NotFoundException);
     });
 
-    it('should throw BadRequestException if need is CLOSED', async () => {
+    it('should throw BadRequestException if need is IN_PROGRESS', async () => {
       prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
-      prisma.$queryRaw.mockResolvedValueOnce([{ ...needLock, status: NeedStatus.CLOSED }]);
+      prisma.$queryRaw.mockResolvedValueOnce([{ ...needLock, status: NeedStatus.IN_PROGRESS }]);
 
       await expect(service.createOffer(USER_ID, dto)).rejects.toThrow(BadRequestException);
     });
@@ -224,6 +231,36 @@ describe('OfferService', () => {
       notificationsService.sendToUser.mockRejectedValue(new Error('push failed'));
 
       const result = await service.createOffer(USER_ID, dto);
+      expect(result.id).toBe(OFFER_ID);
+    });
+
+    it('should move the need to BUSINESS_RESPONDED, guarded by its current status', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.$queryRaw.mockResolvedValueOnce([{ ...needLock, status: NeedStatus.MATCHED }]);
+      prisma.offer.create.mockResolvedValue(makeOfferRow());
+
+      await service.createOffer(USER_ID, dto);
+
+      // The guard is what keeps a second offer from rolling the status back.
+      expect(prisma.need.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: NEED_ID,
+          status: { in: [NeedStatus.OPEN, NeedStatus.MATCHED] },
+        },
+        data: { status: NeedStatus.BUSINESS_RESPONDED },
+      });
+    });
+
+    it('should accept an offer on a need that is already BUSINESS_RESPONDED', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.$queryRaw.mockResolvedValueOnce([
+        { ...needLock, status: NeedStatus.BUSINESS_RESPONDED },
+      ]);
+      prisma.offer.create.mockResolvedValue(makeOfferRow());
+      prisma.need.updateMany.mockResolvedValue({ count: 0 });
+
+      const result = await service.createOffer(USER_ID, dto);
+
       expect(result.id).toBe(OFFER_ID);
     });
   });
@@ -556,10 +593,15 @@ describe('OfferService', () => {
       const result = await service.acceptOffer(USER_ID, OFFER_ID);
 
       expect(result.id).toBe(OFFER_ID);
-      expect(result.needStatus).toBe(NeedStatus.CLOSED);
+      expect(result.needStatus).toBe(NeedStatus.IN_PROGRESS);
       expect(prisma.need.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({ status: NeedStatus.CLOSED, selectedOfferId: OFFER_ID }),
+          data: expect.objectContaining({
+            status: NeedStatus.IN_PROGRESS,
+            selectedOfferId: OFFER_ID,
+            // Stamped here so the auto-complete sweep has a clock to measure from.
+            inProgressAt: expect.any(Date),
+          }),
         }),
       );
       expect(prisma.offer.updateMany).toHaveBeenCalledWith(
@@ -608,7 +650,7 @@ describe('OfferService', () => {
       prisma.$queryRaw
         .mockReset()
         .mockResolvedValueOnce([offerLock])
-        .mockResolvedValueOnce([{ ...needLock, status: NeedStatus.CLOSED }]);
+        .mockResolvedValueOnce([{ ...needLock, status: NeedStatus.IN_PROGRESS }]);
 
       await expect(service.acceptOffer(USER_ID, OFFER_ID)).rejects.toThrow(BadRequestException);
     });

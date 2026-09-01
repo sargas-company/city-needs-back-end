@@ -5,7 +5,7 @@ import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as jwt from 'jsonwebtoken';
 
-interface ApnsSendResult {
+export interface ApnsSendResult {
   success: boolean;
   token: string;
   error?: string;
@@ -173,7 +173,12 @@ export class ApnsService implements OnModuleDestroy {
     notification: { title: string; body: string },
     data?: Record<string, string>,
     badge?: number,
-  ): Promise<{ successCount: number; failureCount: number; invalidTokens: string[] }> {
+  ): Promise<{
+    successCount: number;
+    failureCount: number;
+    invalidTokens: string[];
+    results: ApnsSendResult[];
+  }> {
     const results = await Promise.all(
       tokens.map((token) => this.sendPush(token, notification, data, badge)),
     );
@@ -186,6 +191,9 @@ export class ApnsService implements OnModuleDestroy {
       successCount: results.filter((r) => r.success).length,
       failureCount: results.filter((r) => !r.success).length,
       invalidTokens,
+      // Handed out as-is: the caller classifies per-token failures for delivery telemetry
+      // and must not re-derive from counters what this method already knows.
+      results,
     };
   }
 

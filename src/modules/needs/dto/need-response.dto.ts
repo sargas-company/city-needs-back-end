@@ -132,7 +132,8 @@ export class NeedResponseDto {
   updatedAt!: string;
 }
 
-export class CancelNeedResponseDto {
+/** Shared by every endpoint that only moves a need to a new status: cancel, complete. */
+export class NeedStatusChangeResponseDto {
   @ApiProperty({ example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890' })
   id!: string;
 

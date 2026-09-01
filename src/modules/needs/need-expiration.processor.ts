@@ -5,6 +5,7 @@ import { Job } from 'bullmq';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 import { NEED_EXPIRATION_JOB } from './need-expiration.scheduler';
+import { NEED_ACTIVE_STATUSES, NEED_AUTO_COMPLETE_DAYS } from './need-status.constants';
 
 @Processor('need-expiration')
 export class NeedExpirationProcessor extends WorkerHost {
@@ -17,34 +18,74 @@ export class NeedExpirationProcessor extends WorkerHost {
   async process(job: Job): Promise<void> {
     if (job.name !== NEED_EXPIRATION_JOB) return;
 
+    // Both blocks run on every tick and fail independently: a broken auto-complete
+    // must not stop needs from expiring, and vice versa.
+    const failures: unknown[] = [];
+
     try {
-      const expiredNeeds = await this.prisma.need.findMany({
-        where: { status: NeedStatus.OPEN, expiresAt: { lt: new Date() } },
-        select: { id: true },
-      });
-
-      if (expiredNeeds.length === 0) {
-        this.logger.debug('No expired needs found');
-        return;
-      }
-
-      const needIds = expiredNeeds.map((n) => n.id);
-
-      await this.prisma.$transaction([
-        this.prisma.offer.updateMany({
-          where: { needId: { in: needIds }, status: OfferStatus.ACTIVE },
-          data: { status: OfferStatus.EXPIRED },
-        }),
-        this.prisma.need.updateMany({
-          where: { id: { in: needIds }, status: NeedStatus.OPEN },
-          data: { status: NeedStatus.EXPIRED },
-        }),
-      ]);
-
-      this.logger.log(`Expired ${expiredNeeds.length} needs and their active offers`);
+      await this.expireOverdueNeeds();
     } catch (error) {
+      failures.push(error);
       this.logger.error('Failed to process expired needs', error);
-      throw error;
+    }
+
+    try {
+      await this.autoCompleteStaleNeeds();
+    } catch (error) {
+      failures.push(error);
+      this.logger.error('Failed to auto-complete stale in-progress needs', error);
+    }
+
+    if (failures.length > 0) throw failures[0];
+  }
+
+  private async expireOverdueNeeds(): Promise<void> {
+    const expiredNeeds = await this.prisma.need.findMany({
+      where: { status: { in: NEED_ACTIVE_STATUSES }, expiresAt: { lt: new Date() } },
+      select: { id: true },
+    });
+
+    if (expiredNeeds.length === 0) {
+      this.logger.debug('No expired needs found');
+      return;
+    }
+
+    const needIds = expiredNeeds.map((n) => n.id);
+
+    await this.prisma.$transaction([
+      this.prisma.offer.updateMany({
+        where: { needId: { in: needIds }, status: OfferStatus.ACTIVE },
+        data: { status: OfferStatus.EXPIRED },
+      }),
+      this.prisma.need.updateMany({
+        where: { id: { in: needIds }, status: { in: NEED_ACTIVE_STATUSES } },
+        data: { status: NeedStatus.EXPIRED },
+      }),
+    ]);
+
+    this.logger.log(`Expired ${expiredNeeds.length} needs and their active offers`);
+  }
+
+  /**
+   * Needs whose offer was accepted but which nobody ever confirmed. Raw SQL for the
+   * COALESCE: needs created before `inProgressAt` existed fall back to `updatedAt`.
+   */
+  private async autoCompleteStaleNeeds(): Promise<void> {
+    const cutoff = new Date(Date.now() - NEED_AUTO_COMPLETE_DAYS * 24 * 60 * 60 * 1000);
+
+    const completed = await this.prisma.$executeRaw`
+      UPDATE needs
+      SET status = 'COMPLETED', "updatedAt" = NOW()
+      WHERE status = 'IN_PROGRESS'
+        AND COALESCE("inProgressAt", "updatedAt") < ${cutoff}
+    `;
+
+    if (completed > 0) {
+      this.logger.log(
+        `Auto-completed ${completed} needs stuck in progress for over ${NEED_AUTO_COMPLETE_DAYS} days`,
+      );
+    } else {
+      this.logger.debug('No stale in-progress needs found');
     }
   }
 }

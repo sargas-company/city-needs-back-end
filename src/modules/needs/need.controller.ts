@@ -24,6 +24,7 @@ import { SubmitNeedFeedbackDto } from './dto/submit-need-feedback.dto';
 import { NeedService } from './need.service';
 import {
   SwaggerCancelNeed,
+  SwaggerCompleteNeed,
   SwaggerCreateNeed,
   SwaggerGetMyNeeds,
   SwaggerGetNearbyNeeds,
@@ -98,6 +99,15 @@ export class NeedController {
   ) {
     const result = await this.needService.submitFeedback(user.id, needId, dto);
     return successResponse({ data: result }, 201);
+  }
+
+  @Post(':id/complete')
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @SwaggerCompleteNeed()
+  async complete(@CurrentUser() user: User, @Param('id', new ParseUUIDPipe()) needId: string) {
+    const result = await this.needService.completeNeed(user.id, needId);
+    return successResponse({ data: result });
   }
 
   @Get(':id/offers')

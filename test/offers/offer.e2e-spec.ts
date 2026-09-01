@@ -393,14 +393,14 @@ describe('OfferController (e2e)', () => {
         id: OFFER_UUID,
         status: OfferStatus.ACCEPTED,
         needId: NEED_UUID,
-        needStatus: NeedStatus.CLOSED,
+        needStatus: NeedStatus.IN_PROGRESS,
       });
 
       const res = await request(app.getHttpServer()).post(`/offers/${OFFER_UUID}/accept`);
 
       expect(res.status).toBe(201);
       expect(res.body.data.status).toBe(OfferStatus.ACCEPTED);
-      expect(res.body.data.needStatus).toBe(NeedStatus.CLOSED);
+      expect(res.body.data.needStatus).toBe(NeedStatus.IN_PROGRESS);
     });
 
     it('should return 400 for invalid UUID param', async () => {

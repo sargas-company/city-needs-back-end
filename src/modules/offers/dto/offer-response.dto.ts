@@ -62,6 +62,6 @@ export class AcceptOfferResponseDto {
   @ApiProperty({ example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890' })
   needId!: string;
 
-  @ApiProperty({ enum: NeedStatus, example: NeedStatus.CLOSED })
+  @ApiProperty({ enum: NeedStatus, example: NeedStatus.IN_PROGRESS })
   needStatus!: NeedStatus;
 }

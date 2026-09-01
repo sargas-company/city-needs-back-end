@@ -227,7 +227,7 @@ async function main() {
       urgency: NeedUrgency.LOW,
       lat: 50.4452,
       lng: -104.6189,
-      status: NeedStatus.CLOSED,
+      status: NeedStatus.COMPLETED,
       expiresAt: new Date(now - 1 * dayMs),
       matchedBusinessCount: 2,
       createdAt: need4CreatedAt,
