@@ -503,7 +503,16 @@ export class BusinessService {
 
     const business = await this.getBusinessOrThrow(user);
 
-    const { name, phone, description, serviceOnSite, serviceInStudio, price, businessHours } = dto;
+    const {
+      name,
+      phone,
+      description,
+      serviceOnSite,
+      serviceInStudio,
+      price,
+      bookingMode,
+      businessHours,
+    } = dto;
 
     if (price === null) {
       const category = await this.prisma.category.findUnique({
@@ -523,6 +532,8 @@ export class BusinessService {
     if (serviceOnSite !== undefined) updateData.serviceOnSite = serviceOnSite;
     if (serviceInStudio !== undefined) updateData.serviceInStudio = serviceInStudio;
     if (price !== undefined) updateData.price = price;
+    // Only affects bookings created from now on — pending ones still need manual approval.
+    if (bookingMode !== undefined) updateData.bookingMode = bookingMode;
 
     const updated = await this.prisma.$transaction(async (tx) => {
       const updatedBusiness = await tx.business.update({
@@ -545,6 +556,7 @@ export class BusinessService {
       description: updated.description,
       serviceOnSite: updated.serviceOnSite,
       serviceInStudio: updated.serviceInStudio,
+      bookingMode: updated.bookingMode,
     };
   }
 
@@ -567,6 +579,7 @@ export class BusinessService {
         ratingCount: true,
         timeZone: true,
         status: true,
+        bookingMode: true,
         createdAt: true,
 
         verifications: {
@@ -658,6 +671,7 @@ export class BusinessService {
       ratingCount: business.ratingCount,
       timeZone: business.timeZone,
       status: business.status,
+      bookingMode: business.bookingMode,
       createdAt: business.createdAt,
       isVerified: business.verifications.length > 0,
 

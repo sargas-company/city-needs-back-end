@@ -37,6 +37,22 @@ export class BookingListItemDto {
   @ApiProperty({ example: '2026-01-20T15:00:00.000Z' })
   endAt!: string;
 
+  @ApiPropertyOptional({
+    description:
+      'Start of the time the business proposed instead of startAt, in business local time. ' +
+      'Set only while the booking is RESCHEDULE_PROPOSED.',
+    example: '2026-01-21T14:30',
+    nullable: true,
+  })
+  proposedStartAt!: string | null;
+
+  @ApiPropertyOptional({
+    description: 'End of the proposed time, in business local time.',
+    example: '2026-01-21T15:30',
+    nullable: true,
+  })
+  proposedEndAt!: string | null;
+
   @ApiProperty({ example: '2026-01-10T09:30:00.000Z' })
   createdAt!: string;
 

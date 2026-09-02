@@ -179,6 +179,7 @@ export class AuthService {
             : null,
           serviceOnSite: user.business.serviceOnSite,
           serviceInStudio: user.business.serviceInStudio,
+          bookingMode: user.business.bookingMode,
         }
       : null;
 

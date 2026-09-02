@@ -17,6 +17,18 @@ export const NOTIFICATION_TEMPLATES: Record<NotificationType, { title: string; b
     title: 'Upcoming booking',
     body: 'Your booking is coming up soon',
   },
+  BOOKING_RESCHEDULE_PROPOSED: {
+    title: 'New time proposed',
+    body: 'The business proposed another time for your booking',
+  },
+  BOOKING_RESCHEDULE_ACCEPTED: {
+    title: 'New time accepted',
+    body: 'The customer accepted the time you proposed',
+  },
+  BOOKING_RESCHEDULE_DECLINED: {
+    title: 'New time declined',
+    body: 'The customer declined the time you proposed. The booking is still open',
+  },
   REEL_FROM_SAVED_BUSINESS: {
     title: 'New reel',
     body: 'A business you saved posted a new reel',

@@ -92,7 +92,16 @@ export class AvailabilityService {
     const bookings = await this.prisma.booking.findMany({
       where: {
         businessId,
-        status: { in: [BookingStatus.CONFIRMED, BookingStatus.COMPLETED] },
+        // RESCHEDULE_PROPOSED still holds its ORIGINAL slot: the proposed time lives in
+        // separate columns and a declined proposal falls back to this one.
+        status: {
+          in: [
+            BookingStatus.CONFIRMED,
+            BookingStatus.COMPLETED,
+            BookingStatus.PENDING,
+            BookingStatus.RESCHEDULE_PROPOSED,
+          ],
+        },
         startAt: { lt: workEnd.toUTC().toJSDate() },
         endAt: { gt: effectiveStart.toUTC().toJSDate() },
       },

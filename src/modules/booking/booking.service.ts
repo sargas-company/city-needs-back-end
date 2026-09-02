@@ -6,10 +6,19 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { BookingStatus, BusinessStatus, NotificationType, User, UserRole } from '@prisma/client';
+import {
+  Booking,
+  BookingMode,
+  BookingStatus,
+  BusinessStatus,
+  NotificationType,
+  Prisma,
+  User,
+  UserRole,
+} from '@prisma/client';
 import { GamificationEventType } from '@prisma/client';
 import { DateTime } from 'luxon';
-import { bookingConfig } from 'src/common/config/booking.config';
+import { BOOKING_OCCUPYING_STATUSES_SQL, bookingConfig } from 'src/common/config/booking.config';
 import {
   CursorPaginationQueryDto,
   CursorPaginationResponseDto,
@@ -28,6 +37,7 @@ import { BookingResponseDto } from './dto/booking-response.dto';
 import { CancelBookingDto } from './dto/cancel-booking.dto';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import { GetBusinessBookingsQueryDto } from './dto/get-business-bookings-query.dto';
+import { ProposeTimeDto } from './dto/propose-time.dto';
 import { UpdateBookingStatusDto } from './dto/update-booking-status.dto';
 import { GamificationService } from '../gamification/gamification.service';
 
@@ -98,13 +108,20 @@ export class BookingService {
     const endUtc = endLocal.toUTC();
     const startUtcMinusBuffer = startLocal.minus({ minutes: bookingConfig.bufferMinutes }).toUTC();
 
+    // INSTANT skips the approval step entirely: the slot is taken the moment the
+    // client books it. APPROVAL_REQUIRED is the default and the previous behaviour.
+    const initialStatus =
+      business.bookingMode === BookingMode.INSTANT
+        ? BookingStatus.CONFIRMED
+        : BookingStatus.PENDING;
+
     const booking = await this.prisma.$transaction(async (tx) => {
       const conflicts = await tx.$queryRawUnsafe<{ id: string }[]>(
         `
         SELECT id
         FROM bookings
         WHERE "businessId" = $1
-          AND status = 'CONFIRMED'
+          AND status IN (${BOOKING_OCCUPYING_STATUSES_SQL})
           AND "startAt" < $2
           AND "endAt" > $3
         FOR UPDATE
@@ -124,7 +141,7 @@ export class BookingService {
           userId: user.id,
           startAt: startUtc.toJSDate(),
           endAt: endUtc.toJSDate(),
-          status: BookingStatus.PENDING,
+          status: initialStatus,
         },
       });
 
@@ -151,6 +168,20 @@ export class BookingService {
       });
     } catch (error) {
       this.logger.error('Failed to enqueue BOOKING_CREATED notification', error);
+    }
+
+    // In instant mode nobody calls updateStatusByOwner, so the client would never
+    // learn the booking went through unless we confirm it here.
+    if (initialStatus === BookingStatus.CONFIRMED) {
+      try {
+        await this.notificationsService.sendToUser({
+          userId: booking.userId,
+          type: NotificationType.BOOKING_CONFIRMED,
+          data: { bookingId: booking.id },
+        });
+      } catch (error) {
+        this.logger.error('Failed to enqueue BOOKING_CONFIRMED notification', error);
+      }
     }
 
     try {
@@ -296,14 +327,33 @@ export class BookingService {
       throw new BadRequestException('Cannot complete booking without confirmation');
     }
 
+    if (
+      booking.status === BookingStatus.RESCHEDULE_PROPOSED &&
+      dto.status === BookingStatus.COMPLETED
+    ) {
+      throw new BadRequestException('Cannot complete booking without confirmation');
+    }
+
     if (booking.status === BookingStatus.CONFIRMED && dto.status === BookingStatus.PENDING) {
       throw new BadRequestException('Cannot revert booking status');
     }
 
+    // Confirming out of RESCHEDULE_PROPOSED means the owner settled for the original
+    // time after all, so the pending proposal has to go with it.
+    const clearProposal =
+      booking.status === BookingStatus.RESCHEDULE_PROPOSED
+        ? {
+            proposedStartAt: null,
+            proposedEndAt: null,
+            proposedAt: null,
+            proposedByUserId: null,
+          }
+        : {};
+
     // Optimistic lock: update only if status hasn't changed since read
     const { count } = await this.prisma.booking.updateMany({
       where: { id: bookingId, status: booking.status },
-      data: { status: dto.status },
+      data: { status: dto.status, ...clearProposal },
     });
 
     if (count === 0) {
@@ -356,6 +406,362 @@ export class BookingService {
       totalDurationMinutes,
       serviceIds: booking.services.map((s) => s.serviceId),
       createdAt: updated.createdAt.toISOString(),
+    };
+  }
+
+  /**
+   * Business owner offers the customer another time instead of cancelling the booking.
+   *
+   * The original startAt / endAt stay untouched on purpose: they are what a declined
+   * proposal falls back to. Only one proposal is alive at a time - calling this again
+   * overwrites the previous one.
+   */
+  async proposeNewTime(
+    ownerUserId: string,
+    bookingId: string,
+    dto: ProposeTimeDto,
+  ): Promise<BookingResponseDto> {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: {
+        business: { include: { businessHours: true } },
+        services: true,
+      },
+    });
+
+    if (!booking) {
+      throw new NotFoundException('Booking not found');
+    }
+
+    if (booking.business.ownerUserId !== ownerUserId) {
+      throw new ForbiddenException('You do not own this business');
+    }
+
+    if (booking.status !== BookingStatus.PENDING) {
+      throw new BadRequestException('Another time can be proposed only for a pending booking');
+    }
+
+    // The service composition is frozen in BookingService rows, so the duration is fixed:
+    // the owner may only move the booking, not resize it.
+    const totalDurationMinutes = booking.services.reduce((sum, s) => sum + s.duration, 0);
+
+    const timeZone = booking.business.timeZone;
+    const startLocal = parseLocalDateTime(dto.startAt, timeZone);
+    const endLocal = startLocal.plus({ minutes: totalDurationMinutes });
+
+    const weekday = startLocal.weekday - 1;
+    const businessHour = booking.business.businessHours.find((h) => h.weekday === weekday);
+
+    if (!businessHour) {
+      throw new BadRequestException('Business is closed on this day');
+    }
+
+    const interval = getBusinessWorkInterval(startLocal, businessHour);
+    assertInsideWorkInterval(startLocal, endLocal, interval);
+
+    const nowLocal = DateTime.now().setZone(timeZone);
+    if (startLocal <= nowLocal.plus({ minutes: bookingConfig.bufferMinutes })) {
+      throw new BadRequestException('Selected time is in the past');
+    }
+
+    const proposedStartUtc = startLocal.toUTC();
+    const proposedEndUtc = endLocal.toUTC();
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await this.assertSlotIsFree(tx, {
+        businessId: booking.businessId,
+        startLocal,
+        endLocal,
+        excludeBookingId: booking.id,
+      });
+
+      // Optimistic lock: the customer may have cancelled between the read and here.
+      const { count } = await tx.booking.updateMany({
+        where: { id: booking.id, status: BookingStatus.PENDING },
+        data: {
+          status: BookingStatus.RESCHEDULE_PROPOSED,
+          proposedStartAt: proposedStartUtc.toJSDate(),
+          proposedEndAt: proposedEndUtc.toJSDate(),
+          proposedAt: new Date(),
+          proposedByUserId: ownerUserId,
+        },
+      });
+
+      if (count === 0) {
+        throw new ConflictException('Booking status has already changed');
+      }
+
+      return tx.booking.findUniqueOrThrow({ where: { id: booking.id } });
+    });
+
+    try {
+      await this.notificationsService.sendToUser({
+        userId: booking.userId,
+        type: NotificationType.BOOKING_RESCHEDULE_PROPOSED,
+        data: { bookingId: booking.id },
+      });
+    } catch (error) {
+      this.logger.error('Failed to enqueue BOOKING_RESCHEDULE_PROPOSED notification', error);
+    }
+
+    return this.toBookingResponse(updated, booking.services, timeZone);
+  }
+
+  /**
+   * Customer takes the proposed time: it becomes the real time and the booking is confirmed.
+   */
+  async acceptReschedule(userId: string, bookingId: string): Promise<BookingResponseDto> {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: { business: true, services: true },
+    });
+
+    if (!booking) {
+      throw new NotFoundException('Booking not found');
+    }
+
+    if (booking.userId !== userId) {
+      throw new ForbiddenException('This booking belongs to another user');
+    }
+
+    if (booking.status !== BookingStatus.RESCHEDULE_PROPOSED) {
+      throw new BadRequestException('There is no proposed time for this booking');
+    }
+
+    if (!booking.proposedStartAt || !booking.proposedEndAt) {
+      throw new BadRequestException('There is no proposed time for this booking');
+    }
+
+    const timeZone = booking.business.timeZone;
+    const startLocal = DateTime.fromJSDate(booking.proposedStartAt, { zone: 'utc' }).setZone(
+      timeZone,
+    );
+    const endLocal = DateTime.fromJSDate(booking.proposedEndAt, { zone: 'utc' }).setZone(timeZone);
+
+    const nowLocal = DateTime.now().setZone(timeZone);
+    if (startLocal <= nowLocal.plus({ minutes: bookingConfig.bufferMinutes })) {
+      // The proposal sat unanswered until its own slot went by.
+      await this.clearStaleProposal(booking.id);
+      throw new BadRequestException(
+        'The proposed time has already passed. The booking is back to pending, ' +
+          'ask the business for another time',
+      );
+    }
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      // Re-check: the slot was never reserved by the proposal itself, so somebody
+      // else could have taken it between the proposal and this call.
+      const taken = await this.findSlotConflicts(tx, {
+        businessId: booking.businessId,
+        startLocal,
+        endLocal,
+        excludeBookingId: booking.id,
+      });
+
+      if (taken.length > 0) {
+        return { conflict: true as const };
+      }
+
+      const { count } = await tx.booking.updateMany({
+        where: { id: booking.id, status: BookingStatus.RESCHEDULE_PROPOSED },
+        data: {
+          status: BookingStatus.CONFIRMED,
+          startAt: booking.proposedStartAt!,
+          endAt: booking.proposedEndAt!,
+          proposedStartAt: null,
+          proposedEndAt: null,
+          proposedAt: null,
+          proposedByUserId: null,
+        },
+      });
+
+      if (count === 0) {
+        throw new ConflictException('Booking status has already changed');
+      }
+
+      return {
+        conflict: false as const,
+        booking: await tx.booking.findUniqueOrThrow({ where: { id: booking.id } }),
+      };
+    });
+
+    if (result.conflict) {
+      // Drop the dead proposal outside the transaction so the booking survives as PENDING
+      // and the business can propose something else.
+      await this.clearStaleProposal(booking.id);
+      throw new ConflictException(
+        'The proposed time has just been taken by someone else. The booking is back to ' +
+          'pending, ask the business for another time',
+      );
+    }
+
+    const updated = result.booking;
+
+    // Reminders were queued against the ORIGINAL start when the booking was created,
+    // so they have to be dropped and re-queued against the new one.
+    try {
+      await this.notificationsService.cancelBookingReminders(updated.id);
+      await this.notificationsService.scheduleBookingReminders({
+        id: updated.id,
+        userId: updated.userId,
+        startAt: updated.startAt,
+      });
+    } catch (error) {
+      this.logger.error('Failed to move booking reminders to the new time', error);
+    }
+
+    try {
+      await this.notificationsService.sendToUser({
+        userId: booking.business.ownerUserId,
+        type: NotificationType.BOOKING_RESCHEDULE_ACCEPTED,
+        data: { bookingId: booking.id },
+      });
+    } catch (error) {
+      this.logger.error('Failed to enqueue BOOKING_RESCHEDULE_ACCEPTED notification', error);
+    }
+
+    return this.toBookingResponse(updated, booking.services, timeZone);
+  }
+
+  /**
+   * Customer turns the proposed time down. The booking is NOT cancelled: it goes back to
+   * PENDING with its original time, so the business can propose again or confirm the original.
+   */
+  async declineReschedule(userId: string, bookingId: string): Promise<BookingResponseDto> {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: { business: true, services: true },
+    });
+
+    if (!booking) {
+      throw new NotFoundException('Booking not found');
+    }
+
+    if (booking.userId !== userId) {
+      throw new ForbiddenException('This booking belongs to another user');
+    }
+
+    if (booking.status !== BookingStatus.RESCHEDULE_PROPOSED) {
+      throw new BadRequestException('There is no proposed time for this booking');
+    }
+
+    const { count } = await this.prisma.booking.updateMany({
+      where: { id: booking.id, status: BookingStatus.RESCHEDULE_PROPOSED },
+      data: {
+        status: BookingStatus.PENDING,
+        proposedStartAt: null,
+        proposedEndAt: null,
+        proposedAt: null,
+        proposedByUserId: null,
+      },
+    });
+
+    if (count === 0) {
+      throw new ConflictException('Booking status has already changed');
+    }
+
+    // Reminders are deliberately left alone: startAt / endAt never moved, so the ones
+    // queued at creation time are still the right ones.
+    const updated = await this.prisma.booking.findUniqueOrThrow({ where: { id: booking.id } });
+
+    try {
+      await this.notificationsService.sendToUser({
+        userId: booking.business.ownerUserId,
+        type: NotificationType.BOOKING_RESCHEDULE_DECLINED,
+        data: { bookingId: booking.id },
+      });
+    } catch (error) {
+      this.logger.error('Failed to enqueue BOOKING_RESCHEDULE_DECLINED notification', error);
+    }
+
+    return this.toBookingResponse(updated, booking.services, booking.business.timeZone);
+  }
+
+  /**
+   * Locks every booking overlapping [start - buffer, end) and returns them. Must be called
+   * inside a transaction - the FOR UPDATE lock is what keeps two callers off one slot.
+   */
+  private async findSlotConflicts(
+    tx: Prisma.TransactionClient,
+    params: {
+      businessId: string;
+      startLocal: DateTime;
+      endLocal: DateTime;
+      excludeBookingId: string;
+    },
+  ): Promise<{ id: string }[]> {
+    const { businessId, startLocal, endLocal, excludeBookingId } = params;
+    const startUtcMinusBuffer = startLocal.minus({ minutes: bookingConfig.bufferMinutes }).toUTC();
+
+    return tx.$queryRawUnsafe<{ id: string }[]>(
+      `
+      SELECT id
+      FROM bookings
+      WHERE "businessId" = $1
+        AND status IN (${BOOKING_OCCUPYING_STATUSES_SQL})
+        AND "startAt" < $2
+        AND "endAt" > $3
+        AND id <> $4
+      FOR UPDATE
+      `,
+      businessId,
+      endLocal.toUTC().toJSDate(),
+      startUtcMinusBuffer.toJSDate(),
+      excludeBookingId,
+    );
+  }
+
+  private async assertSlotIsFree(
+    tx: Prisma.TransactionClient,
+    params: {
+      businessId: string;
+      startLocal: DateTime;
+      endLocal: DateTime;
+      excludeBookingId: string;
+    },
+  ): Promise<void> {
+    const conflicts = await this.findSlotConflicts(tx, params);
+
+    if (conflicts.length > 0) {
+      throw new BadRequestException('Time slot is no longer available');
+    }
+  }
+
+  /** Drops a proposal that can no longer be accepted and leaves the booking alive as PENDING. */
+  private async clearStaleProposal(bookingId: string): Promise<void> {
+    await this.prisma.booking.updateMany({
+      where: { id: bookingId, status: BookingStatus.RESCHEDULE_PROPOSED },
+      data: {
+        status: BookingStatus.PENDING,
+        proposedStartAt: null,
+        proposedEndAt: null,
+        proposedAt: null,
+        proposedByUserId: null,
+      },
+    });
+  }
+
+  private toBookingResponse(
+    booking: Booking,
+    services: { serviceId: string; duration: number }[],
+    timeZone: string,
+  ): BookingResponseDto {
+    return {
+      id: booking.id,
+      businessId: booking.businessId,
+      userId: booking.userId,
+      status: booking.status,
+      startAt: formatToBusinessLocal(booking.startAt, timeZone),
+      endAt: formatToBusinessLocal(booking.endAt, timeZone),
+      totalDurationMinutes: services.reduce((sum, s) => sum + s.duration, 0),
+      serviceIds: services.map((s) => s.serviceId),
+      createdAt: booking.createdAt.toISOString(),
+      proposedStartAt: booking.proposedStartAt
+        ? formatToBusinessLocal(booking.proposedStartAt, timeZone)
+        : null,
+      proposedEndAt: booking.proposedEndAt
+        ? formatToBusinessLocal(booking.proposedEndAt, timeZone)
+        : null,
     };
   }
 
@@ -420,7 +826,7 @@ export class BookingService {
         },
         services: {
           select: {
-            id: true,
+            serviceId: true,
             name: true,
             price: true,
             duration: true,
@@ -451,9 +857,17 @@ export class BookingService {
         status: b.status,
         startAt: formatToBusinessLocal(b.startAt, business.timeZone),
         endAt: formatToBusinessLocal(b.endAt, business.timeZone),
+        proposedStartAt: b.proposedStartAt
+          ? formatToBusinessLocal(b.proposedStartAt, business.timeZone)
+          : null,
+        proposedEndAt: b.proposedEndAt
+          ? formatToBusinessLocal(b.proposedEndAt, business.timeZone)
+          : null,
         createdAt: b.createdAt.toISOString(),
         services: b.services.map((s) => ({
-          id: s.id,
+          // The business service id, not the booking_services row id: clients feed this
+          // back into /availability when rescheduling.
+          id: s.serviceId,
           name: s.name,
           price: s.price,
           duration: s.duration,
@@ -512,7 +926,7 @@ export class BookingService {
         },
         services: {
           select: {
-            id: true,
+            serviceId: true,
             name: true,
             price: true,
             duration: true,
@@ -531,7 +945,9 @@ export class BookingService {
     return {
       data: data.map((b) => {
         const services = b.services.map((s) => ({
-          id: s.id,
+          // The business service id, not the booking_services row id: clients feed this
+          // back into /availability when rescheduling.
+          id: s.serviceId,
           name: s.name,
           price: s.price,
           duration: s.duration,
@@ -553,6 +969,12 @@ export class BookingService {
           status: b.status,
           startAt: formatToBusinessLocal(b.startAt, b.business.timeZone),
           endAt: formatToBusinessLocal(b.endAt, b.business.timeZone),
+          proposedStartAt: b.proposedStartAt
+            ? formatToBusinessLocal(b.proposedStartAt, b.business.timeZone)
+            : null,
+          proposedEndAt: b.proposedEndAt
+            ? formatToBusinessLocal(b.proposedEndAt, b.business.timeZone)
+            : null,
           createdAt: b.createdAt.toISOString(),
           hasReview: Boolean(b.review),
           services,

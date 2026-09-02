@@ -1,10 +1,12 @@
 // src/modules/business/dto/update-business-profile.dto.ts
 
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { BookingMode } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
   IsArray,
   IsBoolean,
+  IsEnum,
   IsOptional,
   IsString,
   IsInt,
@@ -48,6 +50,15 @@ export class UpdateBusinessProfileDto {
   @IsInt()
   @Min(0)
   price?: number | null;
+
+  @ApiPropertyOptional({
+    enum: BookingMode,
+    description:
+      'INSTANT — bookings are confirmed automatically. APPROVAL_REQUIRED — you confirm each booking. Only affects new bookings; pending ones still need manual approval.',
+  })
+  @IsOptional()
+  @IsEnum(BookingMode)
+  bookingMode?: BookingMode;
 
   @ApiPropertyOptional({ type: [UpdateBusinessHoursDto] })
   @IsOptional()

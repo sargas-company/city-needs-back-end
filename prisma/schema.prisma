@@ -46,6 +46,7 @@ model User {
   chats                       Chat[]
   needs                       Need[]
   uploadedFiles               File[]                     @relation("FileUploadedBy")
+  proposedBookings            Booking[]                  @relation("BookingProposedBy")
 
   @@index([lastActiveAt])
   @@map("users")
@@ -93,6 +94,7 @@ model Business {
   categoryId                  String
   verificationGraceDeadlineAt DateTime?
   timeZone                    String                     @default("America/Regina")
+  bookingMode                 BookingMode                @default(APPROVAL_REQUIRED)
   createdAt                   DateTime                   @default(now())
   updatedAt                   DateTime                   @updatedAt
   analyticsEvents             AnalyticsEvent[]
@@ -182,26 +184,32 @@ model BusinessHour {
 }
 
 model Booking {
-  id           String           @id @default(uuid())
-  businessId   String
-  userId       String
-  startAt      DateTime
-  endAt        DateTime
-  status       BookingStatus    @default(PENDING)
-  cancelledAt  DateTime?
-  cancelledBy  UserRole?
-  cancelReason String?
-  createdAt    DateTime         @default(now())
-  updatedAt    DateTime         @updatedAt
-  services     BookingService[]
-  business     Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  review       Review?
+  id               String           @id @default(uuid())
+  businessId       String
+  userId           String
+  startAt          DateTime
+  endAt            DateTime
+  status           BookingStatus    @default(PENDING)
+  proposedStartAt  DateTime?
+  proposedEndAt    DateTime?
+  proposedAt       DateTime?
+  proposedByUserId String?
+  cancelledAt      DateTime?
+  cancelledBy      UserRole?
+  cancelReason     String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  services         BookingService[]
+  business         Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  proposedByUser   User?            @relation("BookingProposedBy", fields: [proposedByUserId], references: [id], onDelete: SetNull)
+  review           Review?
 
   @@index([businessId, startAt, endAt])
   @@index([userId])
   @@index([status])
   @@index([businessId, status, createdAt])
+  @@index([proposedByUserId])
   @@map("bookings")
 }
 
@@ -782,9 +790,15 @@ enum VideoProcessingStatus {
 
 enum BookingStatus {
   PENDING
+  RESCHEDULE_PROPOSED
   CONFIRMED
   COMPLETED
   CANCELLED
+}
+
+enum BookingMode {
+  INSTANT
+  APPROVAL_REQUIRED
 }
 
 enum FileType {
@@ -875,6 +889,9 @@ enum NotificationType {
   BOOKING_CONFIRMED
   BOOKING_CANCELLED
   BOOKING_REMINDER
+  BOOKING_RESCHEDULE_PROPOSED
+  BOOKING_RESCHEDULE_ACCEPTED
+  BOOKING_RESCHEDULE_DECLINED
   REEL_FROM_SAVED_BUSINESS
   GAMIFICATION_LEVEL_UP
   NEED_CREATED_NEARBY

@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import { bookingConfig } from 'src/common/config/booking.config';
+import { BOOKING_OCCUPYING_STATUSES_SQL, bookingConfig } from 'src/common/config/booking.config';
 
 import { NormalizedBusinessesQuery } from '../../query/normalize-businesses-query';
 
@@ -12,6 +12,8 @@ import { NormalizedBusinessesQuery } from '../../query/normalize-businesses-quer
  * - priceMin / priceMax are OPTIONAL
  * - availability is always calculated for the SAME service
  * - ALL calculations are done in BUSINESS timezone
+ * - a slot is busy for CONFIRMED, PENDING and RESCHEDULE_PROPOSED bookings: an unapproved
+ *   request holds the slot, so search must not advertise it as free
  */
 export function buildAvailabilitySql(
   query: NormalizedBusinessesQuery,
@@ -116,7 +118,7 @@ function availabilityAtSpecificTime(
               SELECT 1
               FROM bookings b
               WHERE b."businessId" = ${Prisma.raw(businessAlias)}.id
-                AND b.status = 'CONFIRMED'
+                AND b.status IN (${Prisma.raw(BOOKING_OCCUPYING_STATUSES_SQL)})
                 AND b."startAt" < wh.work_end
                 AND b."endAt"   > wh.work_start
             )
@@ -131,7 +133,7 @@ function availabilityAtSpecificTime(
               SELECT 1
               FROM bookings b
               WHERE b."businessId" = ${Prisma.raw(businessAlias)}.id
-                AND b.status = 'CONFIRMED'
+                AND b.status IN (${Prisma.raw(BOOKING_OCCUPYING_STATUSES_SQL)})
                 AND b."startAt" < wh.work_end
                 AND b."endAt"   > wh.work_start
             )
@@ -146,7 +148,7 @@ function availabilityAtSpecificTime(
           SELECT 1
           FROM bookings book
           WHERE book."businessId" = ${Prisma.raw(businessAlias)}.id
-            AND book.status = 'CONFIRMED'
+            AND book.status IN (${Prisma.raw(BOOKING_OCCUPYING_STATUSES_SQL)})
             AND book."startAt" < (
               s0.start_at
               + (s.duration + ${bufferMinutes}) * INTERVAL '1 minute'
@@ -222,7 +224,7 @@ function availabilityAtAnyTime(
         FROM bookings book
         JOIN work_hours wh ON true
         WHERE book."businessId" = ${Prisma.raw(businessAlias)}.id
-          AND book.status = 'CONFIRMED'
+          AND book.status IN (${Prisma.raw(BOOKING_OCCUPYING_STATUSES_SQL)})
           AND book."startAt" < wh.work_end
           AND book."endAt"   > wh.work_start
       ),
