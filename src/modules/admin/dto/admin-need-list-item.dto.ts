@@ -1,5 +1,5 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { NeedNoMatchReason, NeedStatus, NeedUrgency } from '@prisma/client';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { NeedNoMatchReason, NeedOutcomeStatus, NeedStatus, NeedUrgency } from '@prisma/client';
 
 export class AdminNeedCategoryDto {
   @ApiProperty()
@@ -29,6 +29,35 @@ export class AdminNeedUserDto {
 
   @ApiProperty({ type: AdminNeedUserAddressDto, nullable: true })
   address!: AdminNeedUserAddressDto | null;
+}
+
+export class AdminNeedFeedbackDto {
+  @ApiProperty()
+  id!: string;
+
+  @ApiProperty()
+  wasContacted!: boolean;
+
+  @ApiProperty()
+  hiredBusiness!: boolean;
+
+  @ApiPropertyOptional({ nullable: true })
+  hiredBusinessId!: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  hiredBusinessName!: string | null;
+
+  @ApiProperty()
+  stillNeedHelp!: boolean;
+
+  @ApiPropertyOptional({ nullable: true })
+  comments!: string | null;
+
+  @ApiProperty({ enum: NeedOutcomeStatus })
+  outcomeStatus!: NeedOutcomeStatus;
+
+  @ApiProperty()
+  createdAt!: string;
 }
 
 export class AdminNeedListItemDto {
@@ -84,6 +113,12 @@ export class AdminNeedListItemDto {
     description: 'When the matching pass ran. `null` if it has not run.',
   })
   matchedAt!: string | null;
+
+  @ApiProperty({ enum: NeedOutcomeStatus })
+  outcomeStatus!: NeedOutcomeStatus;
+
+  @ApiPropertyOptional({ type: AdminNeedFeedbackDto, nullable: true })
+  feedback!: AdminNeedFeedbackDto | null;
 
   @ApiProperty({ type: AdminNeedCategoryDto })
   category!: AdminNeedCategoryDto;

@@ -1,5 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import {
+  BookingMode,
   BusinessStatus,
   BusinessVideoVerificationStatus,
   FileType,
@@ -165,6 +166,13 @@ export class BusinessDto {
 
   @ApiProperty()
   serviceInStudio!: boolean;
+
+  @ApiProperty({
+    enum: BookingMode,
+    description:
+      'INSTANT — bookings are confirmed automatically. APPROVAL_REQUIRED — the owner confirms each booking.',
+  })
+  bookingMode!: BookingMode;
 }
 
 export class BusinessVerificationGateDto {

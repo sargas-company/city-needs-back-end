@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { BookingMode } from '@prisma/client';
 
 export class BusinessPublicAddressDto {
   @ApiProperty()
@@ -132,6 +133,13 @@ export class BusinessPublicResponseDto {
 
   @ApiProperty()
   status!: string;
+
+  @ApiProperty({
+    enum: BookingMode,
+    description:
+      'INSTANT — the booking is confirmed on creation. APPROVAL_REQUIRED — the business confirms it first.',
+  })
+  bookingMode!: BookingMode;
 
   @ApiProperty({ description: 'True when the business has an approved verification.' })
   isVerified!: boolean;

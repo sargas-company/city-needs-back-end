@@ -46,7 +46,9 @@ model User {
   chats                       Chat[]
   needs                       Need[]
   adminNeedAuditLogs          NeedAuditLog[]             @relation("AdminNeedAuditLogs")
+  needFeedbacks               NeedFeedback[]
   uploadedFiles               File[]                     @relation("FileUploadedBy")
+  proposedBookings            Booking[]                  @relation("BookingProposedBy")
 
   @@index([lastActiveAt])
   @@map("users")
@@ -94,6 +96,7 @@ model Business {
   categoryId                  String
   verificationGraceDeadlineAt DateTime?
   timeZone                    String                     @default("America/Regina")
+  bookingMode                 BookingMode                @default(APPROVAL_REQUIRED)
   createdAt                   DateTime                   @default(now())
   updatedAt                   DateTime                   @updatedAt
   analyticsEvents             AnalyticsEvent[]
@@ -120,6 +123,7 @@ model Business {
   chats                       Chat[]
   offers                      Offer[]                    @relation("BusinessOffers")
   needViews                   NeedView[]
+  needFeedbacks               NeedFeedback[]             @relation("HiredBusinessFeedbacks")
   needNotificationDeliveries  NeedNotificationDelivery[]
 
   @@index([categoryId])
@@ -183,26 +187,32 @@ model BusinessHour {
 }
 
 model Booking {
-  id           String           @id @default(uuid())
-  businessId   String
-  userId       String
-  startAt      DateTime
-  endAt        DateTime
-  status       BookingStatus    @default(PENDING)
-  cancelledAt  DateTime?
-  cancelledBy  UserRole?
-  cancelReason String?
-  createdAt    DateTime         @default(now())
-  updatedAt    DateTime         @updatedAt
-  services     BookingService[]
-  business     Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  review       Review?
+  id               String           @id @default(uuid())
+  businessId       String
+  userId           String
+  startAt          DateTime
+  endAt            DateTime
+  status           BookingStatus    @default(PENDING)
+  proposedStartAt  DateTime?
+  proposedEndAt    DateTime?
+  proposedAt       DateTime?
+  proposedByUserId String?
+  cancelledAt      DateTime?
+  cancelledBy      UserRole?
+  cancelReason     String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  services         BookingService[]
+  business         Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  proposedByUser   User?            @relation("BookingProposedBy", fields: [proposedByUserId], references: [id], onDelete: SetNull)
+  review           Review?
 
   @@index([businessId, startAt, endAt])
   @@index([userId])
   @@index([status])
   @@index([businessId, status, createdAt])
+  @@index([proposedByUserId])
   @@map("bookings")
 }
 
@@ -783,9 +793,15 @@ enum VideoProcessingStatus {
 
 enum BookingStatus {
   PENDING
+  RESCHEDULE_PROPOSED
   CONFIRMED
   COMPLETED
   CANCELLED
+}
+
+enum BookingMode {
+  INSTANT
+  APPROVAL_REQUIRED
 }
 
 enum FileType {
@@ -876,9 +892,13 @@ enum NotificationType {
   BOOKING_CONFIRMED
   BOOKING_CANCELLED
   BOOKING_REMINDER
+  BOOKING_RESCHEDULE_PROPOSED
+  BOOKING_RESCHEDULE_ACCEPTED
+  BOOKING_RESCHEDULE_DECLINED
   REEL_FROM_SAVED_BUSINESS
   GAMIFICATION_LEVEL_UP
   NEED_CREATED_NEARBY
+  NEED_FEEDBACK_REQUEST
   OFFER_CREATED
   OFFER_ACCEPTED
   CHAT_MESSAGE
@@ -1234,6 +1254,14 @@ enum NeedNoMatchReason {
   NO_LOCATION
 }
 
+enum NeedOutcomeStatus {
+  PENDING
+  SOLVED
+  MATCHED_ONLY
+  UNSOLVED
+  NO_MATCH
+}
+
 enum OfferStatus {
   ACTIVE
   ACCEPTED
@@ -1260,6 +1288,7 @@ model Need {
   offers                 Offer[]                    @relation("NeedOffers")
   selectedOffer          Offer?                     @relation("SelectedOffer", fields: [selectedOfferId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   views                  NeedView[]
+  feedback               NeedFeedback?
   notificationDeliveries NeedNotificationDelivery[]
   auditLogs              NeedAuditLog[]
 
@@ -1267,6 +1296,7 @@ model Need {
   noMatchReason        NeedNoMatchReason?
   matchRadiusKm        Float?
   matchedAt            DateTime?
+  feedbackPromptSentAt DateTime?
   inProgressAt         DateTime?
 
   createdAt DateTime @default(now())
@@ -1350,6 +1380,29 @@ model NeedView {
   @@unique([needId, businessId])
   @@index([businessId])
   @@map("need_views")
+}
+
+model NeedFeedback {
+  id              String            @id @default(uuid())
+  needId          String            @unique
+  userId          String
+  wasContacted    Boolean
+  hiredBusiness   Boolean
+  hiredBusinessId String?
+  stillNeedHelp   Boolean
+  comments        String?
+  outcomeStatus   NeedOutcomeStatus @default(PENDING)
+
+  need             Need      @relation(fields: [needId], references: [id], onDelete: Cascade)
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hiredBusinessRel Business? @relation("HiredBusinessFeedbacks", fields: [hiredBusinessId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@index([outcomeStatus])
+  @@map("need_feedbacks")
 }
 
 /// Ladder of statuses for one (need, business) notification attempt.

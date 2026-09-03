@@ -1,8 +1,10 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { NeedOutcomeStatus } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
   IsDateString,
+  IsEnum,
   IsInt,
   IsOptional,
   IsString,
@@ -30,6 +32,14 @@ export class GetAdminNeedsQueryDto {
   @Transform(({ value }) => toBoolean(value))
   @IsBoolean()
   unmatchedOnly?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Filter by outcome status',
+    enum: NeedOutcomeStatus,
+  })
+  @IsOptional()
+  @IsEnum(NeedOutcomeStatus)
+  outcomeStatus?: NeedOutcomeStatus;
 
   @ApiPropertyOptional({ description: 'Filter by category ID' })
   @IsOptional()

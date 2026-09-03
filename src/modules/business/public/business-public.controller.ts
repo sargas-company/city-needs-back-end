@@ -12,16 +12,12 @@ import {
 import { GetBusinessesQueryDto } from './dto/get-businesses-query.dto';
 import { GoogleBusinessDetailsDto } from './dto/google-business-details.dto';
 import { OptionalAuthGuard } from '../../../common/guards/optional-auth.guard';
-import { GooglePlacesService } from '../../google-places/google-places.service';
 
 @ApiTags('Businesses')
 @UseGuards(OptionalAuthGuard)
 @Controller('businesses')
 export class BusinessPublicController {
-  constructor(
-    private readonly businessPublicService: BusinessPublicService,
-    private readonly googlePlacesService: GooglePlacesService,
-  ) {}
+  constructor(private readonly businessPublicService: BusinessPublicService) {}
   @Get()
   @BusinessPublicGetBusinessesSwagger()
   async getBusinesses(@Query() query: GetBusinessesQueryDto, @CurrentUser() user?: User) {
@@ -32,7 +28,7 @@ export class BusinessPublicController {
   @Get('/place-details')
   @BusinessPublicGetGoogleBusinessDetailsSwagger()
   async getGoogleBusinessDetails(@Query() query: GoogleBusinessDetailsDto) {
-    const result = await this.googlePlacesService.placeDetails(query.placeId, 'manual');
+    const result = await this.businessPublicService.getGoogleBusinessDetails(query.placeId);
     return successResponse(result);
   }
 }

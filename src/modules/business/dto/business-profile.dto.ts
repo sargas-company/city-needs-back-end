@@ -1,5 +1,6 @@
 // src/modules/business/dto/business-profile.dto.ts
 import { ApiProperty } from '@nestjs/swagger';
+import { BookingMode } from '@prisma/client';
 
 export class BusinessProfileDto {
   @ApiProperty()
@@ -22,4 +23,11 @@ export class BusinessProfileDto {
 
   @ApiProperty()
   serviceInStudio!: boolean;
+
+  @ApiProperty({
+    enum: BookingMode,
+    description:
+      'INSTANT — bookings are confirmed automatically. APPROVAL_REQUIRED — the owner confirms each booking.',
+  })
+  bookingMode!: BookingMode;
 }

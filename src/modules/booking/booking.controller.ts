@@ -12,6 +12,7 @@ import { BookingResponseDto } from './dto/booking-response.dto';
 import { CancelBookingDto } from './dto/cancel-booking.dto';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import { GetMyBookingsQueryDto } from './dto/get-my-bookings-query.dto';
+import { ProposeTimeDto } from './dto/propose-time.dto';
 import { UpdateBookingStatusDto } from './dto/update-booking-status.dto';
 
 @ApiTags('Booking')
@@ -80,6 +81,79 @@ export class BookingController {
     @Body() dto: UpdateBookingStatusDto,
   ) {
     const booking = await this.bookingService.updateStatusByOwner(user.id, bookingId, dto);
+
+    return successResponse({ data: booking });
+  }
+
+  @Post(':id/propose-time')
+  @ApiOperation({
+    summary: 'Propose another time for a booking (business owner)',
+    description:
+      'Moves a PENDING booking to RESCHEDULE_PROPOSED. The original startAt / endAt are kept ' +
+      'untouched so a declined proposal has something to fall back to. Calling it again ' +
+      'overwrites the previous proposal.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'Booking ID',
+    example: '6f559fed-0f11-4cf5-9831-4da96e0299ef',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'New time proposed',
+    type: BookingResponseDto,
+  })
+  async proposeTime(
+    @CurrentUser() user: User,
+    @Param('id') bookingId: string,
+    @Body() dto: ProposeTimeDto,
+  ) {
+    const booking = await this.bookingService.proposeNewTime(user.id, bookingId, dto);
+
+    return successResponse({ data: booking });
+  }
+
+  @Post(':id/reschedule/accept')
+  @ApiOperation({
+    summary: 'Accept the proposed time (booking author)',
+    description:
+      'Moves the booking to CONFIRMED with startAt / endAt replaced by the proposed slot.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'Booking ID',
+    example: '6f559fed-0f11-4cf5-9831-4da96e0299ef',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Proposed time accepted',
+    type: BookingResponseDto,
+  })
+  async acceptReschedule(@CurrentUser() user: User, @Param('id') bookingId: string) {
+    const booking = await this.bookingService.acceptReschedule(user.id, bookingId);
+
+    return successResponse({ data: booking });
+  }
+
+  @Post(':id/reschedule/decline')
+  @ApiOperation({
+    summary: 'Decline the proposed time (booking author)',
+    description:
+      'Returns the booking to PENDING with its original time. The booking is NOT cancelled: ' +
+      'the business can propose another time or confirm the original one.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'Booking ID',
+    example: '6f559fed-0f11-4cf5-9831-4da96e0299ef',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Proposed time declined, booking is back to PENDING',
+    type: BookingResponseDto,
+  })
+  async declineReschedule(@CurrentUser() user: User, @Param('id') bookingId: string) {
+    const booking = await this.bookingService.declineReschedule(user.id, bookingId);
 
     return successResponse({ data: booking });
   }

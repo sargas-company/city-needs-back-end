@@ -1,5 +1,5 @@
 // src/modules/booking/dto/booking-response.dto.ts
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { BookingStatus } from '@prisma/client';
 
 export class BookingResponseDto {
@@ -49,4 +49,20 @@ export class BookingResponseDto {
     example: '2026-01-05T10:12:33.123Z',
   })
   createdAt!: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Start of the time the business proposed instead of startAt, in business local time. ' +
+      'Set only while the booking is RESCHEDULE_PROPOSED.',
+    example: '2026-01-13T16:30',
+    nullable: true,
+  })
+  proposedStartAt?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'End of the proposed time, in business local time.',
+    example: '2026-01-13T17:30',
+    nullable: true,
+  })
+  proposedEndAt?: string | null;
 }

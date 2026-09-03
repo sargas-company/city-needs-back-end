@@ -231,6 +231,10 @@ export function BusinessPublicGetGoogleBusinessDetailsSwagger() {
       summary: 'Google place details',
       description: `
 Returns Google Places details for a given placeId.
+
+The \`website\` field is omitted when the URL Google reports is verifiably dead
+(404/410, or the host does not resolve). Links that cannot be verified — timeouts,
+bot protection responding with 403/5xx — are returned as-is.
       `,
     }),
 

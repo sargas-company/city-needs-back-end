@@ -6,6 +6,7 @@ import {
   LaunchProgramStatus,
   BusinessVideoVerificationStatus,
   NeedAdminAction,
+  NeedOutcomeStatus,
   NeedNotificationStatus,
   NeedStatus,
   OfferStatus,
@@ -113,6 +114,19 @@ const ADMIN_NEED_LIST_SELECT = {
       email: true,
       phone: true,
       address: { select: { city: true } },
+    },
+  },
+  feedback: {
+    select: {
+      id: true,
+      wasContacted: true,
+      hiredBusiness: true,
+      hiredBusinessId: true,
+      stillNeedHelp: true,
+      comments: true,
+      outcomeStatus: true,
+      createdAt: true,
+      hiredBusinessRel: { select: { name: true } },
     },
   },
 } satisfies Prisma.NeedSelect;
@@ -508,6 +522,10 @@ export class AdminService {
     // Build WHERE clause
     const where: Prisma.NeedWhereInput = {
       ...(query.unmatchedOnly && { noMatchReason: { not: null } }),
+      ...(query.outcomeStatus &&
+        (query.outcomeStatus === NeedOutcomeStatus.PENDING
+          ? { feedback: null }
+          : { feedback: { outcomeStatus: query.outcomeStatus } })),
       ...(query.categoryId && { categoryId: query.categoryId }),
       // A need has coordinates but no city of its own — the author's address supplies it,
       // the same value the admin list renders in its Location column.
@@ -740,6 +758,7 @@ export class AdminService {
   private mapNeedListItem(
     need: Prisma.NeedGetPayload<{ select: typeof ADMIN_NEED_LIST_SELECT }>,
   ): AdminNeedListItemDto {
+    const outcomeStatus = need.feedback ? need.feedback.outcomeStatus : NeedOutcomeStatus.PENDING;
     return {
       id: need.id,
       description: need.description,
@@ -754,6 +773,20 @@ export class AdminService {
       noMatchReason: need.noMatchReason,
       matchRadiusKm: need.matchRadiusKm,
       matchedAt: need.matchedAt?.toISOString() ?? null,
+      outcomeStatus,
+      feedback: need.feedback
+        ? {
+            id: need.feedback.id,
+            wasContacted: need.feedback.wasContacted,
+            hiredBusiness: need.feedback.hiredBusiness,
+            hiredBusinessId: need.feedback.hiredBusinessId,
+            hiredBusinessName: need.feedback.hiredBusinessRel?.name ?? null,
+            stillNeedHelp: need.feedback.stillNeedHelp,
+            comments: need.feedback.comments,
+            outcomeStatus: need.feedback.outcomeStatus,
+            createdAt: need.feedback.createdAt.toISOString(),
+          }
+        : null,
       category: need.category,
       user: need.user,
     };
