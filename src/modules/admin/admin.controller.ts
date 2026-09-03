@@ -12,11 +12,17 @@ import {
   SwaggerAdminActivateBusiness,
   SwaggerAdminApproveBusinessVideo,
   SwaggerAdminApproveVerification,
+  SwaggerAdminArchiveNeed,
+  SwaggerAdminUnarchiveNeed,
+  SwaggerAdminCancelNeed,
+  SwaggerAdminCloseNeed,
+  SwaggerAdminCorrectNeedCategory,
   SwaggerAdminDeactivateBusiness,
   SwaggerAdminGetBusiness,
   SwaggerAdminGetBusinessActivity,
   SwaggerAdminGetBusinesses,
   SwaggerAdminGetNeed,
+  SwaggerAdminGetNeedAuditLog,
   SwaggerAdminGetNeedNotifications,
   SwaggerAdminGetNeeds,
   SwaggerAdminGetStatisticsSummary,
@@ -25,11 +31,18 @@ import {
   SwaggerAdminRejectVerification,
   SwaggerAdminRequestResubmission,
   SwaggerAdminRequestVideoResubmission,
+  SwaggerAdminRerunMatching,
+  SwaggerAdminResendNotifications,
 } from './admin.swagger';
 import { AdminBusinessVideoActionResponseDto } from './dto/admin-business-video-action-response.dto';
+import { AdminNeedActionResponseDto } from './dto/admin-need-action-response.dto';
+import { AdminNeedAuditLogResponseDto } from './dto/admin-need-audit-log.dto';
+import { AdminNeedWithReasonDto } from './dto/admin-need-with-reason.dto';
 import { AdminVerificationActionResponseDto } from './dto/admin-verification-action-response.dto';
+import { CorrectNeedCategoryDto } from './dto/correct-need-category.dto';
 import { GetAdminBusinessActivityQueryDto } from './dto/get-admin-business-activity-query.dto';
 import { GetAdminBusinessesQueryDto } from './dto/get-admin-businesses-query.dto';
+import { GetAdminNeedAuditLogQueryDto } from './dto/get-admin-need-audit-log-query.dto';
 import { GetAdminNeedNotificationsQueryDto } from './dto/get-admin-need-notifications-query.dto';
 import { GetAdminNeedsQueryDto } from './dto/get-admin-needs-query.dto';
 import { GetAdminVerificationsQueryDto } from './dto/get-admin-verifications-query.dto';
@@ -193,5 +206,88 @@ export class AdminController {
     );
 
     return successResponse<AdminBusinessVideoActionResponseDto>(result);
+  }
+
+  // =========================================================================
+  // Need Management Actions & Audit Log
+  // =========================================================================
+
+  @Post('needs/:id/correct-category')
+  @SwaggerAdminCorrectNeedCategory()
+  async correctNeedCategory(
+    @Param('id') id: string,
+    @Body() dto: CorrectNeedCategoryDto,
+    @CurrentUser() user: User,
+  ) {
+    const result = await this.adminService.adminCorrectNeedCategory(id, dto.categoryId, user.id);
+    return successResponse<AdminNeedActionResponseDto>(result);
+  }
+
+  @Post('needs/:id/rerun-matching')
+  @SwaggerAdminRerunMatching()
+  async rerunMatching(@Param('id') id: string, @CurrentUser() user: User) {
+    const result = await this.adminService.adminRerunMatching(id, user.id);
+    return successResponse<AdminNeedActionResponseDto>(result);
+  }
+
+  @Post('needs/:id/resend-notifications')
+  @SwaggerAdminResendNotifications()
+  async resendNotifications(@Param('id') id: string, @CurrentUser() user: User) {
+    const result = await this.adminService.adminResendNotifications(id, user.id);
+    return successResponse<AdminNeedActionResponseDto>(result);
+  }
+
+  @Post('needs/:id/close')
+  @SwaggerAdminCloseNeed()
+  async closeNeed(
+    @Param('id') id: string,
+    @Body() dto: AdminNeedWithReasonDto,
+    @CurrentUser() user: User,
+  ) {
+    const result = await this.adminService.adminCloseNeed(id, user.id, dto.reason);
+    return successResponse<AdminNeedActionResponseDto>(result);
+  }
+
+  @Post('needs/:id/cancel')
+  @SwaggerAdminCancelNeed()
+  async cancelNeed(
+    @Param('id') id: string,
+    @Body() dto: AdminNeedWithReasonDto,
+    @CurrentUser() user: User,
+  ) {
+    const result = await this.adminService.adminCancelNeed(id, user.id, dto.reason);
+    return successResponse<AdminNeedActionResponseDto>(result);
+  }
+
+  @Post('needs/:id/archive')
+  @SwaggerAdminArchiveNeed()
+  async archiveNeed(
+    @Param('id') id: string,
+    @Body() dto: AdminNeedWithReasonDto,
+    @CurrentUser() user: User,
+  ) {
+    const result = await this.adminService.adminArchiveNeed(id, user.id, dto.reason);
+    return successResponse<AdminNeedActionResponseDto>(result);
+  }
+
+  @Post('needs/:id/unarchive')
+  @SwaggerAdminUnarchiveNeed()
+  async unarchiveNeed(
+    @Param('id') id: string,
+    @Body() dto: AdminNeedWithReasonDto,
+    @CurrentUser() user: User,
+  ) {
+    const result = await this.adminService.adminUnarchiveNeed(id, user.id, dto.reason);
+    return successResponse<AdminNeedActionResponseDto>(result);
+  }
+
+  @Get('needs/:id/audit-log')
+  @SwaggerAdminGetNeedAuditLog()
+  async getNeedAuditLog(
+    @Param('id') id: string,
+    @Query() query: GetAdminNeedAuditLogQueryDto,
+  ) {
+    const result = await this.adminService.adminGetNeedAuditLog(id, query.limit, query.cursor);
+    return successResponse<AdminNeedAuditLogResponseDto>(result);
   }
 }

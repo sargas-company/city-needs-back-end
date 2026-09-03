@@ -5,6 +5,7 @@ import { BillingSubscriptionStatus, BusinessStatus, LaunchProgramStatus } from '
 import { DEFAULT_NEARBY_NEED_RADIUS_KM } from '../../src/common/config/nearby-needs.config';
 import { AdminService } from '../../src/modules/admin/admin.service';
 import { LaunchProgramService } from '../../src/modules/launch-program/launch-program.service';
+import { NotificationsService } from '../../src/modules/notifications/notifications.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
 
 // ---------------------------------------------------------------------------
@@ -85,6 +86,7 @@ describe('AdminService.getBusinessActivity', () => {
         AdminService,
         { provide: PrismaService, useValue: { $queryRaw: queryRaw } },
         { provide: LaunchProgramService, useValue: {} },
+        { provide: NotificationsService, useValue: { sendNeedMatchNotification: jest.fn() } },
       ],
     }).compile();
 

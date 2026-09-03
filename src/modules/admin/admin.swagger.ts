@@ -6,6 +6,8 @@ import { AdminBusinessActivityResponseDto } from './dto/admin-business-activity-
 import { AdminBusinessDetailDto } from './dto/admin-business-detail.dto';
 import { AdminBusinessVideoActionResponseDto } from './dto/admin-business-video-action-response.dto';
 import { AdminBusinessesResponseDto } from './dto/admin-businesses-response.dto';
+import { AdminNeedActionResponseDto } from './dto/admin-need-action-response.dto';
+import { AdminNeedAuditLogResponseDto } from './dto/admin-need-audit-log.dto';
 import { AdminNeedDetailDto } from './dto/admin-need-detail.dto';
 import { AdminNeedNotificationsResponseDto } from './dto/admin-need-notifications-response.dto';
 import { AdminNeedsResponseDto } from './dto/admin-needs-response.dto';
@@ -329,3 +331,123 @@ export function SwaggerAdminRequestVideoResubmission() {
     }),
   );
 }
+
+export function SwaggerAdminCorrectNeedCategory() {
+  return applyDecorators(
+    ApiTags('Admin'),
+    ApiBearerAuth(),
+    ApiOperation({ summary: 'Correct category of a need (admin only)' }),
+    ApiResponse({
+      status: 200,
+      description: 'Need category successfully updated with audit log entry',
+      type: AdminNeedActionResponseDto,
+    }),
+    ApiResponse({ status: 404, description: 'Need not found' }),
+    ApiResponse({ status: 400, description: 'Invalid category or need already in this category' }),
+  );
+}
+
+export function SwaggerAdminRerunMatching() {
+  return applyDecorators(
+    ApiTags('Admin'),
+    ApiBearerAuth(),
+    ApiOperation({ summary: 'Re-run matching dispatch for a need (admin only)' }),
+    ApiResponse({
+      status: 200,
+      description: 'Matching job re-queued with audit log entry',
+      type: AdminNeedActionResponseDto,
+    }),
+    ApiResponse({ status: 404, description: 'Need not found' }),
+    ApiResponse({ status: 400, description: 'Need is not in an active matching status (OPEN or MATCHED)' }),
+  );
+}
+
+export function SwaggerAdminResendNotifications() {
+  return applyDecorators(
+    ApiTags('Admin'),
+    ApiBearerAuth(),
+    ApiOperation({ summary: 'Resend push notifications for a need (admin only)' }),
+    ApiResponse({
+      status: 200,
+      description: 'Notification dispatch re-queued with audit log entry',
+      type: AdminNeedActionResponseDto,
+    }),
+    ApiResponse({ status: 404, description: 'Need not found' }),
+    ApiResponse({ status: 400, description: 'Need is not in an active status' }),
+  );
+}
+
+export function SwaggerAdminCloseNeed() {
+  return applyDecorators(
+    ApiTags('Admin'),
+    ApiBearerAuth(),
+    ApiOperation({ summary: 'Force-close a need (admin only)' }),
+    ApiResponse({
+      status: 200,
+      description: 'Need transitioned to COMPLETED with audit log entry',
+      type: AdminNeedActionResponseDto,
+    }),
+    ApiResponse({ status: 404, description: 'Need not found' }),
+    ApiResponse({ status: 400, description: 'Need cannot be closed from current status' }),
+  );
+}
+
+export function SwaggerAdminCancelNeed() {
+  return applyDecorators(
+    ApiTags('Admin'),
+    ApiBearerAuth(),
+    ApiOperation({ summary: 'Cancel a need and reject active offers (admin only)' }),
+    ApiResponse({
+      status: 200,
+      description: 'Need transitioned to CANCELLED with audit log entry',
+      type: AdminNeedActionResponseDto,
+    }),
+    ApiResponse({ status: 404, description: 'Need not found' }),
+    ApiResponse({ status: 400, description: 'Need cannot be cancelled from current status' }),
+  );
+}
+
+export function SwaggerAdminArchiveNeed() {
+  return applyDecorators(
+    ApiTags('Admin'),
+    ApiBearerAuth(),
+    ApiOperation({ summary: 'Archive a terminal need (admin only)' }),
+    ApiResponse({
+      status: 200,
+      description: 'Need transitioned to ARCHIVED with audit log entry',
+      type: AdminNeedActionResponseDto,
+    }),
+    ApiResponse({ status: 404, description: 'Need not found' }),
+    ApiResponse({ status: 400, description: 'Only completed, cancelled or expired needs can be archived' }),
+  );
+}
+
+export function SwaggerAdminUnarchiveNeed() {
+  return applyDecorators(
+    ApiTags('Admin'),
+    ApiBearerAuth(),
+    ApiOperation({ summary: 'Unarchive / restore a need (admin only)' }),
+    ApiResponse({
+      status: 200,
+      description: 'Need restored from ARCHIVED status with audit log entry',
+      type: AdminNeedActionResponseDto,
+    }),
+    ApiResponse({ status: 404, description: 'Need not found' }),
+    ApiResponse({ status: 400, description: 'Only archived needs can be unarchived' }),
+  );
+}
+
+export function SwaggerAdminGetNeedAuditLog() {
+  return applyDecorators(
+    ApiTags('Admin'),
+    ApiBearerAuth(),
+    ApiOperation({ summary: 'Get audit log entries for a need (admin only)' }),
+    ApiResponse({
+      status: 200,
+      description: 'Cursor-paginated audit log list for the need',
+      type: AdminNeedAuditLogResponseDto,
+    }),
+    ApiResponse({ status: 404, description: 'Need not found' }),
+  );
+}
+

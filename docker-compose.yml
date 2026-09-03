@@ -1,27 +1,30 @@
-version: "3.8"
-
 services:
   postgres:
     image: postgres:16
-    container_name: ${POSTGRES_CONTAINER_NAME}
+    container_name: ${POSTGRES_CONTAINER_NAME:-cityneeds-postgres-dev}
     restart: always
     env_file:
       - .env
     environment:
-      - POSTGRES_DB=${POSTGRES_DB}
-      - POSTGRES_USER=${POSTGRES_USER}
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB:-app_dev}
+      - POSTGRES_USER=${POSTGRES_USER:-user}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-user}
     ports:
-      - "127.0.0.1:${POSTGRES_BIND_PORT}:5432"
+      - "${POSTGRES_BIND_PORT:-5433}:5432"
     volumes:
       - cityneeds_postgres_dev:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-user} -d ${POSTGRES_DB:-app_dev}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 
   redis:
     image: redis:7-alpine
-    container_name: ${REDIS_CONTAINER_NAME}
+    container_name: ${REDIS_CONTAINER_NAME:-cityneeds-redis-dev}
     restart: always
     ports:
-      - "127.0.0.1:${REDIS_BIND_PORT}:6379"
+      - "${REDIS_BIND_PORT:-6380}:6379"
     command: >
       redis-server
       --appendonly yes
@@ -32,4 +35,7 @@ services:
 
 volumes:
   cityneeds_postgres_dev:
+    name: cityneeds_api_cityneeds_postgres_dev
   cityneeds_redis_dev:
+    name: cityneeds_api_cityneeds_redis_dev
+

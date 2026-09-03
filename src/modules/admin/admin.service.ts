@@ -5,7 +5,10 @@ import {
   BusinessVerificationStatus,
   LaunchProgramStatus,
   BusinessVideoVerificationStatus,
+  NeedAdminAction,
   NeedNotificationStatus,
+  NeedStatus,
+  OfferStatus,
   Prisma,
   VideoProcessingStatus,
 } from '@prisma/client';
@@ -43,6 +46,12 @@ import { GetAdminVerificationsQueryDto } from './dto/get-admin-verifications-que
 import { buildProfileCompletionSql } from './sql/business-profile-completion.sql';
 import { BILLING_GRACE_PERIOD_DAYS } from '../billing/config/billing-grace-period.config';
 import { LaunchProgramService } from '../launch-program/launch-program.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { AdminNeedActionResponseDto } from './dto/admin-need-action-response.dto';
+import {
+  AdminNeedAuditLogItemDto,
+  AdminNeedAuditLogResponseDto,
+} from './dto/admin-need-audit-log.dto';
 
 import type { GeoPointSql } from 'src/common/sql/geo-distance.sql';
 
@@ -134,11 +143,33 @@ function statusesBelow(status: NeedNotificationStatus): NeedNotificationStatus[]
   return NEED_NOTIFICATION_STATUSES_DESC.slice(NEED_NOTIFICATION_STATUSES_DESC.indexOf(status) + 1);
 }
 
+/** Statuses from which an admin may force-close or cancel a need. */
+const ADMIN_CLOSEABLE_STATUSES: NeedStatus[] = [
+  NeedStatus.OPEN,
+  NeedStatus.MATCHED,
+  NeedStatus.BUSINESS_RESPONDED,
+  NeedStatus.IN_PROGRESS,
+];
+
+/** Statuses that are considered terminal — the need is done, so only archival makes sense. */
+const ADMIN_ARCHIVEABLE_STATUSES: NeedStatus[] = [
+  NeedStatus.COMPLETED,
+  NeedStatus.CANCELLED,
+  NeedStatus.EXPIRED,
+];
+
+/** Statuses where matching can usefully be re-run. */
+const ADMIN_REMATCHABLE_STATUSES: NeedStatus[] = [
+  NeedStatus.OPEN,
+  NeedStatus.MATCHED,
+];
+
 @Injectable()
 export class AdminService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly launchProgramService: LaunchProgramService,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   async getBusinesses(query: GetAdminBusinessesQueryDto): Promise<AdminBusinessesResponseDto> {
@@ -1709,6 +1740,457 @@ export class AdminService {
       videoId: video.id,
       status: BusinessVideoVerificationStatus.RESUBMISSION,
       businessId: video.businessId,
+    };
+  }
+
+  // =========================================================================
+  // Admin Need Actions
+  // =========================================================================
+
+  /**
+   * Reassign a need to a different category.
+   * Valid from any status — the category can be wrong even on a completed need.
+   * Records { fromCategoryId, fromCategoryTitle, toCategoryId, toCategoryTitle } in meta.
+   */
+  async adminCorrectNeedCategory(
+    needId: string,
+    categoryId: string,
+    adminUserId: string,
+  ): Promise<AdminNeedActionResponseDto> {
+    return this.prisma.$transaction(async (tx) => {
+      const need = await tx.need.findUnique({
+        where: { id: needId },
+        select: { status: true, categoryId: true, category: { select: { title: true } } },
+      });
+
+      if (!need) throw new NotFoundException('Need not found');
+
+      const toCategory = await tx.category.findUnique({
+        where: { id: categoryId },
+        select: { id: true, title: true },
+      });
+
+      if (!toCategory) throw new BadRequestException('Category not found');
+
+      if (need.categoryId === categoryId) {
+        throw new BadRequestException('The need is already in this category');
+      }
+
+      await tx.need.update({
+        where: { id: needId },
+        data: { categoryId },
+      });
+
+      const auditLog = await tx.needAuditLog.create({
+        data: {
+          needId,
+          adminUserId,
+          action: NeedAdminAction.CORRECT_CATEGORY,
+          meta: {
+            fromCategoryId: need.categoryId,
+            fromCategoryTitle: need.category.title,
+            toCategoryId: toCategory.id,
+            toCategoryTitle: toCategory.title,
+          },
+        },
+      });
+
+      return {
+        needId,
+        action: NeedAdminAction.CORRECT_CATEGORY,
+        status: need.status,
+        auditedAt: auditLog.createdAt.toISOString(),
+      };
+    });
+  }
+
+  /**
+   * Re-queue the `need-created-dispatch` job so matching runs again.
+   * Only valid when the need is still in an active-for-matching status (OPEN or MATCHED).
+   * History in NeedNotificationDelivery is preserved (append-only).
+   */
+  async adminRerunMatching(
+    needId: string,
+    adminUserId: string,
+  ): Promise<AdminNeedActionResponseDto> {
+    const need = await this.prisma.need.findUnique({
+      where: { id: needId },
+      select: { status: true, lat: true, lng: true, categoryId: true },
+    });
+
+    if (!need) throw new NotFoundException('Need not found');
+
+    if (!ADMIN_REMATCHABLE_STATUSES.includes(need.status)) {
+      throw new BadRequestException(
+        `Matching can only be re-run when the need is OPEN or MATCHED. Current status: ${need.status}`,
+      );
+    }
+
+    await this.notificationsService.sendNeedCreatedNotification({
+      needId,
+      lat: need.lat,
+      lng: need.lng,
+      categoryId: need.categoryId,
+    });
+
+    const auditLog = await this.prisma.needAuditLog.create({
+      data: {
+        needId,
+        adminUserId,
+        action: NeedAdminAction.RERUN_MATCHING,
+        meta: Prisma.DbNull,
+      },
+    });
+
+    return {
+      needId,
+      action: NeedAdminAction.RERUN_MATCHING,
+      status: need.status,
+      auditedAt: auditLog.createdAt.toISOString(),
+    };
+  }
+
+  /**
+   * Re-send push notifications to all businesses already linked to this need via
+   * NeedNotificationDelivery. Does NOT re-run matching — only sends to the existing recipient list.
+   *
+   * Re-queues the same `need-created-dispatch` job; the processor is responsible for
+   * deciding what to do with existing delivery rows.
+   */
+  async adminResendNotifications(
+    needId: string,
+    adminUserId: string,
+  ): Promise<AdminNeedActionResponseDto> {
+    const need = await this.prisma.need.findUnique({
+      where: { id: needId },
+      select: { status: true, lat: true, lng: true, categoryId: true },
+    });
+
+    if (!need) throw new NotFoundException('Need not found');
+
+    if (!ADMIN_REMATCHABLE_STATUSES.includes(need.status)) {
+      throw new BadRequestException(
+        `Notifications can only be resent when the need is OPEN or MATCHED. Current status: ${need.status}`,
+      );
+    }
+
+    await this.notificationsService.sendNeedCreatedNotification({
+      needId,
+      lat: need.lat,
+      lng: need.lng,
+      categoryId: need.categoryId,
+    });
+
+    const auditLog = await this.prisma.needAuditLog.create({
+      data: {
+        needId,
+        adminUserId,
+        action: NeedAdminAction.RESEND_NOTIFICATIONS,
+        meta: Prisma.DbNull,
+      },
+    });
+
+    return {
+      needId,
+      action: NeedAdminAction.RESEND_NOTIFICATIONS,
+      status: need.status,
+      auditedAt: auditLog.createdAt.toISOString(),
+    };
+  }
+
+  /**
+   * Force-close a need (sets status → COMPLETED).
+   * Valid from any non-terminal, non-expired status.
+   */
+  async adminCloseNeed(
+    needId: string,
+    adminUserId: string,
+    reason?: string,
+  ): Promise<AdminNeedActionResponseDto> {
+    return this.prisma.$transaction(async (tx) => {
+      const need = await tx.need.findUnique({
+        where: { id: needId },
+        select: { status: true },
+      });
+
+      if (!need) throw new NotFoundException('Need not found');
+
+      if (!ADMIN_CLOSEABLE_STATUSES.includes(need.status)) {
+        throw new BadRequestException(
+          `Need cannot be closed from status ${need.status}. It must be OPEN, MATCHED, BUSINESS_RESPONDED or IN_PROGRESS.`,
+        );
+      }
+
+      await tx.need.update({
+        where: { id: needId },
+        data: { status: NeedStatus.COMPLETED },
+      });
+
+      const auditLog = await tx.needAuditLog.create({
+        data: {
+          needId,
+          adminUserId,
+          action: NeedAdminAction.CLOSE,
+          meta: reason ? { reason } : Prisma.DbNull,
+        },
+      });
+
+      return {
+        needId,
+        action: NeedAdminAction.CLOSE,
+        status: NeedStatus.COMPLETED,
+        auditedAt: auditLog.createdAt.toISOString(),
+      };
+    });
+  }
+
+  /**
+   * Admin-cancel a need (sets status → CANCELLED, rejects all active offers).
+   */
+  async adminCancelNeed(
+    needId: string,
+    adminUserId: string,
+    reason?: string,
+  ): Promise<AdminNeedActionResponseDto> {
+    return this.prisma.$transaction(async (tx) => {
+      const need = await tx.need.findUnique({
+        where: { id: needId },
+        select: { status: true },
+      });
+
+      if (!need) throw new NotFoundException('Need not found');
+
+      if (!ADMIN_CLOSEABLE_STATUSES.includes(need.status)) {
+        throw new BadRequestException(
+          `Need cannot be cancelled from status ${need.status}. It must be OPEN, MATCHED, BUSINESS_RESPONDED or IN_PROGRESS.`,
+        );
+      }
+
+      await tx.need.update({
+        where: { id: needId },
+        data: { status: NeedStatus.CANCELLED },
+      });
+
+      // Reject all outstanding offers so businesses don't see stale open offers.
+      await tx.offer.updateMany({
+        where: { needId, status: OfferStatus.ACTIVE },
+        data: { status: OfferStatus.REJECTED },
+      });
+
+      const auditLog = await tx.needAuditLog.create({
+        data: {
+          needId,
+          adminUserId,
+          action: NeedAdminAction.CANCEL,
+          meta: reason ? { reason } : Prisma.DbNull,
+        },
+      });
+
+      return {
+        needId,
+        action: NeedAdminAction.CANCEL,
+        status: NeedStatus.CANCELLED,
+        auditedAt: auditLog.createdAt.toISOString(),
+      };
+    });
+  }
+
+  /**
+   * Transition a need to ARCHIVED status and append an ARCHIVE audit entry.
+   * Only valid for terminal needs: COMPLETED, CANCELLED, EXPIRED (or idempotent if already ARCHIVED).
+   */
+  async adminArchiveNeed(
+    needId: string,
+    adminUserId: string,
+    reason?: string,
+  ): Promise<AdminNeedActionResponseDto> {
+    return this.prisma.$transaction(async (tx) => {
+      const need = await tx.need.findUnique({
+        where: { id: needId },
+        select: { status: true },
+      });
+
+      if (!need) throw new NotFoundException('Need not found');
+
+      if (!ADMIN_ARCHIVEABLE_STATUSES.includes(need.status) && need.status !== NeedStatus.ARCHIVED) {
+        throw new BadRequestException(
+          `Only completed, cancelled or expired needs can be archived. Current status: ${need.status}`,
+        );
+      }
+
+      const previousStatus = need.status;
+
+      // If already ARCHIVED this is idempotent — just record the audit log.
+      if (need.status !== NeedStatus.ARCHIVED) {
+        await tx.need.update({
+          where: { id: needId },
+          data: { status: NeedStatus.ARCHIVED },
+        });
+      }
+
+      const auditLog = await tx.needAuditLog.create({
+        data: {
+          needId,
+          adminUserId,
+          action: NeedAdminAction.ARCHIVE,
+          meta: {
+            previousStatus,
+            ...(reason ? { reason } : {}),
+          },
+        },
+      });
+
+      return {
+        needId,
+        action: NeedAdminAction.ARCHIVE,
+        status: NeedStatus.ARCHIVED,
+        auditedAt: auditLog.createdAt.toISOString(),
+      };
+    });
+  }
+
+  /**
+   * Restore a need from ARCHIVED status back to its previous status (or COMPLETED) and append an UNARCHIVE audit entry.
+   */
+  async adminUnarchiveNeed(
+    needId: string,
+    adminUserId: string,
+    reason?: string,
+  ): Promise<AdminNeedActionResponseDto> {
+    return this.prisma.$transaction(async (tx) => {
+      const need = await tx.need.findUnique({
+        where: { id: needId },
+        select: { status: true },
+      });
+
+      if (!need) throw new NotFoundException('Need not found');
+
+      if (need.status !== NeedStatus.ARCHIVED) {
+        throw new BadRequestException(
+          `Only archived needs can be unarchived. Current status: ${need.status}`,
+        );
+      }
+
+      // Find the last ARCHIVE action for this need to know which status to restore to
+      const lastArchiveLog = await tx.needAuditLog.findFirst({
+        where: {
+          needId,
+          action: NeedAdminAction.ARCHIVE,
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+
+      let targetStatus: NeedStatus = NeedStatus.COMPLETED;
+      if (lastArchiveLog && lastArchiveLog.meta && typeof lastArchiveLog.meta === 'object') {
+        const prev = (lastArchiveLog.meta as { previousStatus?: string }).previousStatus;
+        if (prev && Object.values(NeedStatus).includes(prev as NeedStatus) && prev !== NeedStatus.ARCHIVED) {
+          targetStatus = prev as NeedStatus;
+        }
+      }
+
+      await tx.need.update({
+        where: { id: needId },
+        data: { status: targetStatus },
+      });
+
+      const auditLog = await tx.needAuditLog.create({
+        data: {
+          needId,
+          adminUserId,
+          action: NeedAdminAction.UNARCHIVE,
+          meta: {
+            restoredStatus: targetStatus,
+            previousStatus: NeedStatus.ARCHIVED,
+            ...(reason ? { reason } : {}),
+          },
+        },
+      });
+
+      return {
+        needId,
+        action: NeedAdminAction.UNARCHIVE,
+        status: targetStatus,
+        auditedAt: auditLog.createdAt.toISOString(),
+      };
+    });
+  }
+
+  /**
+   * Return the full audit log for one need, newest-first, cursor-paginated.
+   */
+  async adminGetNeedAuditLog(
+    needId: string,
+    limit = 50,
+    cursor?: string,
+  ): Promise<AdminNeedAuditLogResponseDto> {
+    // Confirm the need exists so we 404 on a bad ID rather than returning an empty list.
+    const need = await this.prisma.need.findUnique({
+      where: { id: needId },
+      select: { id: true },
+    });
+
+    if (!need) throw new NotFoundException('Need not found');
+
+    const safeLimit = Math.min(limit, 100);
+
+    let cursorCondition: Prisma.NeedAuditLogWhereInput = {};
+    if (cursor) {
+      const decoded = decodeAdminCursor(cursor);
+      cursorCondition = {
+        OR: [
+          { createdAt: { lt: new Date(decoded.createdAt) } },
+          { createdAt: new Date(decoded.createdAt), id: { lt: decoded.id } },
+        ],
+      };
+    }
+
+    const rows = await this.prisma.needAuditLog.findMany({
+      where: { AND: [{ needId }, cursorCondition] },
+      take: safeLimit + 1,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: {
+        id: true,
+        needId: true,
+        adminUserId: true,
+        adminUser: {
+          select: {
+            id: true,
+            username: true,
+            email: true,
+          },
+        },
+        action: true,
+        meta: true,
+        createdAt: true,
+      },
+    });
+
+    const hasNextPage = rows.length > safeLimit;
+    const items = hasNextPage ? rows.slice(0, safeLimit) : rows;
+
+    let nextCursor: string | null = null;
+    if (hasNextPage && items.length > 0) {
+      const last = items[items.length - 1];
+      nextCursor = encodeAdminCursor({
+        createdAt: last.createdAt.toISOString(),
+        id: last.id,
+      });
+    }
+
+    const mapped: AdminNeedAuditLogItemDto[] = items.map((row) => ({
+      id: row.id,
+      needId: row.needId,
+      adminUserId: row.adminUserId,
+      adminName: row.adminUser?.username || row.adminUser?.email || null,
+      adminEmail: row.adminUser?.email || null,
+      action: row.action,
+      meta: row.meta as Record<string, unknown> | null,
+      createdAt: row.createdAt.toISOString(),
+    }));
+
+    return {
+      items: mapped,
+      meta: { nextCursor, hasNextPage },
     };
   }
 }

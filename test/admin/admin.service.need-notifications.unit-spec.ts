@@ -10,6 +10,7 @@ import {
 import { AdminService } from '../../src/modules/admin/admin.service';
 import { AdminNeedNotificationCursor } from '../../src/modules/admin/cursor/admin-cursor.types';
 import { LaunchProgramService } from '../../src/modules/launch-program/launch-program.service';
+import { NotificationsService } from '../../src/modules/notifications/notifications.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
 
 const CREATED_AT = new Date('2026-08-20T09:00:00.000Z');
@@ -92,6 +93,7 @@ describe('AdminService — need notification delivery', () => {
           },
         },
         { provide: LaunchProgramService, useValue: {} },
+        { provide: NotificationsService, useValue: { sendNeedMatchNotification: jest.fn() } },
       ],
     }).compile();
 

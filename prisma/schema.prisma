@@ -45,6 +45,7 @@ model User {
   sentMessages                Message[]
   chats                       Chat[]
   needs                       Need[]
+  adminNeedAuditLogs          NeedAuditLog[]             @relation("AdminNeedAuditLogs")
   uploadedFiles               File[]                     @relation("FileUploadedBy")
 
   @@index([lastActiveAt])
@@ -1223,6 +1224,7 @@ enum NeedStatus {
   COMPLETED
   CANCELLED
   EXPIRED
+  ARCHIVED
 }
 
 enum NeedNoMatchReason {
@@ -1259,6 +1261,7 @@ model Need {
   selectedOffer          Offer?                     @relation("SelectedOffer", fields: [selectedOfferId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   views                  NeedView[]
   notificationDeliveries NeedNotificationDelivery[]
+  auditLogs              NeedAuditLog[]
 
   matchedBusinessCount Int?
   noMatchReason        NeedNoMatchReason?
@@ -1278,6 +1281,38 @@ model Need {
   @@index([categoryId, status])
   @@index([noMatchReason, createdAt])
   @@map("needs")
+}
+
+// ==================== Need Audit Log ====================
+
+enum NeedAdminAction {
+  CORRECT_CATEGORY
+  RERUN_MATCHING
+  RESEND_NOTIFICATIONS
+  CLOSE
+  CANCEL
+  ARCHIVE
+  UNARCHIVE
+}
+
+/// One row per admin action on a need. Immutable once written — never updated, never deleted
+/// except via cascade when the need itself is deleted.
+model NeedAuditLog {
+  id          String          @id @default(uuid())
+  needId      String
+  adminUserId String
+  action      NeedAdminAction
+  /// Optional action-specific context, e.g. { fromCategoryId, toCategoryId } for CORRECT_CATEGORY
+  /// or { reason } for CLOSE / CANCEL / ARCHIVE.
+  meta        Json?
+  createdAt   DateTime        @default(now())
+
+  need      Need @relation(fields: [needId], references: [id], onDelete: Cascade)
+  adminUser User @relation("AdminNeedAuditLogs", fields: [adminUserId], references: [id], onDelete: Cascade)
+
+  @@index([needId, createdAt])
+  @@index([adminUserId, createdAt])
+  @@map("need_audit_logs")
 }
 
 model Offer {
