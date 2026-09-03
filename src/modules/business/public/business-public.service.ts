@@ -11,7 +11,9 @@ import { buildBusinessesCountSql } from './sql/count/count-businesses.sql';
 import { executeBusinessesQuery } from './sql/execute-businesses-query';
 import { City } from '../../../common/config/cities.config';
 import { BusinessSource, ExternalBusinessDto } from '../../google-places/dto/external-business.dto';
+import { GooglePlacesDto } from '../../google-places/dto/google-places.dto';
 import { GooglePlacesService } from '../../google-places/google-places.service';
+import { UrlReachabilityService } from '../../google-places/url-reachability.service';
 import { SearchTermsService } from '../../search-terms/search-terms.service';
 import { SmsService } from '../../sms/sms.service';
 
@@ -24,7 +26,25 @@ export class BusinessPublicService {
     private readonly googleFallback: GooglePlacesService,
     private readonly smsService: SmsService,
     private readonly searchTerms: SearchTermsService,
+    private readonly urlReachability: UrlReachabilityService,
   ) {}
+
+  async getGoogleBusinessDetails(placeId: string): Promise<GooglePlacesDto | null> {
+    const details = await this.googleFallback.placeDetails(placeId, 'manual');
+    if (!details?.website) return details;
+
+    try {
+      const verdict = await this.urlReachability.check(details.website);
+      // Only a proven-dead link is withheld; `unknown` (timeouts, bot protection) is passed
+      // through, since hiding a live site is the worse failure.
+      if (verdict === 'dead') return { ...details, website: undefined };
+    } catch (e) {
+      // Best-effort — the reachability check must never break the details response (§5.4)
+      this.logger.warn(`website check degraded placeId=${placeId}: ${String(e)}`);
+    }
+
+    return details;
+  }
 
   async getBusinesses(
     rawQuery: GetBusinessesQueryDto,
