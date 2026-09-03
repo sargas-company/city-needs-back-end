@@ -59,6 +59,7 @@ describe('NeedController (e2e)', () => {
     getNearbyNeeds: jest.Mock;
     getNeedById: jest.Mock;
     cancelNeed: jest.Mock;
+    submitFeedback: jest.Mock;
     completeNeed: jest.Mock;
   };
   let offerService: { getOffersForNeed: jest.Mock };
@@ -71,6 +72,7 @@ describe('NeedController (e2e)', () => {
       getNearbyNeeds: jest.fn(),
       getNeedById: jest.fn(),
       cancelNeed: jest.fn(),
+      submitFeedback: jest.fn(),
       completeNeed: jest.fn(),
     };
     offerService = { getOffersForNeed: jest.fn() };
@@ -396,6 +398,56 @@ describe('NeedController (e2e)', () => {
       );
 
       const res = await request(app.getHttpServer()).post(`/needs/${NEED_UUID}/cancel`);
+
+      expect(res.status).toBe(400);
+    });
+  });
+
+  // ── POST /needs/:id/feedback ─────────────────────────────────────────────
+
+  describe('POST /needs/:id/feedback', () => {
+    const validFeedback = {
+      wasContacted: true,
+      hiredBusiness: true,
+      stillNeedHelp: false,
+      comments: 'Great service!',
+    };
+
+    it('should return 201 on successful feedback submission', async () => {
+      needService.submitFeedback.mockResolvedValue({
+        id: 'fb-uuid-1234',
+        needId: NEED_UUID,
+        userId: currentUser.id,
+        wasContacted: true,
+        hiredBusiness: true,
+        hiredBusinessId: null,
+        stillNeedHelp: false,
+        comments: 'Great service!',
+        outcomeStatus: 'SOLVED',
+        createdAt: '2026-08-26T10:00:00.000Z',
+      });
+
+      const res = await request(app.getHttpServer())
+        .post(`/needs/${NEED_UUID}/feedback`)
+        .send(validFeedback);
+
+      expect(res.status).toBe(201);
+      expect(res.body.data.outcomeStatus).toBe('SOLVED');
+      expect(needService.submitFeedback).toHaveBeenCalledWith(currentUser.id, NEED_UUID, validFeedback);
+    });
+
+    it('should return 400 for invalid UUID param', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/needs/invalid-uuid/feedback')
+        .send(validFeedback);
+
+      expect(res.status).toBe(400);
+    });
+
+    it('should return 400 for missing boolean fields', async () => {
+      const res = await request(app.getHttpServer())
+        .post(`/needs/${NEED_UUID}/feedback`)
+        .send({ comments: 'Only comments' });
 
       expect(res.status).toBe(400);
     });

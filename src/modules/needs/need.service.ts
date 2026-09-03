@@ -1,5 +1,12 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { NeedStatus, NeedUrgency, OfferStatus, Prisma, UserRole } from '@prisma/client';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import { NeedOutcomeStatus, NeedStatus, NeedUrgency, OfferStatus, Prisma, UserRole } from '@prisma/client';
 import { distanceKmSql, withinNearbyRadiusSql } from 'src/common/sql/geo-distance.sql';
 import { decodeCursor, encodeCursor } from 'src/common/utils/cursor.util';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
@@ -10,10 +17,12 @@ import { GetMyNeedsQueryDto } from './dto/get-my-needs-query.dto';
 import { GetNearbyNeedsQueryDto } from './dto/get-nearby-needs-query.dto';
 import {
   NearbyNeedListResponseDto,
+  NeedFeedbackResponseDto,
   NeedListResponseDto,
   NeedResponseDto,
   NeedStatusChangeResponseDto,
 } from './dto/need-response.dto';
+import { SubmitNeedFeedbackDto } from './dto/submit-need-feedback.dto';
 import { NEED_ACTIVE_STATUSES, NEED_CANCELLABLE_STATUSES } from './need-status.constants';
 
 import type { GeoPointSql } from 'src/common/sql/geo-distance.sql';
@@ -22,6 +31,19 @@ import type { PaginationCursor } from 'src/common/utils/cursor.util';
 // ---------------------------------------------------------------------------
 // Prisma select
 // ---------------------------------------------------------------------------
+
+const FEEDBACK_SELECT = {
+  id: true,
+  needId: true,
+  userId: true,
+  wasContacted: true,
+  hiredBusiness: true,
+  hiredBusinessId: true,
+  stillNeedHelp: true,
+  comments: true,
+  outcomeStatus: true,
+  createdAt: true,
+} satisfies Prisma.NeedFeedbackSelect;
 
 const CATEGORY_SELECT = {
   id: true,
@@ -47,6 +69,9 @@ const NEED_SELECT = {
   status: true,
   expiresAt: true,
   selectedOfferId: true,
+  matchedBusinessCount: true,
+  feedbackPromptSentAt: true,
+  feedback: { select: FEEDBACK_SELECT },
   createdAt: true,
   updatedAt: true,
   _count: { select: { offers: { where: { status: OfferStatus.ACTIVE } } } },
@@ -430,6 +455,87 @@ export class NeedService {
     return { id: needId, status: NeedStatus.CANCELLED, updatedAt: updatedAt.toISOString() };
   }
 
+  async submitFeedback(
+    userId: string,
+    needId: string,
+    dto: SubmitNeedFeedbackDto,
+  ): Promise<NeedFeedbackResponseDto> {
+    const need = await this.prisma.need.findUnique({
+      where: { id: needId },
+      select: {
+        id: true,
+        userId: true,
+        status: true,
+        matchedBusinessCount: true,
+        feedback: { select: { id: true } },
+      },
+    });
+
+    if (!need) {
+      throw new NotFoundException('Need not found');
+    }
+
+    if (need.userId !== userId) {
+      throw new ForbiddenException('You do not have access to this need');
+    }
+
+    if (dto.hiredBusinessId) {
+      const business = await this.prisma.business.findUnique({
+        where: { id: dto.hiredBusinessId },
+        select: { id: true },
+      });
+      if (!business) {
+        throw new BadRequestException('Invalid hiredBusinessId');
+      }
+    }
+
+    let outcomeStatus: NeedOutcomeStatus;
+    if (dto.hiredBusiness && !dto.stillNeedHelp) {
+      outcomeStatus = NeedOutcomeStatus.SOLVED;
+    } else if (dto.wasContacted || (need.matchedBusinessCount !== null && need.matchedBusinessCount > 0)) {
+      outcomeStatus = NeedOutcomeStatus.MATCHED_ONLY;
+    } else if (need.matchedBusinessCount === 0) {
+      outcomeStatus = NeedOutcomeStatus.NO_MATCH;
+    } else {
+      outcomeStatus = NeedOutcomeStatus.UNSOLVED;
+    }
+
+    const feedback = await this.prisma.needFeedback.upsert({
+      where: { needId },
+      create: {
+        needId,
+        userId,
+        wasContacted: dto.wasContacted,
+        hiredBusiness: dto.hiredBusiness,
+        hiredBusinessId: dto.hiredBusiness ? (dto.hiredBusinessId ?? null) : null,
+        stillNeedHelp: dto.stillNeedHelp,
+        comments: dto.comments ?? null,
+        outcomeStatus,
+      },
+      update: {
+        wasContacted: dto.wasContacted,
+        hiredBusiness: dto.hiredBusiness,
+        hiredBusinessId: dto.hiredBusiness ? (dto.hiredBusinessId ?? null) : null,
+        stillNeedHelp: dto.stillNeedHelp,
+        comments: dto.comments ?? null,
+        outcomeStatus,
+      },
+    });
+
+    return {
+      id: feedback.id,
+      needId: feedback.needId,
+      userId: feedback.userId,
+      wasContacted: feedback.wasContacted,
+      hiredBusiness: feedback.hiredBusiness,
+      hiredBusinessId: feedback.hiredBusinessId,
+      stillNeedHelp: feedback.stillNeedHelp,
+      comments: feedback.comments,
+      outcomeStatus: feedback.outcomeStatus,
+      createdAt: feedback.createdAt.toISOString(),
+    };
+  }
+
   async completeNeed(userId: string, needId: string): Promise<NeedStatusChangeResponseDto> {
     const updatedAt = new Date();
     const result = await this.prisma.need.updateMany({
@@ -470,6 +576,14 @@ export class NeedService {
       myOfferId: null,
     },
   ): NeedResponseDto {
+    const isFeedbackPending =
+      !need.feedback && Date.now() - need.createdAt.getTime() >= 24 * 60 * 60 * 1000;
+
+    let outcomeStatus: NeedOutcomeStatus = NeedOutcomeStatus.PENDING;
+    if (need.feedback) {
+      outcomeStatus = need.feedback.outcomeStatus;
+    }
+
     return {
       id: need.id,
       userId: need.userId,
@@ -485,6 +599,22 @@ export class NeedService {
       offersCount: need._count.offers,
       hasMyOffer: extras.hasMyOffer,
       myOfferId: extras.myOfferId,
+      feedback: need.feedback
+        ? {
+            id: need.feedback.id,
+            needId: need.feedback.needId,
+            userId: need.feedback.userId,
+            wasContacted: need.feedback.wasContacted,
+            hiredBusiness: need.feedback.hiredBusiness,
+            hiredBusinessId: need.feedback.hiredBusinessId,
+            stillNeedHelp: need.feedback.stillNeedHelp,
+            comments: need.feedback.comments,
+            outcomeStatus: need.feedback.outcomeStatus,
+            createdAt: need.feedback.createdAt.toISOString(),
+          }
+        : null,
+      outcomeStatus,
+      isFeedbackPending,
       expiresAt: need.expiresAt.toISOString(),
       createdAt: need.createdAt.toISOString(),
       updatedAt: need.updatedAt.toISOString(),

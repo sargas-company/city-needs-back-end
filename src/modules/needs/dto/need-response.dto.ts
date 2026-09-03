@@ -1,5 +1,37 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { NeedStatus, NeedUrgency } from '@prisma/client';
+import { NeedOutcomeStatus, NeedStatus, NeedUrgency } from '@prisma/client';
+
+export class NeedFeedbackResponseDto {
+  @ApiProperty({ example: 'b1c2d3e4-f5a6-7890-abcd-ef1234567890' })
+  id!: string;
+
+  @ApiProperty({ example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890' })
+  needId!: string;
+
+  @ApiProperty({ example: 'f7b9c7a2-8b1e-4e7c-9a92-1c8f9d4a1b23' })
+  userId!: string;
+
+  @ApiProperty({ example: true })
+  wasContacted!: boolean;
+
+  @ApiProperty({ example: true })
+  hiredBusiness!: boolean;
+
+  @ApiPropertyOptional({ nullable: true, example: 'd1e2f3a4-b5c6-7890-abcd-ef1234567890' })
+  hiredBusinessId!: string | null;
+
+  @ApiProperty({ example: false })
+  stillNeedHelp!: boolean;
+
+  @ApiPropertyOptional({ nullable: true, example: 'Great service' })
+  comments!: string | null;
+
+  @ApiProperty({ enum: NeedOutcomeStatus, example: NeedOutcomeStatus.SOLVED })
+  outcomeStatus!: NeedOutcomeStatus;
+
+  @ApiProperty({ example: '2026-04-04T10:00:00.000Z' })
+  createdAt!: string;
+}
 
 export class NeedCategoryDto {
   @ApiProperty({ example: 'c1d2e3f4-a5b6-7890-abcd-123456789abc' })
@@ -80,6 +112,15 @@ export class NeedResponseDto {
 
   @ApiPropertyOptional({ nullable: true, example: null })
   myOfferId!: string | null;
+
+  @ApiPropertyOptional({ type: NeedFeedbackResponseDto, nullable: true })
+  feedback!: NeedFeedbackResponseDto | null;
+
+  @ApiProperty({ enum: NeedOutcomeStatus, example: NeedOutcomeStatus.PENDING })
+  outcomeStatus!: NeedOutcomeStatus;
+
+  @ApiProperty({ example: false, description: 'True if 24h+ elapsed and feedback not yet submitted' })
+  isFeedbackPending!: boolean;
 
   @ApiProperty({ example: '2026-04-03T10:00:00.000Z' })
   expiresAt!: string;
