@@ -10,12 +10,12 @@ import { successResponse } from 'src/common/utils/response.util';
 
 import { GamificationHistoryQueryDto } from './dto/get-history-query.dto';
 import { ProcessEventDto } from './dto/process-event.dto';
+import { GamificationService } from './gamification.service';
 import {
   SwaggerGetMyGamificationStatus,
   SwaggerGetMyPointHistory,
   SwaggerProcessGamificationEvent,
 } from './gamification.swagger';
-import { GamificationService } from './gamification.service';
 
 @ApiTags('Gamification')
 @ApiBearerAuth()

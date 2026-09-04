@@ -21,7 +21,8 @@ export class AdminNeedAuditLogItemDto {
   action!: NeedAdminAction;
 
   @ApiPropertyOptional({
-    description: 'Action-specific context. For CORRECT_CATEGORY: { fromCategoryId, fromCategoryTitle, toCategoryId, toCategoryTitle }. For CLOSE/CANCEL/ARCHIVE: { reason }.',
+    description:
+      'Action-specific context. For CORRECT_CATEGORY: { fromCategoryId, fromCategoryTitle, toCategoryId, toCategoryTitle }. For CLOSE/CANCEL/ARCHIVE: { reason }.',
     nullable: true,
   })
   meta!: Record<string, unknown> | null;

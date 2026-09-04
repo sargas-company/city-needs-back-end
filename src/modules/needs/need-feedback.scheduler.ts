@@ -30,8 +30,6 @@ export class NeedFeedbackScheduler implements OnModuleInit {
       },
     );
 
-    this.logger.log(
-      `Scheduled ${NEED_FEEDBACK_JOB} every ${FEEDBACK_INTERVAL_MS / 60_000} min`,
-    );
+    this.logger.log(`Scheduled ${NEED_FEEDBACK_JOB} every ${FEEDBACK_INTERVAL_MS / 60_000} min`);
   }
 }

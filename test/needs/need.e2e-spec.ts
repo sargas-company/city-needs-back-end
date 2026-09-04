@@ -433,7 +433,11 @@ describe('NeedController (e2e)', () => {
 
       expect(res.status).toBe(201);
       expect(res.body.data.outcomeStatus).toBe('SOLVED');
-      expect(needService.submitFeedback).toHaveBeenCalledWith(currentUser.id, NEED_UUID, validFeedback);
+      expect(needService.submitFeedback).toHaveBeenCalledWith(
+        currentUser.id,
+        NEED_UUID,
+        validFeedback,
+      );
     });
 
     it('should return 400 for invalid UUID param', async () => {

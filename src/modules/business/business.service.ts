@@ -466,8 +466,10 @@ export class BusinessService {
   private async validateVideoDuration(filePath: string): Promise<void> {
     try {
       const { stdout } = await execFileAsync('ffprobe', [
-        '-v', 'quiet',
-        '-print_format', 'json',
+        '-v',
+        'quiet',
+        '-print_format',
+        'json',
         '-show_format',
         filePath,
       ]);

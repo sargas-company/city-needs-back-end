@@ -1,11 +1,6 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
-import {
-  NeedAdminAction,
-  NeedStatus,
-  OfferStatus,
-  Prisma,
-} from '@prisma/client';
+import { NeedAdminAction, NeedStatus, OfferStatus, Prisma } from '@prisma/client';
 
 import { AdminService } from '../../src/modules/admin/admin.service';
 import { LaunchProgramService } from '../../src/modules/launch-program/launch-program.service';
@@ -72,11 +67,7 @@ describe('AdminService — Need Actions & Audit Log', () => {
         createdAt: AUDITED_AT,
       });
 
-      const result = await service.adminCorrectNeedCategory(
-        NEED_ID,
-        'cat-new',
-        ADMIN_USER_ID,
-      );
+      const result = await service.adminCorrectNeedCategory(NEED_ID, 'cat-new', ADMIN_USER_ID);
 
       expect(prisma.need.update).toHaveBeenCalledWith({
         where: { id: NEED_ID },

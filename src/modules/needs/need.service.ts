@@ -1,12 +1,18 @@
 import {
   BadRequestException,
-  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { NeedOutcomeStatus, NeedStatus, NeedUrgency, OfferStatus, Prisma, UserRole } from '@prisma/client';
+import {
+  NeedOutcomeStatus,
+  NeedStatus,
+  NeedUrgency,
+  OfferStatus,
+  Prisma,
+  UserRole,
+} from '@prisma/client';
 import { distanceKmSql, withinNearbyRadiusSql } from 'src/common/sql/geo-distance.sql';
 import { decodeCursor, encodeCursor } from 'src/common/utils/cursor.util';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
@@ -492,7 +498,10 @@ export class NeedService {
     let outcomeStatus: NeedOutcomeStatus;
     if (dto.hiredBusiness && !dto.stillNeedHelp) {
       outcomeStatus = NeedOutcomeStatus.SOLVED;
-    } else if (dto.wasContacted || (need.matchedBusinessCount !== null && need.matchedBusinessCount > 0)) {
+    } else if (
+      dto.wasContacted ||
+      (need.matchedBusinessCount !== null && need.matchedBusinessCount > 0)
+    ) {
       outcomeStatus = NeedOutcomeStatus.MATCHED_ONLY;
     } else if (need.matchedBusinessCount === 0) {
       outcomeStatus = NeedOutcomeStatus.NO_MATCH;

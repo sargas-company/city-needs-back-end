@@ -358,7 +358,10 @@ export function SwaggerAdminRerunMatching() {
       type: AdminNeedActionResponseDto,
     }),
     ApiResponse({ status: 404, description: 'Need not found' }),
-    ApiResponse({ status: 400, description: 'Need is not in an active matching status (OPEN or MATCHED)' }),
+    ApiResponse({
+      status: 400,
+      description: 'Need is not in an active matching status (OPEN or MATCHED)',
+    }),
   );
 }
 
@@ -418,7 +421,10 @@ export function SwaggerAdminArchiveNeed() {
       type: AdminNeedActionResponseDto,
     }),
     ApiResponse({ status: 404, description: 'Need not found' }),
-    ApiResponse({ status: 400, description: 'Only completed, cancelled or expired needs can be archived' }),
+    ApiResponse({
+      status: 400,
+      description: 'Only completed, cancelled or expired needs can be archived',
+    }),
   );
 }
 
@@ -450,4 +456,3 @@ export function SwaggerAdminGetNeedAuditLog() {
     ApiResponse({ status: 404, description: 'Need not found' }),
   );
 }
-

@@ -132,7 +132,10 @@ export function SwaggerSubmitNeedFeedback() {
       description: 'Need ID',
       example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890',
     }),
-    ApiCreatedResponse({ description: 'Feedback submitted successfully', type: NeedFeedbackResponseDto }),
+    ApiCreatedResponse({
+      description: 'Feedback submitted successfully',
+      type: NeedFeedbackResponseDto,
+    }),
     ApiNotFoundResponse({ description: 'Need not found' }),
     ApiForbiddenResponse({ description: 'Not owner of this need' }),
     ApiBadRequestResponse({ description: 'Invalid input or hiredBusinessId' }),
