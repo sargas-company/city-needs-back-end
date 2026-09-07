@@ -1,5 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEmail, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsEmail, IsNotEmpty, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { Trim } from 'src/common/decorators/trim.decorator';
 
 export class UpdateMeDto {
   @ApiPropertyOptional({
@@ -8,7 +9,9 @@ export class UpdateMeDto {
     maxLength: 64,
   })
   @IsOptional()
+  @Trim()
   @IsString()
+  @IsNotEmpty()
   @MaxLength(64)
   username?: string;
 

@@ -7,6 +7,7 @@ import {
   IsEmail,
   IsEnum,
   IsInt,
+  IsNotEmpty,
   IsNumber,
   IsOptional,
   IsString,
@@ -14,6 +15,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import { Trim } from 'src/common/decorators/trim.decorator';
 import { MAX_BUSINESS_PRICE } from 'src/modules/business/business.constants';
 import { UpdateBusinessHoursDto } from 'src/modules/business-hours/dto/update-business-hours.dto';
 
@@ -69,11 +71,15 @@ export class CategoriesPayloadDto {
 
 export class BusinessProfilePayloadDto {
   @ApiProperty()
+  @Trim()
   @IsString()
+  @IsNotEmpty()
   name!: string;
 
   @ApiProperty()
+  @Trim()
   @IsString()
+  @IsNotEmpty()
   description!: string;
 
   @ApiProperty()

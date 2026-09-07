@@ -360,7 +360,11 @@ export class AuthService {
     }
 
     const email = firebaseUser.email ?? null;
-    const firebaseName = (firebaseUser as any).name ?? null;
+    const rawFirebaseName = (firebaseUser as any).name;
+    const firebaseName =
+      typeof rawFirebaseName === 'string' && rawFirebaseName.trim().length > 0
+        ? rawFirebaseName.trim()
+        : null;
     const emailVerifiedFromFirebase = !!firebaseUser.email_verified;
 
     const normalizedPhone =

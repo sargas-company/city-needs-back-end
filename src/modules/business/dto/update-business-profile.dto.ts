@@ -7,6 +7,7 @@ import {
   IsArray,
   IsBoolean,
   IsEnum,
+  IsNotEmpty,
   IsOptional,
   IsString,
   IsInt,
@@ -14,13 +15,16 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import { Trim } from 'src/common/decorators/trim.decorator';
 import { MAX_BUSINESS_PRICE } from 'src/modules/business/business.constants';
 import { UpdateBusinessHoursDto } from 'src/modules/business-hours/dto/update-business-hours.dto';
 
 export class UpdateBusinessProfileDto {
   @ApiPropertyOptional()
   @IsOptional()
+  @Trim()
   @IsString()
+  @IsNotEmpty()
   name?: string;
 
   @ApiPropertyOptional()
@@ -30,7 +34,9 @@ export class UpdateBusinessProfileDto {
 
   @ApiPropertyOptional()
   @IsOptional()
+  @Trim()
   @IsString()
+  @IsNotEmpty()
   description?: string;
 
   @ApiPropertyOptional({ description: 'Provides on-site services' })

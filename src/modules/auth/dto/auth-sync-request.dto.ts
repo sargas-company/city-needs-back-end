@@ -2,12 +2,14 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
 import { IsEnum, IsOptional, IsString, IsUrl, Matches, MaxLength } from 'class-validator';
+import { TrimToUndefined } from 'src/common/decorators/trim.decorator';
 
 export class AuthSyncRequestDto {
   @ApiPropertyOptional({
     description: 'Username to display in the app',
     maxLength: 64,
   })
+  @TrimToUndefined()
   @IsOptional()
   @IsString()
   @MaxLength(64)
