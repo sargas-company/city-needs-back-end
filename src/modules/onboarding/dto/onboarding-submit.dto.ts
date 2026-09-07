@@ -10,9 +10,11 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  Max,
   Min,
   ValidateNested,
 } from 'class-validator';
+import { MAX_BUSINESS_PRICE } from 'src/modules/business/business.constants';
 import { UpdateBusinessHoursDto } from 'src/modules/business-hours/dto/update-business-hours.dto';
 
 import { OnboardingAction } from '../types/onboarding.types';
@@ -85,10 +87,12 @@ export class BusinessProfilePayloadDto {
   @ApiPropertyOptional({
     example: 50,
     description: 'Required for all categories except Realtors',
+    maximum: MAX_BUSINESS_PRICE,
   })
   @IsOptional()
   @IsInt()
   @Min(0)
+  @Max(MAX_BUSINESS_PRICE)
   price?: number;
 
   @ApiProperty()
