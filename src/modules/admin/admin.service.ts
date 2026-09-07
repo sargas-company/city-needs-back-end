@@ -27,6 +27,7 @@ import { AdminBusinessDetailDto } from './dto/admin-business-detail.dto';
 import { AdminBusinessListItemDto } from './dto/admin-business-list-item.dto';
 import { AdminBusinessVideoActionResponseDto } from './dto/admin-business-video-action-response.dto';
 import { AdminBusinessesResponseDto } from './dto/admin-businesses-response.dto';
+import { UpdateBusinessContactDetailsDto } from './dto/update-business-contact-details.dto';
 import { AdminNeedActionResponseDto } from './dto/admin-need-action-response.dto';
 import {
   AdminNeedAuditLogItemDto,
@@ -274,6 +275,7 @@ export class AdminService {
             id: true,
             email: true,
             username: true,
+            phone: true,
           },
         },
         businessVideo: {
@@ -308,6 +310,8 @@ export class AdminService {
     const mapped: AdminBusinessListItemDto[] = items.map((b) => ({
       id: b.id,
       name: b.name,
+      phone: b.phone,
+      preferredContactMethod: b.preferredContactMethod ?? 'CALL',
       status: b.status,
       createdAt: b.createdAt.toISOString(),
       category: b.category,
@@ -317,6 +321,7 @@ export class AdminService {
         id: b.owner.id,
         email: b.owner.email,
         username: b.owner.username,
+        phone: b.owner.phone,
       },
       video: b.businessVideo ?? null,
     }));
@@ -815,6 +820,7 @@ export class AdminService {
             id: true,
             email: true,
             username: true,
+            phone: true,
           },
         },
         category: {
@@ -889,6 +895,8 @@ export class AdminService {
     return {
       id: business.id,
       name: business.name,
+      phone: business.phone,
+      preferredContactMethod: business.preferredContactMethod ?? 'CALL',
       status: business.status,
       createdAt: business.createdAt.toISOString(),
       updatedAt: business.updatedAt.toISOString(),
@@ -903,6 +911,7 @@ export class AdminService {
         id: business.owner.id,
         email: business.owner.email,
         username: business.owner.username,
+        phone: business.owner.phone,
       },
       category: {
         id: business.category.id,
@@ -952,6 +961,63 @@ export class AdminService {
       })),
       video: business.businessVideo ?? null,
     };
+  }
+
+  async updateBusinessContactDetails(
+    businessId: string,
+    dto: UpdateBusinessContactDetailsDto,
+  ): Promise<AdminBusinessDetailDto> {
+    const business = await this.prisma.business.findUnique({
+      where: { id: businessId },
+      include: { owner: true },
+    });
+
+    if (!business) {
+      throw new NotFoundException('Business not found');
+    }
+
+    if (dto.ownerPhone !== undefined && dto.ownerPhone !== business.owner.phone) {
+      if (dto.ownerPhone) {
+        const existingUser = await this.prisma.user.findFirst({
+          where: {
+            phone: dto.ownerPhone,
+            id: { not: business.ownerUserId },
+          },
+        });
+        if (existingUser) {
+          throw new BadRequestException('This registered phone number is already in use by another account');
+        }
+      }
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      const businessData: Prisma.BusinessUpdateInput = {};
+      if (dto.phone !== undefined) businessData.phone = dto.phone;
+      if (dto.email !== undefined) businessData.email = dto.email;
+      if (dto.preferredContactMethod !== undefined) {
+        businessData.preferredContactMethod = dto.preferredContactMethod;
+      }
+
+      if (Object.keys(businessData).length > 0) {
+        await tx.business.update({
+          where: { id: businessId },
+          data: businessData,
+        });
+      }
+
+      const ownerData: Prisma.UserUpdateInput = {};
+      if (dto.ownerPhone !== undefined) ownerData.phone = dto.ownerPhone || null;
+      if (dto.ownerName !== undefined) ownerData.username = dto.ownerName || null;
+
+      if (Object.keys(ownerData).length > 0) {
+        await tx.user.update({
+          where: { id: business.ownerUserId },
+          data: ownerData,
+        });
+      }
+    });
+
+    return this.getBusiness(businessId);
   }
 
   async getStatisticsSummary(
@@ -1097,16 +1163,16 @@ export class AdminService {
     `;
 
     const metrics = metricsRows[0] || {
-      total_users: 0n,
-      new_users: 0n,
-      total_businesses: 0n,
-      new_businesses: 0n,
-      needs_posted: 0n,
-      matched_needs: 0n,
-      zero_match_needs: 0n,
-      completed_needs: 0n,
-      cancelled_needs: 0n,
-      total_reels: 0n,
+      total_users: BigInt(0),
+      new_users: BigInt(0),
+      total_businesses: BigInt(0),
+      new_businesses: BigInt(0),
+      needs_posted: BigInt(0),
+      matched_needs: BigInt(0),
+      zero_match_needs: BigInt(0),
+      completed_needs: BigInt(0),
+      cancelled_needs: BigInt(0),
+      total_reels: BigInt(0),
     };
 
     const totalUsers = Number(metrics.total_users);
@@ -1528,6 +1594,8 @@ export class AdminService {
           select: {
             id: true,
             name: true,
+            phone: true,
+            preferredContactMethod: true,
             logo: {
               select: {
                 id: true,
@@ -1539,6 +1607,7 @@ export class AdminService {
               select: {
                 email: true,
                 username: true,
+                phone: true,
               },
             },
           },
@@ -1664,6 +1733,8 @@ export class AdminService {
       business: {
         id: string;
         name: string;
+        phone?: string | null;
+        preferredContactMethod?: any;
         logo: {
           id: string;
           url: string;
@@ -1672,6 +1743,7 @@ export class AdminService {
         owner: {
           email: string | null;
           username: string | null;
+          phone?: string | null;
         };
         category?: {
           id: string;
@@ -1726,6 +1798,8 @@ export class AdminService {
         business: {
           id: v.business.id,
           name: v.business.name,
+          phone: v.business.phone ?? null,
+          preferredContactMethod: v.business.preferredContactMethod ?? 'CALL',
           logo: v.business.logo
             ? {
                 id: v.business.logo.id,
@@ -1736,6 +1810,7 @@ export class AdminService {
           owner: {
             email: v.business.owner.email,
             username: v.business.owner.username,
+            phone: v.business.owner.phone ?? null,
           },
           category: {
             id: v.business.category.id,
@@ -1774,6 +1849,8 @@ export class AdminService {
       business: {
         id: v.business.id,
         name: v.business.name,
+        phone: v.business.phone ?? null,
+        preferredContactMethod: v.business.preferredContactMethod ?? 'CALL',
         logo: v.business.logo
           ? {
               id: v.business.logo.id,
@@ -1784,6 +1861,7 @@ export class AdminService {
         owner: {
           email: v.business.owner.email,
           username: v.business.owner.username,
+          phone: v.business.owner.phone ?? null,
         },
       },
     };

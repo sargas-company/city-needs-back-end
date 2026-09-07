@@ -80,6 +80,7 @@ model Business {
   name                        String
   description                 String
   phone                       String
+  preferredContactMethod      ContactMethod?             @default(CALL)
   launchProgramStatus         LaunchProgramStatus        @default(FREE)
   launchLockedAt              DateTime?
   launchDeadlineNotifiedAt    DateTime?
@@ -802,6 +803,13 @@ enum BookingStatus {
 enum BookingMode {
   INSTANT
   APPROVAL_REQUIRED
+}
+
+enum ContactMethod {
+  CALL
+  SMS
+  WHATSAPP
+  EMAIL
 }
 
 enum FileType {

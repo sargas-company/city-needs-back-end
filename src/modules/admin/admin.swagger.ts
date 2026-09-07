@@ -82,6 +82,29 @@ export function SwaggerAdminGetBusiness() {
   );
 }
 
+export function SwaggerAdminUpdateContactDetails() {
+  return applyDecorators(
+    ApiTags('Admin'),
+    ApiBearerAuth(),
+    ApiOperation({
+      summary: 'Update business and owner contact details (admin only)',
+    }),
+    ApiResponse({
+      status: 200,
+      description: 'Updated business details',
+      type: AdminBusinessDetailDto,
+    }),
+    ApiResponse({
+      status: 400,
+      description: 'Validation error or registered phone number already in use',
+    }),
+    ApiResponse({
+      status: 404,
+      description: 'Business not found',
+    }),
+  );
+}
+
 export function SwaggerAdminGetNeeds() {
   return applyDecorators(
     ApiTags('Admin'),
