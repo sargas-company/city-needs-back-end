@@ -28,7 +28,11 @@ export function SwaggerCreateChat() {
         type: 'object',
         properties: {
           businessId: { type: 'string', format: 'uuid', description: 'Required for END_USER' },
-          targetUserId: { type: 'string', format: 'uuid', description: 'Required for BUSINESS_OWNER' },
+          targetUserId: {
+            type: 'string',
+            format: 'uuid',
+            description: 'Required for BUSINESS_OWNER',
+          },
         },
       },
     }),
@@ -63,7 +67,10 @@ export function SwaggerSendMessage() {
     ApiUnauthorizedResponse({ description: 'Unauthorized' }),
     ApiForbiddenResponse({ description: 'Not a participant | attachment ownership violation' }),
     ApiNotFoundResponse({ description: 'Chat not found | attachment not found' }),
-    ApiBadRequestResponse({ description: 'Empty message | duplicate attachments | unsupported attachment type | exceeds limit' }),
+    ApiBadRequestResponse({
+      description:
+        'Empty message | duplicate attachments | unsupported attachment type | exceeds limit',
+    }),
   );
 }
 
@@ -73,9 +80,21 @@ export function SwaggerGetMessages() {
     ApiBearerAuth(),
     ApiOperation({ summary: 'Get messages in a chat (cursor pagination, oldest-first)' }),
     ApiParam({ name: 'id', description: 'Chat ID' }),
-    ApiQuery({ name: 'cursorCreatedAt', required: false, description: 'ISO date of the oldest message from the previous page' }),
-    ApiQuery({ name: 'cursorId', required: false, description: 'ID of the oldest message from the previous page' }),
-    ApiQuery({ name: 'limit', required: false, description: 'Number of messages per page (1–50, default 20)' }),
+    ApiQuery({
+      name: 'cursorCreatedAt',
+      required: false,
+      description: 'ISO date of the oldest message from the previous page',
+    }),
+    ApiQuery({
+      name: 'cursorId',
+      required: false,
+      description: 'ID of the oldest message from the previous page',
+    }),
+    ApiQuery({
+      name: 'limit',
+      required: false,
+      description: 'Number of messages per page (1–50, default 20)',
+    }),
     ApiOkResponse({ description: 'Messages retrieved' }),
     ApiUnauthorizedResponse({ description: 'Unauthorized' }),
     ApiForbiddenResponse({ description: 'You are not a participant of this chat' }),
@@ -87,8 +106,16 @@ export function SwaggerGetChats() {
     ApiTags('Chats'),
     ApiBearerAuth(),
     ApiOperation({ summary: 'Get chats for the current user (cursor pagination)' }),
-    ApiQuery({ name: 'cursor', required: false, description: 'Base64-encoded cursor from previous page meta.nextCursor' }),
-    ApiQuery({ name: 'limit', required: false, description: 'Number of chats per page (1–50, default 20)' }),
+    ApiQuery({
+      name: 'cursor',
+      required: false,
+      description: 'Base64-encoded cursor from previous page meta.nextCursor',
+    }),
+    ApiQuery({
+      name: 'limit',
+      required: false,
+      description: 'Number of chats per page (1–50, default 20)',
+    }),
     ApiOkResponse({ description: 'Chats retrieved' }),
     ApiUnauthorizedResponse({ description: 'Unauthorized' }),
   );
@@ -104,7 +131,9 @@ export function SwaggerEditMessage() {
     ApiBody({
       schema: {
         type: 'object',
-        properties: { text: { type: 'string', minLength: 1, maxLength: 2000, example: 'Updated text' } },
+        properties: {
+          text: { type: 'string', minLength: 1, maxLength: 2000, example: 'Updated text' },
+        },
         required: ['text'],
       },
     }),
@@ -170,7 +199,9 @@ export function SwaggerUploadChatAttachment() {
     ApiTags('Chats'),
     ApiBearerAuth(),
     ApiConsumes('multipart/form-data'),
-    ApiOperation({ summary: 'Upload a chat attachment image (returns fileId for use in sendMessage)' }),
+    ApiOperation({
+      summary: 'Upload a chat attachment image (returns fileId for use in sendMessage)',
+    }),
     ApiBody({
       schema: {
         type: 'object',
@@ -181,9 +212,14 @@ export function SwaggerUploadChatAttachment() {
         },
       },
     }),
-    ApiCreatedResponse({ description: 'Attachment uploaded. Returns fileId, url, mimeType, sizeBytes, originalName, type' }),
+    ApiCreatedResponse({
+      description:
+        'Attachment uploaded. Returns fileId, url, mimeType, sizeBytes, originalName, type',
+    }),
     ApiUnauthorizedResponse({ description: 'Unauthorized' }),
     ApiForbiddenResponse({ description: 'You are not a participant of this chat' }),
-    ApiBadRequestResponse({ description: 'file is required | unsupported type/extension | exceeds 15MB | invalid image' }),
+    ApiBadRequestResponse({
+      description: 'file is required | unsupported type/extension | exceeds 15MB | invalid image',
+    }),
   );
 }

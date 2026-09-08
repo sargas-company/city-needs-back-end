@@ -45,6 +45,7 @@ import { GetAdminBusinessesQueryDto } from './dto/get-admin-businesses-query.dto
 import { GetAdminNeedAuditLogQueryDto } from './dto/get-admin-need-audit-log-query.dto';
 import { GetAdminNeedNotificationsQueryDto } from './dto/get-admin-need-notifications-query.dto';
 import { GetAdminNeedsQueryDto } from './dto/get-admin-needs-query.dto';
+import { GetAdminStatisticsQueryDto } from './dto/get-admin-statistics-query.dto';
 import { GetAdminVerificationsQueryDto } from './dto/get-admin-verifications-query.dto';
 import { RejectBusinessVideoDto } from './dto/reject-business-video.dto';
 import { RejectVerificationDto } from './dto/reject-verification.dto';
@@ -164,8 +165,8 @@ export class AdminController {
 
   @Get('statistics/summary')
   @SwaggerAdminGetStatisticsSummary()
-  async getStatisticsSummary() {
-    const result = await this.adminService.getStatisticsSummary();
+  async getStatisticsSummary(@Query() query: GetAdminStatisticsQueryDto) {
+    const result = await this.adminService.getStatisticsSummary(query);
     return successResponse(result);
   }
 
@@ -283,10 +284,7 @@ export class AdminController {
 
   @Get('needs/:id/audit-log')
   @SwaggerAdminGetNeedAuditLog()
-  async getNeedAuditLog(
-    @Param('id') id: string,
-    @Query() query: GetAdminNeedAuditLogQueryDto,
-  ) {
+  async getNeedAuditLog(@Param('id') id: string, @Query() query: GetAdminNeedAuditLogQueryDto) {
     const result = await this.adminService.adminGetNeedAuditLog(id, query.limit, query.cursor);
     return successResponse<AdminNeedAuditLogResponseDto>(result);
   }

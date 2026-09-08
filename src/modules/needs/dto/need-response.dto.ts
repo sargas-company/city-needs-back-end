@@ -119,7 +119,10 @@ export class NeedResponseDto {
   @ApiProperty({ enum: NeedOutcomeStatus, example: NeedOutcomeStatus.PENDING })
   outcomeStatus!: NeedOutcomeStatus;
 
-  @ApiProperty({ example: false, description: 'True if 24h+ elapsed and feedback not yet submitted' })
+  @ApiProperty({
+    example: false,
+    description: 'True if 24h+ elapsed and feedback not yet submitted',
+  })
   isFeedbackPending!: boolean;
 
   @ApiProperty({ example: '2026-04-03T10:00:00.000Z' })

@@ -29,7 +29,11 @@ interface AuthRedirectPageOptions {
  * the user back into the mobile app via its custom URL scheme, with a manual
  * fallback button for browsers that block the automatic scheme redirect.
  */
-export function renderAuthRedirectPage({ title, message, deepLink }: AuthRedirectPageOptions): string {
+export function renderAuthRedirectPage({
+  title,
+  message,
+  deepLink,
+}: AuthRedirectPageOptions): string {
   const safeDeepLink = deepLink.replace(/"/g, '&quot;');
 
   return `<!DOCTYPE html>

@@ -46,7 +46,8 @@ export class AppLogger implements LoggerService {
     const entry: Record<string, any> = {
       level,
       timestamp: new Date().toISOString(),
-      message: typeof msg === 'string' ? msg : msg instanceof Error ? msg.message : JSON.stringify(msg),
+      message:
+        typeof msg === 'string' ? msg : msg instanceof Error ? msg.message : JSON.stringify(msg),
     };
 
     if (msg instanceof Error) {

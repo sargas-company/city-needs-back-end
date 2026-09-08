@@ -27,12 +27,23 @@ import { AdminBusinessDetailDto } from './dto/admin-business-detail.dto';
 import { AdminBusinessListItemDto } from './dto/admin-business-list-item.dto';
 import { AdminBusinessVideoActionResponseDto } from './dto/admin-business-video-action-response.dto';
 import { AdminBusinessesResponseDto } from './dto/admin-businesses-response.dto';
+import { AdminNeedActionResponseDto } from './dto/admin-need-action-response.dto';
+import {
+  AdminNeedAuditLogItemDto,
+  AdminNeedAuditLogResponseDto,
+} from './dto/admin-need-audit-log.dto';
 import { AdminNeedDetailDto } from './dto/admin-need-detail.dto';
 import { AdminNeedListItemDto } from './dto/admin-need-list-item.dto';
 import { AdminNeedNotificationStatsDto } from './dto/admin-need-notification-stats.dto';
 import { AdminNeedNotificationsResponseDto } from './dto/admin-need-notifications-response.dto';
 import { AdminNeedsResponseDto } from './dto/admin-needs-response.dto';
-import { AdminStatisticsSummaryDto } from './dto/admin-statistics-summary.dto';
+import {
+  AdminStatisticsSummaryDto,
+  BusinessByCategoryDto,
+  CategoryBreakdownItemDto,
+  StatusBreakdownItemDto,
+  TimelinePointDto,
+} from './dto/admin-statistics-summary.dto';
 import { AdminVerificationDetailDto } from './dto/admin-verification-detail.dto';
 import { AdminVerificationsResponseDto } from './dto/admin-verifications-response.dto';
 import { DeactivateBusinessResponseDto } from './dto/deactivate-business-response.dto';
@@ -43,16 +54,15 @@ import {
 import { GetAdminBusinessesQueryDto } from './dto/get-admin-businesses-query.dto';
 import { GetAdminNeedNotificationsQueryDto } from './dto/get-admin-need-notifications-query.dto';
 import { GetAdminNeedsQueryDto } from './dto/get-admin-needs-query.dto';
+import {
+  AdminStatisticsDatePreset,
+  GetAdminStatisticsQueryDto,
+} from './dto/get-admin-statistics-query.dto';
 import { GetAdminVerificationsQueryDto } from './dto/get-admin-verifications-query.dto';
 import { buildProfileCompletionSql } from './sql/business-profile-completion.sql';
 import { BILLING_GRACE_PERIOD_DAYS } from '../billing/config/billing-grace-period.config';
 import { LaunchProgramService } from '../launch-program/launch-program.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { AdminNeedActionResponseDto } from './dto/admin-need-action-response.dto';
-import {
-  AdminNeedAuditLogItemDto,
-  AdminNeedAuditLogResponseDto,
-} from './dto/admin-need-audit-log.dto';
 
 import type { GeoPointSql } from 'src/common/sql/geo-distance.sql';
 
@@ -173,10 +183,7 @@ const ADMIN_ARCHIVEABLE_STATUSES: NeedStatus[] = [
 ];
 
 /** Statuses where matching can usefully be re-run. */
-const ADMIN_REMATCHABLE_STATUSES: NeedStatus[] = [
-  NeedStatus.OPEN,
-  NeedStatus.MATCHED,
-];
+const ADMIN_REMATCHABLE_STATUSES: NeedStatus[] = [NeedStatus.OPEN, NeedStatus.MATCHED];
 
 @Injectable()
 export class AdminService {
@@ -947,60 +954,509 @@ export class AdminService {
     };
   }
 
-  async getStatisticsSummary(): Promise<AdminStatisticsSummaryDto> {
-    const result = await this.prisma.$queryRaw<Array<{ result: AdminStatisticsSummaryDto }>>`
+  async getStatisticsSummary(
+    query: GetAdminStatisticsQueryDto = {},
+  ): Promise<AdminStatisticsSummaryDto> {
+    const now = new Date();
+    let startDate: Date;
+    let endDate: Date;
+    let preset = query.datePreset ?? AdminStatisticsDatePreset.LAST_7_DAYS;
+
+    if (query.startDate || query.endDate) {
+      preset = AdminStatisticsDatePreset.CUSTOM;
+    }
+
+    switch (preset) {
+      case AdminStatisticsDatePreset.TODAY: {
+        startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+        endDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+        break;
+      }
+      case AdminStatisticsDatePreset.THIS_MONTH: {
+        startDate = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+        endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+        break;
+      }
+      case AdminStatisticsDatePreset.CUSTOM: {
+        if (query.startDate) {
+          const parsed = new Date(query.startDate);
+          startDate = isNaN(parsed.getTime())
+            ? new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
+            : new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate(), 0, 0, 0, 0);
+        } else {
+          startDate = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+        }
+
+        if (query.endDate) {
+          const parsed = new Date(query.endDate);
+          endDate = isNaN(parsed.getTime())
+            ? new Date()
+            : new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate(), 23, 59, 59, 999);
+        } else {
+          endDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+        }
+        break;
+      }
+      case AdminStatisticsDatePreset.ALL: {
+        startDate = new Date('2020-01-01T00:00:00.000Z');
+        endDate = new Date(now.getFullYear() + 1, 11, 31, 23, 59, 59, 999);
+        break;
+      }
+      case AdminStatisticsDatePreset.LAST_7_DAYS:
+      default: {
+        preset = AdminStatisticsDatePreset.LAST_7_DAYS;
+        const d = new Date(now);
+        d.setDate(d.getDate() - 6);
+        d.setHours(0, 0, 0, 0);
+        startDate = d;
+        endDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+        break;
+      }
+    }
+
+    const city = query.city?.trim() || null;
+    const categoryId = query.categoryId?.trim() || null;
+
+    let categoryTitle: string | null = null;
+    if (categoryId) {
+      const cat = await this.prisma.category.findUnique({
+        where: { id: categoryId },
+        select: { title: true },
+      });
+      categoryTitle = cat?.title ?? null;
+    }
+
+    // 1. Core Metrics Aggregation
+    const metricsRows = await this.prisma.$queryRaw<
+      Array<{
+        total_users: bigint;
+        new_users: bigint;
+        total_businesses: bigint;
+        new_businesses: bigint;
+        needs_posted: bigint;
+        matched_needs: bigint;
+        zero_match_needs: bigint;
+        completed_needs: bigint;
+        cancelled_needs: bigint;
+        total_reels: bigint;
+      }>
+    >`
       WITH
-        businesses_by_category AS (
-          SELECT
-            c.id as "categoryId",
-            c.title,
-            COUNT(b.id) as count
-          FROM categories c
-          LEFT JOIN businesses b
-            ON b."categoryId" = c.id
-            AND b.status IN ('ACTIVE', 'PENDING')
-          GROUP BY c.id, c.title
+        users_base AS (
+          SELECT u.id, u."createdAt", a.city
+          FROM users u
+          LEFT JOIN addresses a ON a."userId" = u.id
+          WHERE u.status != 'DELETED'
         ),
-
-        totals AS (
-          SELECT
-            (SELECT COUNT(*)
-             FROM users
-             WHERE status != 'DELETED') as users,
-
-            (SELECT COUNT(*)
-             FROM businesses
-             WHERE status IN ('ACTIVE', 'PENDING')) as businesses,
-
-            (SELECT COUNT(*)
-             FROM users
-             WHERE "createdAt" >= NOW() - INTERVAL '30 days'
-             AND status != 'DELETED') as "newUsers",
-
-            (SELECT COUNT(*)
-             FROM reels
-             WHERE status = 'ACTIVE') as reels
-        )
-
-      SELECT json_build_object(
-        'businessesByCategory', (
-          SELECT COALESCE(
-            json_agg(
-              row_to_json(businesses_by_category)
-              ORDER BY count DESC, title ASC
-            ),
-            '[]'::json
-          )
-          FROM businesses_by_category
+        businesses_base AS (
+          SELECT b.id, b."createdAt", b."categoryId", a.city
+          FROM businesses b
+          LEFT JOIN addresses a ON a."businessId" = b.id
+          WHERE b.status IN ('ACTIVE', 'PENDING')
         ),
-        'totals', (
-          SELECT row_to_json(totals)
-          FROM totals
+        needs_base AS (
+          SELECT 
+            n.id,
+            n.status,
+            n."categoryId",
+            n."createdAt",
+            n."matchedBusinessCount",
+            n."noMatchReason",
+            a.city,
+            CASE 
+              WHEN n."matchedBusinessCount" > 0 
+                OR n.status IN ('MATCHED', 'BUSINESS_RESPONDED', 'IN_PROGRESS', 'COMPLETED')
+                OR EXISTS (SELECT 1 FROM offers o WHERE o."needId" = n.id)
+              THEN true 
+              ELSE false 
+            END AS is_matched,
+            CASE 
+              WHEN n."noMatchReason" IS NOT NULL 
+                OR n."matchedBusinessCount" = 0 
+                OR (n."matchedBusinessCount" IS NULL 
+                    AND NOT EXISTS (SELECT 1 FROM offers o WHERE o."needId" = n.id) 
+                    AND n.status NOT IN ('MATCHED', 'BUSINESS_RESPONDED', 'IN_PROGRESS', 'COMPLETED'))
+              THEN true 
+              ELSE false 
+            END AS is_zero_match
+          FROM needs n
+          JOIN users u ON n."userId" = u.id
+          LEFT JOIN addresses a ON a."userId" = u.id
         )
-      ) as result
+      SELECT 
+        (SELECT COUNT(*) FROM users_base WHERE (${city}::text IS NULL OR city = ${city}::text)) AS total_users,
+        (SELECT COUNT(*) FROM users_base WHERE (${city}::text IS NULL OR city = ${city}::text) AND "createdAt" >= ${startDate} AND "createdAt" <= ${endDate}) AS new_users,
+        (SELECT COUNT(*) FROM businesses_base WHERE (${city}::text IS NULL OR city = ${city}::text) AND (${categoryId}::text IS NULL OR "categoryId" = ${categoryId}::text)) AS total_businesses,
+        (SELECT COUNT(*) FROM businesses_base WHERE (${city}::text IS NULL OR city = ${city}::text) AND (${categoryId}::text IS NULL OR "categoryId" = ${categoryId}::text) AND "createdAt" >= ${startDate} AND "createdAt" <= ${endDate}) AS new_businesses,
+        (SELECT COUNT(*) FROM needs_base WHERE (${city}::text IS NULL OR city = ${city}::text) AND (${categoryId}::text IS NULL OR "categoryId" = ${categoryId}::text) AND "createdAt" >= ${startDate} AND "createdAt" <= ${endDate}) AS needs_posted,
+        (SELECT COUNT(*) FROM needs_base WHERE (${city}::text IS NULL OR city = ${city}::text) AND (${categoryId}::text IS NULL OR "categoryId" = ${categoryId}::text) AND "createdAt" >= ${startDate} AND "createdAt" <= ${endDate} AND is_matched) AS matched_needs,
+        (SELECT COUNT(*) FROM needs_base WHERE (${city}::text IS NULL OR city = ${city}::text) AND (${categoryId}::text IS NULL OR "categoryId" = ${categoryId}::text) AND "createdAt" >= ${startDate} AND "createdAt" <= ${endDate} AND is_zero_match) AS zero_match_needs,
+        (SELECT COUNT(*) FROM needs_base WHERE (${city}::text IS NULL OR city = ${city}::text) AND (${categoryId}::text IS NULL OR "categoryId" = ${categoryId}::text) AND "createdAt" >= ${startDate} AND "createdAt" <= ${endDate} AND status = 'COMPLETED') AS completed_needs,
+        (SELECT COUNT(*) FROM needs_base WHERE (${city}::text IS NULL OR city = ${city}::text) AND (${categoryId}::text IS NULL OR "categoryId" = ${categoryId}::text) AND "createdAt" >= ${startDate} AND "createdAt" <= ${endDate} AND status = 'CANCELLED') AS cancelled_needs,
+        (SELECT COUNT(*) FROM reels WHERE status = 'ACTIVE') AS total_reels;
     `;
 
-    return result[0].result;
+    const metrics = metricsRows[0] || {
+      total_users: 0n,
+      new_users: 0n,
+      total_businesses: 0n,
+      new_businesses: 0n,
+      needs_posted: 0n,
+      matched_needs: 0n,
+      zero_match_needs: 0n,
+      completed_needs: 0n,
+      cancelled_needs: 0n,
+      total_reels: 0n,
+    };
+
+    const totalUsers = Number(metrics.total_users);
+    const newUsers = Number(metrics.new_users);
+    const totalBusinesses = Number(metrics.total_businesses);
+    const newBusinesses = Number(metrics.new_businesses);
+    const needsPosted = Number(metrics.needs_posted);
+    const matchedNeeds = Number(metrics.matched_needs);
+    const zeroMatchNeeds = Number(metrics.zero_match_needs);
+    const completedNeeds = Number(metrics.completed_needs);
+    const cancelledNeeds = Number(metrics.cancelled_needs);
+    const totalReels = Number(metrics.total_reels);
+
+    const conversionRate =
+      needsPosted > 0 ? Number(((completedNeeds / needsPosted) * 100).toFixed(1)) : 0;
+
+    const matchRate = needsPosted > 0 ? Number(((matchedNeeds / needsPosted) * 100).toFixed(1)) : 0;
+
+    // 2. Timeline Aggregation (bounded for continuous graphing)
+    const daySpan = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
+    let timeline: TimelinePointDto[] = [];
+
+    if (daySpan <= 90) {
+      const timelineRows = await this.prisma.$queryRaw<
+        Array<{
+          day: string;
+          needs_posted: bigint;
+          matched_needs: bigint;
+          completed_needs: bigint;
+          cancelled_needs: bigint;
+          new_users: bigint;
+          new_businesses: bigint;
+        }>
+      >`
+        WITH date_series AS (
+          SELECT generate_series(
+            date_trunc('day', ${startDate}::timestamp),
+            date_trunc('day', ${endDate}::timestamp),
+            interval '1 day'
+          )::date AS day
+        ),
+        needs_daily AS (
+          SELECT
+            date_trunc('day', n."createdAt")::date AS day,
+            COUNT(n.id) AS needs_posted,
+            COUNT(CASE WHEN n."matchedBusinessCount" > 0 OR n.status IN ('MATCHED', 'BUSINESS_RESPONDED', 'IN_PROGRESS', 'COMPLETED') OR EXISTS (SELECT 1 FROM offers o WHERE o."needId" = n.id) THEN 1 END) AS matched_needs,
+            COUNT(CASE WHEN n.status = 'COMPLETED' THEN 1 END) AS completed_needs,
+            COUNT(CASE WHEN n.status = 'CANCELLED' THEN 1 END) AS cancelled_needs
+          FROM needs n
+          JOIN users u ON n."userId" = u.id
+          LEFT JOIN addresses a ON a."userId" = u.id
+          WHERE (${city}::text IS NULL OR a.city = ${city}::text)
+            AND (${categoryId}::text IS NULL OR n."categoryId" = ${categoryId}::text)
+            AND n."createdAt" >= ${startDate} AND n."createdAt" <= ${endDate}
+          GROUP BY 1
+        ),
+        users_daily AS (
+          SELECT
+            date_trunc('day', u."createdAt")::date AS day,
+            COUNT(u.id) AS new_users
+          FROM users u
+          LEFT JOIN addresses a ON a."userId" = u.id
+          WHERE u.status != 'DELETED'
+            AND (${city}::text IS NULL OR a.city = ${city}::text)
+            AND u."createdAt" >= ${startDate} AND u."createdAt" <= ${endDate}
+          GROUP BY 1
+        ),
+        biz_daily AS (
+          SELECT
+            date_trunc('day', b."createdAt")::date AS day,
+            COUNT(b.id) AS new_businesses
+          FROM businesses b
+          LEFT JOIN addresses a ON a."businessId" = b.id
+          WHERE b.status IN ('ACTIVE', 'PENDING')
+            AND (${city}::text IS NULL OR a.city = ${city}::text)
+            AND (${categoryId}::text IS NULL OR b."categoryId" = ${categoryId}::text)
+            AND b."createdAt" >= ${startDate} AND b."createdAt" <= ${endDate}
+          GROUP BY 1
+        )
+        SELECT
+          to_char(ds.day, 'YYYY-MM-DD') AS day,
+          COALESCE(nd.needs_posted, 0) AS needs_posted,
+          COALESCE(nd.matched_needs, 0) AS matched_needs,
+          COALESCE(nd.completed_needs, 0) AS completed_needs,
+          COALESCE(nd.cancelled_needs, 0) AS cancelled_needs,
+          COALESCE(ud.new_users, 0) AS new_users,
+          COALESCE(bd.new_businesses, 0) AS new_businesses
+        FROM date_series ds
+        LEFT JOIN needs_daily nd ON nd.day = ds.day
+        LEFT JOIN users_daily ud ON ud.day = ds.day
+        LEFT JOIN biz_daily bd ON bd.day = ds.day
+        ORDER BY ds.day ASC;
+      `;
+
+      timeline = timelineRows.map((r) => {
+        const d = new Date(r.day + 'T00:00:00');
+        const formattedDate = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        return {
+          date: r.day,
+          formattedDate,
+          needsPosted: Number(r.needs_posted),
+          matchedNeeds: Number(r.matched_needs),
+          completedNeeds: Number(r.completed_needs),
+          cancelledNeeds: Number(r.cancelled_needs),
+          newUsers: Number(r.new_users),
+          newBusinesses: Number(r.new_businesses),
+        };
+      });
+    } else {
+      // For spans > 90 days, group by active dates
+      const timelineRows = await this.prisma.$queryRaw<
+        Array<{
+          day: string;
+          needs_posted: bigint;
+          matched_needs: bigint;
+          completed_needs: bigint;
+          cancelled_needs: bigint;
+          new_users: bigint;
+          new_businesses: bigint;
+        }>
+      >`
+        WITH events AS (
+          SELECT date_trunc('day', "createdAt")::date AS day FROM needs
+          WHERE "createdAt" >= ${startDate} AND "createdAt" <= ${endDate}
+          UNION
+          SELECT date_trunc('day', "createdAt")::date AS day FROM users
+          WHERE "createdAt" >= ${startDate} AND "createdAt" <= ${endDate}
+          UNION
+          SELECT date_trunc('day', "createdAt")::date AS day FROM businesses
+          WHERE "createdAt" >= ${startDate} AND "createdAt" <= ${endDate}
+        ),
+        needs_daily AS (
+          SELECT
+            date_trunc('day', n."createdAt")::date AS day,
+            COUNT(n.id) AS needs_posted,
+            COUNT(CASE WHEN n."matchedBusinessCount" > 0 OR n.status IN ('MATCHED', 'BUSINESS_RESPONDED', 'IN_PROGRESS', 'COMPLETED') OR EXISTS (SELECT 1 FROM offers o WHERE o."needId" = n.id) THEN 1 END) AS matched_needs,
+            COUNT(CASE WHEN n.status = 'COMPLETED' THEN 1 END) AS completed_needs,
+            COUNT(CASE WHEN n.status = 'CANCELLED' THEN 1 END) AS cancelled_needs
+          FROM needs n
+          JOIN users u ON n."userId" = u.id
+          LEFT JOIN addresses a ON a."userId" = u.id
+          WHERE (${city}::text IS NULL OR a.city = ${city}::text)
+            AND (${categoryId}::text IS NULL OR n."categoryId" = ${categoryId}::text)
+            AND n."createdAt" >= ${startDate} AND n."createdAt" <= ${endDate}
+          GROUP BY 1
+        ),
+        users_daily AS (
+          SELECT
+            date_trunc('day', u."createdAt")::date AS day,
+            COUNT(u.id) AS new_users
+          FROM users u
+          LEFT JOIN addresses a ON a."userId" = u.id
+          WHERE u.status != 'DELETED'
+            AND (${city}::text IS NULL OR a.city = ${city}::text)
+            AND u."createdAt" >= ${startDate} AND u."createdAt" <= ${endDate}
+          GROUP BY 1
+        ),
+        biz_daily AS (
+          SELECT
+            date_trunc('day', b."createdAt")::date AS day,
+            COUNT(b.id) AS new_businesses
+          FROM businesses b
+          LEFT JOIN addresses a ON a."businessId" = b.id
+          WHERE b.status IN ('ACTIVE', 'PENDING')
+            AND (${city}::text IS NULL OR a.city = ${city}::text)
+            AND (${categoryId}::text IS NULL OR b."categoryId" = ${categoryId}::text)
+            AND b."createdAt" >= ${startDate} AND b."createdAt" <= ${endDate}
+          GROUP BY 1
+        )
+        SELECT
+          to_char(e.day, 'YYYY-MM-DD') AS day,
+          COALESCE(nd.needs_posted, 0) AS needs_posted,
+          COALESCE(nd.matched_needs, 0) AS matched_needs,
+          COALESCE(nd.completed_needs, 0) AS completed_needs,
+          COALESCE(nd.cancelled_needs, 0) AS cancelled_needs,
+          COALESCE(ud.new_users, 0) AS new_users,
+          COALESCE(bd.new_businesses, 0) AS new_businesses
+        FROM events e
+        LEFT JOIN needs_daily nd ON nd.day = e.day
+        LEFT JOIN users_daily ud ON ud.day = e.day
+        LEFT JOIN biz_daily bd ON bd.day = e.day
+        ORDER BY e.day ASC;
+      `;
+
+      timeline = timelineRows.map((r) => {
+        const d = new Date(r.day + 'T00:00:00');
+        const formattedDate = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        return {
+          date: r.day,
+          formattedDate,
+          needsPosted: Number(r.needs_posted),
+          matchedNeeds: Number(r.matched_needs),
+          completedNeeds: Number(r.completed_needs),
+          cancelledNeeds: Number(r.cancelled_needs),
+          newUsers: Number(r.new_users),
+          newBusinesses: Number(r.new_businesses),
+        };
+      });
+    }
+
+    // 3. Category Breakdown
+    const catRows = await this.prisma.$queryRaw<
+      Array<{
+        categoryId: string;
+        title: string;
+        needs_count: bigint;
+        businesses_count: bigint;
+        completed_count: bigint;
+      }>
+    >`
+      SELECT
+        c.id as "categoryId",
+        c.title,
+        COUNT(DISTINCT n.id) as needs_count,
+        COUNT(DISTINCT b.id) as businesses_count,
+        COUNT(DISTINCT CASE WHEN n.status = 'COMPLETED' THEN n.id END) as completed_count
+      FROM categories c
+      LEFT JOIN needs n 
+        ON n."categoryId" = c.id
+        AND (${city}::text IS NULL OR EXISTS (
+          SELECT 1 FROM users nu
+          LEFT JOIN addresses na ON na."userId" = nu.id
+          WHERE nu.id = n."userId" AND na.city = ${city}::text
+        ))
+        AND n."createdAt" >= ${startDate} AND n."createdAt" <= ${endDate}
+      LEFT JOIN businesses b 
+        ON b."categoryId" = c.id
+        AND b.status IN ('ACTIVE', 'PENDING')
+        AND (${city}::text IS NULL OR EXISTS (
+          SELECT 1 FROM addresses ba WHERE ba."businessId" = b.id AND ba.city = ${city}::text
+        ))
+      GROUP BY c.id, c.title
+      ORDER BY needs_count DESC, businesses_count DESC, c.title ASC;
+    `;
+
+    const categoryBreakdown: CategoryBreakdownItemDto[] = catRows.map((r) => ({
+      categoryId: r.categoryId,
+      title: r.title,
+      needsCount: Number(r.needs_count),
+      businessesCount: Number(r.businesses_count),
+      completedCount: Number(r.completed_count),
+    }));
+
+    // Backwards-compatible businessesByCategory
+    const businessesByCategory: BusinessByCategoryDto[] = categoryBreakdown.map((c) => ({
+      categoryId: c.categoryId,
+      title: c.title,
+      count: c.businessesCount,
+    }));
+
+    // 4. Status Breakdown
+    const statusRows = await this.prisma.$queryRaw<
+      Array<{
+        status: string;
+        count: bigint;
+      }>
+    >`
+      SELECT
+        n.status,
+        COUNT(n.id) as count
+      FROM needs n
+      JOIN users u ON n."userId" = u.id
+      LEFT JOIN addresses a ON a."userId" = u.id
+      WHERE (${city}::text IS NULL OR a.city = ${city}::text)
+        AND (${categoryId}::text IS NULL OR n."categoryId" = ${categoryId}::text)
+        AND n."createdAt" >= ${startDate} AND n."createdAt" <= ${endDate}
+      GROUP BY n.status
+      ORDER BY count DESC;
+    `;
+
+    const ALL_STATUS_CONFIG: Array<{ status: NeedStatus; label: string; color: string }> = [
+      { status: NeedStatus.OPEN, label: 'Open', color: '#06B6D4' },
+      { status: NeedStatus.MATCHED, label: 'Matched', color: '#3B82F6' },
+      { status: NeedStatus.BUSINESS_RESPONDED, label: 'Responded', color: '#8B5CF6' },
+      { status: NeedStatus.IN_PROGRESS, label: 'In Progress', color: '#F59E0B' },
+      { status: NeedStatus.COMPLETED, label: 'Completed', color: '#10B981' },
+      { status: NeedStatus.CANCELLED, label: 'Cancelled', color: '#EF4444' },
+      { status: NeedStatus.EXPIRED, label: 'Expired', color: '#64748B' },
+      { status: NeedStatus.ARCHIVED, label: 'Archived', color: '#94A3B8' },
+    ];
+
+    const countsByStatus = new Map<string, number>();
+    for (const r of statusRows) {
+      countsByStatus.set(r.status, Number(r.count));
+    }
+
+    const statusBreakdown: StatusBreakdownItemDto[] = ALL_STATUS_CONFIG.map((item) => ({
+      status: item.status,
+      label: item.label,
+      count: countsByStatus.get(item.status) || 0,
+      color: item.color,
+    }));
+
+    const definitions = {
+      totalUsers:
+        'Total registered platform users with active accounts (excluding deleted accounts), scoped to the selected city if filtered.',
+      newUsers:
+        'Number of new users who registered on the platform within the selected date range and city filter.',
+      totalBusinesses:
+        'Total registered businesses currently in ACTIVE or PENDING status, scoped to the selected city and category filters.',
+      newBusinesses:
+        'Number of businesses onboarded within the selected date range, matching the city and category filters.',
+      needsPosted:
+        'Total number of needs submitted by community users within the selected date range, filtered by user city and need category.',
+      matchedNeeds:
+        'Needs created in the date range that successfully connected with ≥1 business (matchedBusinessCount > 0, received offers, or progressed to MATCHED, BUSINESS_RESPONDED, IN_PROGRESS, or COMPLETED status).',
+      zeroMatchNeeds:
+        'Needs created in the date range that did not connect with any business (noMatchReason recorded, matchedBusinessCount = 0, or expired/open with 0 offers).',
+      completedNeeds:
+        'Needs created in the date range that reached COMPLETED status, representing verified successful marketplace fulfillment.',
+      cancelledNeeds:
+        'Needs created in the date range that were marked CANCELLED by the user or admin.',
+      conversionRate:
+        'Marketplace fulfillment rate: percentage of posted needs that reached completion ((Completed Needs / Needs Posted) × 100). Returns 0.0% when 0 needs were posted.',
+      matchRate:
+        'Discovery match rate: percentage of posted needs that matched at least one business ((Matched Needs / Needs Posted) × 100). Returns 0.0% when 0 needs were posted.',
+    };
+
+    return {
+      totalUsers,
+      newUsers,
+      totalBusinesses,
+      newBusinesses,
+      needsPosted,
+      matchedNeeds,
+      zeroMatchNeeds,
+      completedNeeds,
+      cancelledNeeds,
+      conversionRate,
+      matchRate,
+      definitions,
+      timeline,
+      categoryBreakdown,
+      statusBreakdown,
+      filterSummary: {
+        datePreset: preset,
+        startDate: startDate.toISOString(),
+        endDate: endDate.toISOString(),
+        city,
+        categoryId,
+        categoryTitle,
+      },
+      businessesByCategory,
+      totals: {
+        users: totalUsers,
+        businesses: totalBusinesses,
+        newUsers,
+        reels: totalReels,
+      },
+    };
   }
 
   async getVerifications(
@@ -2045,7 +2501,10 @@ export class AdminService {
 
       if (!need) throw new NotFoundException('Need not found');
 
-      if (!ADMIN_ARCHIVEABLE_STATUSES.includes(need.status) && need.status !== NeedStatus.ARCHIVED) {
+      if (
+        !ADMIN_ARCHIVEABLE_STATUSES.includes(need.status) &&
+        need.status !== NeedStatus.ARCHIVED
+      ) {
         throw new BadRequestException(
           `Only completed, cancelled or expired needs can be archived. Current status: ${need.status}`,
         );
@@ -2116,7 +2575,11 @@ export class AdminService {
       let targetStatus: NeedStatus = NeedStatus.COMPLETED;
       if (lastArchiveLog && lastArchiveLog.meta && typeof lastArchiveLog.meta === 'object') {
         const prev = (lastArchiveLog.meta as { previousStatus?: string }).previousStatus;
-        if (prev && Object.values(NeedStatus).includes(prev as NeedStatus) && prev !== NeedStatus.ARCHIVED) {
+        if (
+          prev &&
+          Object.values(NeedStatus).includes(prev as NeedStatus) &&
+          prev !== NeedStatus.ARCHIVED
+        ) {
           targetStatus = prev as NeedStatus;
         }
       }
