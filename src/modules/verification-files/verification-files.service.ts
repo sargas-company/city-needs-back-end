@@ -276,10 +276,18 @@ export class VerificationFilesService {
 
     await this.prisma.file.delete({ where: { id: file.id } });
 
+    // Fire-and-forget, as in UploadSessionsService: the row is already gone, so the caller has its
+    // answer, and the S3 round trip only decides whether an object is orphaned — which this
+    // `.catch()` already tolerates. Awaiting it used to put S3 latency (no timeouts on the client,
+    // up to 3 retries) inside the HTTP response, so a slow bucket blew past the mobile app's 15 s
+    // request timeout and the user got "Network error" on a file that had in fact been deleted.
     if (storageKey) {
-      await this.storage.deleteObject(storageKey).catch((e) => {
-        this.logger.warn(`Failed to delete S3 object: ${storageKey} ${String(e)}`);
-      });
+      setImmediate(
+        () =>
+          void this.storage.deleteObject(storageKey).catch((e) => {
+            this.logger.warn(`Failed to delete S3 object: ${storageKey} ${String(e)}`);
+          }),
+      );
     }
   }
 

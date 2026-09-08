@@ -10,6 +10,7 @@ import {
 } from '@nestjs/swagger';
 import { User } from '@prisma/client';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
+import { SkipBusinessVerification } from 'src/common/decorators/skip-business-verification.decorator';
 import { DbUserAuthGuard } from 'src/common/guards/db-user-auth.guard';
 import { successResponse } from 'src/common/utils/response.util';
 import { UpdateBusinessHoursDto } from 'src/modules/business-hours/dto/update-business-hours.dto';
@@ -47,6 +48,14 @@ import { OnboardingService } from './onboarding.service';
   UpdateBusinessHoursDto,
 )
 @Controller('onboarding')
+// The verification gate must never fence off the endpoint that resolves it. Without this the global
+// BusinessVerificationGuard answers 403 VERIFICATION_REQUIRED to /onboarding/submit as soon as a
+// business owner's grace period is over, which blocks BUSINESS_VERIFICATION_SUBMIT *and*
+// BUSINESS_VERIFICATION_SKIP: the account can never leave onboardingStep 4 and is stuck on the
+// verification screen forever, reinstall included. Nothing is loosened here — the step handlers do
+// their own gating (computeStatus -> allowedActions, handleBusinessVerificationSkip), and this is
+// the same treatment /auth, /onboarding/verification-file and /onboarding/upload-session get.
+@SkipBusinessVerification()
 export class OnboardingController {
   constructor(private readonly onboardingService: OnboardingService) {}
 

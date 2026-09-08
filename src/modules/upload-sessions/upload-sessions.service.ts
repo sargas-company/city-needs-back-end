@@ -305,10 +305,18 @@ export class UploadSessionsService {
       });
     });
 
+    // Fire-and-forget, like the old-logo and old-video cleanups above: the transaction has already
+    // committed, so nothing about the response depends on S3, and awaiting it only exposed the
+    // caller to unbounded bucket latency.
     if (storageKey) {
-      await this.storage.deleteObject(storageKey).catch((e) => {
-        this.logger.warn(`Failed to delete S3 object after DB delete: ${storageKey} ${String(e)}`);
-      });
+      setImmediate(
+        () =>
+          void this.storage.deleteObject(storageKey).catch((e) => {
+            this.logger.warn(
+              `Failed to delete S3 object after DB delete: ${storageKey} ${String(e)}`,
+            );
+          }),
+      );
     }
 
     return this.toDto(updated);
