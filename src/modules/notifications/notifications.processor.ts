@@ -20,6 +20,7 @@ import { FirebaseService } from 'src/firebase/firebase.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 import { NOTIFICATION_TEMPLATES } from './notification.templates';
+import { NotificationsService } from './notifications.service';
 import { MailService } from '../mail/mail.service';
 
 const FCM_MAX_TOKENS = 500;
@@ -93,6 +94,9 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
     private readonly apnsService: ApnsService,
     private readonly configService: ConfigService,
     private readonly mailService: MailService,
+    // Only for `emitCreated`: rows this processor writes itself have to reach the user's
+    // open sockets exactly like the ones `sendToUser` writes.
+    private readonly notificationsService: NotificationsService,
 
     @InjectQueue('notifications')
     private readonly notificationQueue: Queue,
@@ -167,6 +171,11 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
         },
       });
       notificationId = created.id;
+      this.notificationsService.emitCreated({
+        userId: booking.userId,
+        notificationId,
+        type: NotificationType.BOOKING_REMINDER,
+      });
     } catch (error: unknown) {
       this.logger.error(
         `Failed to create reminder notification for booking ${bookingId}: ${String(error)}`,
@@ -287,6 +296,12 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
             body,
             data: pushData,
           },
+        });
+
+        this.notificationsService.emitCreated({
+          userId,
+          notificationId: created.id,
+          type: NotificationType.REEL_FROM_SAVED_BUSINESS,
         });
 
         await this.sendPush(userId, {
@@ -460,6 +475,11 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
           },
         });
         notificationId = created.id;
+        this.notificationsService.emitCreated({
+          userId,
+          notificationId,
+          type: NotificationType.NEED_CREATED_NEARBY,
+        });
       } catch (error: unknown) {
         this.logger.error(
           `Failed to notify business owner ${userId} for need ${needId}: ${String(error)}`,

@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { NotificationType, User } from '@prisma/client';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
@@ -9,8 +9,10 @@ import { successResponse } from 'src/common/utils/response.util';
 
 import { NotificationsService } from './notifications.service';
 import {
+  SwaggerClearNotifications,
   SwaggerConfirmDelivered,
   SwaggerConfirmOpened,
+  SwaggerDeleteNotification,
   SwaggerListNotifications,
   SwaggerMarkAllAsRead,
   SwaggerMarkAsRead,
@@ -93,6 +95,28 @@ export class NotificationsController {
     return successResponse({
       data: { success: true },
       message: 'All notifications marked as read',
+    });
+  }
+
+  @Delete(':id')
+  @SwaggerDeleteNotification()
+  async remove(@CurrentUser() user: User, @Param('id') id: string) {
+    const found = await this.notificationsService.deleteOne(user.id, id);
+
+    return successResponse({
+      data: found ? { success: true } : null,
+      message: found ? 'Notification deleted' : 'Notification not found',
+    });
+  }
+
+  @Delete()
+  @SwaggerClearNotifications()
+  async clear(@CurrentUser() user: User) {
+    const count = await this.notificationsService.deleteAll(user.id);
+
+    return successResponse({
+      data: { count },
+      message: 'Notifications cleared',
     });
   }
 

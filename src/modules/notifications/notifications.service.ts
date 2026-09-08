@@ -1,10 +1,12 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable, Logger } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { NeedNotificationStatus, NotificationType } from '@prisma/client';
 import { Queue } from 'bullmq';
 import { BOOKING_REMINDER_CONFIG } from 'src/common/config/booking.config';
 import { PrismaService } from 'src/prisma/prisma.service';
 
+import { NOTIFICATION_CREATED_EVENT, type NotificationCreatedPayload } from './notification.events';
 import { NOTIFICATION_TEMPLATES } from './notification.templates';
 
 interface SendToUserOptions {
@@ -28,9 +30,28 @@ export class NotificationsService {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly eventEmitter: EventEmitter2,
     @InjectQueue('notifications')
     private readonly notificationQueue: Queue<Record<string, unknown>>,
   ) {}
+
+  /**
+   * Announces a freshly created notification to the user's open sockets.
+   *
+   * Public because `NotificationsProcessor` creates rows of its own (booking reminders, reel
+   * and need batches) and has to announce them the same way. Swallows its own failures: the
+   * push behind the notification is the delivery path that survives a closed app, and it must
+   * never be lost to a broken broadcast.
+   */
+  emitCreated(payload: NotificationCreatedPayload): void {
+    try {
+      this.eventEmitter.emit(NOTIFICATION_CREATED_EVENT, payload);
+    } catch (error: unknown) {
+      this.logger.error(
+        `Failed to emit ${NOTIFICATION_CREATED_EVENT} for user ${payload.userId}: ${String(error)}`,
+      );
+    }
+  }
 
   async listByUser(userId: string, options?: { cursor?: string; limit?: number }) {
     const limit = Math.min(options?.limit ?? 20, 50);
@@ -151,6 +172,28 @@ export class NotificationsService {
     });
   }
 
+  /**
+   * Deletes a single notification. The `userId` in `where` is the ownership check: another
+   * user's row is simply not matched, so no pre-read is needed and the answer is the same
+   * `count: 0` as for an id that no longer exists.
+   */
+  async deleteOne(userId: string, notificationId: string): Promise<boolean> {
+    const { count } = await this.prisma.notification.deleteMany({
+      where: { id: notificationId, userId },
+    });
+
+    return count > 0;
+  }
+
+  /** Clears the whole notification history of one user. Returns how many rows went. */
+  async deleteAll(userId: string): Promise<number> {
+    const { count } = await this.prisma.notification.deleteMany({
+      where: { userId },
+    });
+
+    return count;
+  }
+
   async sendToUser(options: SendToUserOptions): Promise<void> {
     const { userId, type, data } = options;
 
@@ -167,6 +210,8 @@ export class NotificationsService {
       const created = await this.prisma.notification.create({
         data: { userId, type, title, body, data },
       });
+
+      this.emitCreated({ userId, notificationId: created.id, type });
 
       await this.notificationQueue.add(
         'send-push',

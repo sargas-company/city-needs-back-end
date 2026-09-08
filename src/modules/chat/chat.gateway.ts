@@ -1,4 +1,5 @@
 import { ForbiddenException, Inject, Logger, forwardRef } from '@nestjs/common';
+import { OnEvent } from '@nestjs/event-emitter';
 import {
   ConnectedSocket,
   MessageBody,
@@ -12,6 +13,10 @@ import {
 import { Message } from '@prisma/client';
 import { Server, Socket } from 'socket.io';
 import { FirebaseService } from 'src/firebase/firebase.service';
+import {
+  NOTIFICATION_CREATED_EVENT,
+  type NotificationCreatedPayload,
+} from 'src/modules/notifications/notification.events';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 import { ChatService } from './chat.service';
@@ -324,6 +329,31 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       messageId,
       isDeleted: true,
     });
+  }
+
+  /**
+   * Notifications are not chat, but the mailbox rooms are defined here and every authenticated
+   * socket already sits in its own — so this gateway is the one place that can reach a user
+   * wherever they are in the app.
+   *
+   * Carries no unread count on purpose: the client re-reads `/notifications/unread-count`, the
+   * same call the push handler makes, which keeps one source of truth for the number and makes
+   * a duplicated or out-of-order event harmless. A user with no open socket simply misses it —
+   * the push, and the focus refetch behind it, still cover that case.
+   */
+  @OnEvent(NOTIFICATION_CREATED_EVENT)
+  handleNotificationCreated(payload: NotificationCreatedPayload): void {
+    try {
+      this.emitToUsers([payload.userId], 'notification_created', {
+        notificationId: payload.notificationId,
+        type: payload.type,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Failed to broadcast notification ${payload.notificationId} to user ${payload.userId}`,
+        error,
+      );
+    }
   }
 
   // socket.io de-duplicates recipients across the listed rooms, so a user with

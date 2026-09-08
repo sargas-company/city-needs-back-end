@@ -159,3 +159,45 @@ export function SwaggerTestPush() {
     }),
   );
 }
+
+export function SwaggerDeleteNotification() {
+  return applyDecorators(
+    ApiTags('Notifications'),
+    ApiBearerAuth(),
+    ApiOperation({
+      summary: 'Delete notification',
+      description:
+        'Deletes a single notification of the authenticated user. An id that is already gone ' +
+        'answers 200 with a null payload, so a repeated delete is not an error.',
+    }),
+    ApiParam({
+      name: 'id',
+      description: 'Notification ID',
+      example: 'uuid',
+    }),
+    ApiOkResponse({
+      description: 'Notification deleted',
+    }),
+    ApiUnauthorizedResponse({
+      description: 'Unauthorized',
+    }),
+  );
+}
+
+export function SwaggerClearNotifications() {
+  return applyDecorators(
+    ApiTags('Notifications'),
+    ApiBearerAuth(),
+    ApiOperation({
+      summary: 'Clear all notifications',
+      description:
+        'Deletes every notification of the authenticated user and returns how many were removed.',
+    }),
+    ApiOkResponse({
+      description: 'Notifications cleared',
+    }),
+    ApiUnauthorizedResponse({
+      description: 'Unauthorized',
+    }),
+  );
+}

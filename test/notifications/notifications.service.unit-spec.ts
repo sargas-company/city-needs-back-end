@@ -1,4 +1,5 @@
 import { getQueueToken } from '@nestjs/bullmq';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Test, TestingModule } from '@nestjs/testing';
 import { NeedNotificationStatus } from '@prisma/client';
 
@@ -23,6 +24,7 @@ describe('NotificationsService delivery confirmations', () => {
         NotificationsService,
         { provide: PrismaService, useValue: prisma },
         { provide: getQueueToken('notifications'), useValue: { add: jest.fn() } },
+        { provide: EventEmitter2, useValue: { emit: jest.fn() } },
       ],
     }).compile();
 
