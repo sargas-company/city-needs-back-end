@@ -54,7 +54,7 @@ export class ChatService {
     private readonly prisma: PrismaService,
     private readonly chatGateway: ChatGateway,
     private readonly notificationsService: NotificationsService,
-  ) {}
+  ) { }
 
   async createChat(
     currentUser: User,

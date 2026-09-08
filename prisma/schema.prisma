@@ -74,12 +74,20 @@ model Location {
   @@map("locations")
 }
 
+enum ContactMethod {
+  CALL
+  SMS
+  WHATSAPP
+  EMAIL
+}
+
 model Business {
   id                          String                     @id @default(uuid())
   ownerUserId                 String                     @unique
   name                        String
   description                 String
   phone                       String
+  preferredContactMethod      ContactMethod?
   launchProgramStatus         LaunchProgramStatus        @default(FREE)
   launchLockedAt              DateTime?
   launchDeadlineNotifiedAt    DateTime?
@@ -125,6 +133,7 @@ model Business {
   needViews                   NeedView[]
   needFeedbacks               NeedFeedback[]             @relation("HiredBusinessFeedbacks")
   needNotificationDeliveries  NeedNotificationDelivery[]
+  needResponses               BusinessNeedResponse[]
 
   @@index([categoryId])
   @@index([status, categoryId])
@@ -1291,6 +1300,7 @@ model Need {
   feedback               NeedFeedback?
   notificationDeliveries NeedNotificationDelivery[]
   auditLogs              NeedAuditLog[]
+  businessResponses      BusinessNeedResponse[]
 
   matchedBusinessCount Int?
   noMatchReason        NeedNoMatchReason?
@@ -1380,6 +1390,35 @@ model NeedView {
   @@unique([needId, businessId])
   @@index([businessId])
   @@map("need_views")
+}
+
+enum BusinessNeedResponseType {
+  INTERESTED
+  CONTACTED_USER
+  NOT_RELEVANT
+  TOO_FAR
+  UNAVAILABLE
+  ALREADY_COMPLETED
+}
+
+/// One response per (need, business) pair recording what happened after receiving a need.
+model BusinessNeedResponse {
+  id         String                   @id @default(uuid())
+  needId     String
+  businessId String
+  response   BusinessNeedResponseType
+  note       String?
+  createdAt  DateTime                 @default(now())
+  updatedAt  DateTime                 @updatedAt
+
+  need     Need     @relation(fields: [needId], references: [id], onDelete: Cascade)
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@unique([needId, businessId])
+  @@index([businessId])
+  @@index([needId])
+  @@index([response])
+  @@map("business_need_responses")
 }
 
 model NeedFeedback {
