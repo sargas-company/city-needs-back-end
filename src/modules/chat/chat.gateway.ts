@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import { ForbiddenException, Inject, Logger, forwardRef } from '@nestjs/common';
 import {
   ConnectedSocket,
   MessageBody,
@@ -14,7 +14,22 @@ import { Server, Socket } from 'socket.io';
 import { FirebaseService } from 'src/firebase/firebase.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 
+import { ChatService } from './chat.service';
 import { MessagePayload } from './chat.types';
+
+// Two room families with different meanings:
+//   `user:<userId>` — the user's mailbox. Every socket joins it on connect, so
+//     event delivery never depends on when a chat was created. All chat events
+//     are addressed to the participants' mailboxes.
+//   `<chatId>`      — who currently has that chat screen open (join_room /
+//     leave_room). Drives typing indicators and push suppression only.
+const userRoom = (userId: string): string => `user:${userId}`;
+
+// A reconnecting socket loses its rooms and the clients do not re-issue
+// join_room, so an open chat screen would silently stop being "open" after a
+// network blip. Remember the chats a user had open for a short window and
+// restore them on the next connect.
+const OPEN_CHAT_RESTORE_TTL_MS = 60_000;
 
 @WebSocketGateway({ cors: { origin: '*' } })
 export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
@@ -26,14 +41,27 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   // userId → set of active socketIds (supports multiple tabs/devices)
   private readonly onlineUsers = new Map<string, Set<string>>();
 
+  // userId → chat rooms open at disconnect, valid until expiresAt
+  private readonly recentOpenChats = new Map<string, { chatIds: Set<string>; expiresAt: number }>();
+
   constructor(
     private readonly firebaseService: FirebaseService,
     private readonly prisma: PrismaService,
+    // Circular by design: the service emits through the gateway, the gateway
+    // delegates its DB-mutating handlers to the service.
+    @Inject(forwardRef(() => ChatService))
+    private readonly chatService: ChatService,
   ) {}
 
   isOnline(userId: string): boolean {
     const sockets = this.onlineUsers.get(userId);
     return !!sockets && sockets.size > 0;
+  }
+
+  // True while at least one of the user's sockets has this chat screen open.
+  async isViewingChat(userId: string, chatId: string): Promise<boolean> {
+    const sockets = await this.server.in(chatId).fetchSockets();
+    return sockets.some((socket) => socket.data.userId === userId);
   }
 
   async handleConnection(client: Socket): Promise<void> {
@@ -68,11 +96,17 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       }
 
       client.data.userId = user.id;
+      client.data.openChatIds = new Set<string>();
+
+      // The mailbox is the only room required for delivery. Chat rooms are
+      // joined on demand, so chats created after this connection still work.
+      await client.join(userRoom(user.id));
+
+      await this.restoreOpenChats(client, user.id);
 
       const chatRows = await this.prisma.chatParticipant.findMany({
         where: { userId: user.id },
         select: {
-          chatId: true,
           chat: {
             select: {
               participants: {
@@ -84,34 +118,21 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         },
       });
 
-      const chatIds = chatRows.map((r) => r.chatId);
-      client.data.chatIds = chatIds;
-
-      await Promise.all(chatIds.map((id) => client.join(id)));
+      const partnerIds = [
+        ...new Set(chatRows.flatMap((row) => row.chat.participants.map((p) => p.userId))),
+      ];
+      client.data.partnerIds = partnerIds;
 
       if (!this.onlineUsers.has(user.id)) {
         this.onlineUsers.set(user.id, new Set());
       }
       this.onlineUsers.get(user.id)!.add(client.id);
 
-      for (const chatId of chatIds) {
-        this.server.to(chatId).emit('user_online', { userId: user.id, isOnline: true });
-      }
-
-      const partnerIds = new Set<string>();
-      for (const row of chatRows) {
-        for (const p of row.chat.participants) {
-          partnerIds.add(p.userId);
-        }
-      }
+      this.emitToUsers(partnerIds, 'user_online', { userId: user.id, isOnline: true });
 
       for (const partnerId of partnerIds) {
         client.emit('user_online', { userId: partnerId, isOnline: this.isOnline(partnerId) });
       }
-
-      // Auto-join all existing chat rooms so realtime events are delivered
-      // without requiring an explicit join_room call for each chat.
-      await client.join(chatIds);
 
       this.logger.debug(`Client connected: ${client.id} (userId=${user.id})`);
     } catch (err) {
@@ -125,15 +146,15 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const userId = client.data.userId as string | undefined;
 
     if (userId) {
+      this.rememberOpenChats(userId, client.data.openChatIds as Set<string> | undefined);
+
       const sockets = this.onlineUsers.get(userId);
       if (sockets) {
         sockets.delete(client.id);
         if (sockets.size === 0) {
           this.onlineUsers.delete(userId);
-          const chatIds = (client.data.chatIds as string[]) ?? [];
-          for (const chatId of chatIds) {
-            this.server.to(chatId).emit('user_online', { userId, isOnline: false });
-          }
+          const partnerIds = (client.data.partnerIds as string[]) ?? [];
+          this.emitToUsers(partnerIds, 'user_online', { userId, isOnline: false });
         }
       }
     }
@@ -176,13 +197,18 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       throw new WsException('Not authenticated');
     }
 
-    const chatId = payload.roomId;
+    const chatId = payload?.roomId;
 
     if (!chatId || typeof chatId !== 'string') {
       throw new WsException('roomId is required');
     }
 
-    if (client.rooms.has(chatId)) return;
+    const openChatIds = client.data.openChatIds as Set<string> | undefined;
+
+    if (client.rooms.has(chatId)) {
+      openChatIds?.add(chatId);
+      return;
+    }
 
     const participant = await this.prisma.chatParticipant.findUnique({
       where: { chatId_userId: { chatId, userId } },
@@ -193,64 +219,97 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
 
     await client.join(chatId);
+    openChatIds?.add(chatId);
     this.logger.debug(`User ${userId} joined room ${chatId}`);
   }
 
-  @SubscribeMessage('mark_read')
-  async handleMarkRead(
+  @SubscribeMessage('leave_room')
+  async handleLeaveChat(
     @ConnectedSocket() client: Socket,
-    @MessageBody() payload: { chatId: string; messageIds: string[] },
+    @MessageBody() payload: { roomId: string },
   ): Promise<void> {
     const userId = client.data.userId as string | undefined;
     if (!userId) {
       throw new WsException('Not authenticated');
     }
 
-    const { chatId, messageIds } = payload;
+    const chatId = payload?.roomId;
 
-    const participant = await this.prisma.chatParticipant.findUnique({
-      where: { chatId_userId: { chatId, userId } },
-    });
-
-    if (!participant) {
-      throw new WsException('You are not a participant of this chat');
+    if (!chatId || typeof chatId !== 'string') {
+      throw new WsException('roomId is required');
     }
 
-    // Mirror HTTP markAsRead semantics: advance lastReadAt to the latest
-    // createdAt among the supplied messageIds (messages must belong to this chat).
-    const latest = await this.prisma.message.findFirst({
-      where: { id: { in: messageIds }, chatId },
-      select: { createdAt: true },
-      orderBy: { createdAt: 'desc' },
-    });
+    // Leaving needs no participation check — a socket may always drop a room.
+    // The mailbox room is off-limits: it is what delivery depends on.
+    if (chatId === userRoom(userId)) {
+      throw new WsException('Cannot leave the personal room');
+    }
 
-    if (!latest) return;
-
-    if (participant.lastReadAt && participant.lastReadAt >= latest.createdAt) return;
-
-    await this.prisma.chatParticipant.update({
-      where: { chatId_userId: { chatId, userId } },
-      data: { lastReadAt: latest.createdAt },
-    });
-
-    this.emitMessagesRead(chatId, userId);
+    await client.leave(chatId);
+    (client.data.openChatIds as Set<string> | undefined)?.delete(chatId);
+    this.logger.debug(`User ${userId} left room ${chatId}`);
   }
 
-  emitNewMessage(chatId: string, payload: MessagePayload): void {
-    this.server.to(chatId).emit('new_message', {
+  @SubscribeMessage('mark_read')
+  async handleMarkRead(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: { roomId?: string; chatId?: string; messageIds?: string[] },
+  ): Promise<void> {
+    const userId = client.data.userId as string | undefined;
+    if (!userId) {
+      throw new WsException('Not authenticated');
+    }
+
+    // Clients speak `roomId` on every other event and send it here too;
+    // `chatId` stays accepted for callers written against the old signature.
+    const chatId = payload?.roomId ?? payload?.chatId;
+    const messageIds = payload?.messageIds;
+
+    if (!chatId || typeof chatId !== 'string') {
+      throw new WsException('roomId is required');
+    }
+
+    // A missing list must never widen the watermark: an undefined `in` filter
+    // would match every message in the chat.
+    const ids = Array.isArray(messageIds) ? messageIds : [];
+
+    try {
+      await this.chatService.markAsRead(chatId, userId, ids);
+    } catch (error) {
+      if (error instanceof ForbiddenException) {
+        throw new WsException('You are not a participant of this chat');
+      }
+      throw error;
+    }
+  }
+
+  emitNewMessage(chatId: string, payload: MessagePayload, recipientIds: string[]): void {
+    this.emitToUsers(recipientIds, 'new_message', {
       roomId: chatId,
       message: { ...payload, createdAt: payload.createdAt.toISOString() },
     });
   }
 
-  emitMessagesRead(chatId: string, userId: string): void {
+  // `lastReadAt` is the authoritative watermark — everything the reader did not
+  // send with an earlier createdAt is read. `messageIds` is the bounded list of
+  // messages this particular advance flipped, for clients that patch per id.
+  emitMessagesRead(
+    chatId: string,
+    read: { userId: string; messageIds: string[]; lastReadAt: Date },
+    recipientIds: string[],
+  ): void {
     // messages_read events are intentionally idempotent.
     // Clients should safely handle duplicate read notifications.
-    this.server.to(chatId).emit('messages_read', { roomId: chatId, userId });
+    this.emitToUsers(recipientIds, 'messages_read', {
+      roomId: chatId,
+      userId: read.userId,
+      messageIds: read.messageIds,
+      lastReadAt: read.lastReadAt.toISOString(),
+    });
   }
 
-  emitMessageUpdated(chatId: string, message: Message): void {
-    this.server.to(chatId).emit('message_updated', {
+  emitMessageUpdated(chatId: string, message: Message, recipientIds: string[]): void {
+    this.emitToUsers(recipientIds, 'message_updated', {
       roomId: chatId,
       messageId: message.id,
       text: message.text,
@@ -259,11 +318,59 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     });
   }
 
-  emitMessageDeleted(chatId: string, messageId: string): void {
-    this.server.to(chatId).emit('message_deleted', {
+  emitMessageDeleted(chatId: string, messageId: string, recipientIds: string[]): void {
+    this.emitToUsers(recipientIds, 'message_deleted', {
       roomId: chatId,
       messageId,
       isDeleted: true,
     });
+  }
+
+  // socket.io de-duplicates recipients across the listed rooms, so a user with
+  // several sockets still receives the event exactly once per socket.
+  private emitToUsers(userIds: string[], event: string, payload: unknown): void {
+    if (userIds.length === 0) return;
+    this.server.to(userIds.map(userRoom)).emit(event, payload);
+  }
+
+  private rememberOpenChats(userId: string, chatIds: Set<string> | undefined): void {
+    if (!chatIds || chatIds.size === 0) return;
+
+    // Users who never reconnect would otherwise linger in the map.
+    const now = Date.now();
+    for (const [key, entry] of this.recentOpenChats) {
+      if (entry.expiresAt <= now) this.recentOpenChats.delete(key);
+    }
+
+    const existing = this.recentOpenChats.get(userId);
+    const merged =
+      existing && existing.expiresAt > Date.now() ? existing.chatIds : new Set<string>();
+    for (const chatId of chatIds) merged.add(chatId);
+
+    this.recentOpenChats.set(userId, {
+      chatIds: merged,
+      expiresAt: Date.now() + OPEN_CHAT_RESTORE_TTL_MS,
+    });
+  }
+
+  private async restoreOpenChats(client: Socket, userId: string): Promise<void> {
+    const remembered = this.recentOpenChats.get(userId);
+    this.recentOpenChats.delete(userId);
+
+    if (!remembered || remembered.expiresAt <= Date.now() || remembered.chatIds.size === 0) return;
+
+    // Re-check participation: the join that produced these ids may have been
+    // authorized before the user was removed from the chat.
+    const participants = await this.prisma.chatParticipant.findMany({
+      where: { userId, chatId: { in: [...remembered.chatIds] } },
+      select: { chatId: true },
+    });
+
+    if (participants.length === 0) return;
+
+    const chatIds = participants.map((p) => p.chatId);
+    await client.join(chatIds);
+    client.data.openChatIds = new Set(chatIds);
+    this.logger.debug(`Restored ${chatIds.length} open chat room(s) for user ${userId}`);
   }
 }

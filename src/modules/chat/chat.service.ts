@@ -2,9 +2,11 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
+  forwardRef,
 } from '@nestjs/common';
 import {
   BusinessStatus,
@@ -19,7 +21,7 @@ import {
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 
-import { MAX_ATTACHMENTS_PER_MESSAGE } from './chat.constants';
+import { MAX_ATTACHMENTS_PER_MESSAGE, READ_RECEIPT_ID_LIMIT } from './chat.constants';
 import { ChatGateway } from './chat.gateway';
 import { AttachmentPayload, MessagePayload } from './chat.types';
 
@@ -52,6 +54,7 @@ export class ChatService {
 
   constructor(
     private readonly prisma: PrismaService,
+    @Inject(forwardRef(() => ChatGateway))
     private readonly chatGateway: ChatGateway,
     private readonly notificationsService: NotificationsService,
   ) {}
@@ -154,8 +157,9 @@ export class ChatService {
         : '📷 Photo';
 
     let message: Message;
+    let participantIds: string[];
     try {
-      message = await this.prisma.$transaction(async (tx) => {
+      const result = await this.prisma.$transaction(async (tx) => {
         const participant = await tx.chatParticipant.findUnique({
           where: { chatId_userId: { chatId, userId: senderId } },
         });
@@ -163,6 +167,13 @@ export class ChatService {
         if (!participant) {
           throw new ForbiddenException('You are not a participant of this chat');
         }
+
+        // Read inside the transaction so realtime delivery and the push
+        // decision below use the same participant set as the write.
+        const participants = await tx.chatParticipant.findMany({
+          where: { chatId },
+          select: { userId: true },
+        });
 
         if (hasAttachments) {
           if (attachmentIds.length > MAX_ATTACHMENTS_PER_MESSAGE) {
@@ -236,8 +247,11 @@ export class ChatService {
           },
         });
 
-        return created;
+        return { created, participantIds: participants.map((p) => p.userId) };
       });
+
+      message = result.created;
+      participantIds = result.participantIds;
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
         throw new NotFoundException('Chat not found');
@@ -266,28 +280,25 @@ export class ChatService {
     );
 
     try {
-      this.chatGateway.emitNewMessage(chatId, msgPayload);
+      this.chatGateway.emitNewMessage(chatId, msgPayload, participantIds);
     } catch (error) {
       this.logger.error(`Failed to emit new_message for chat ${chatId}`, error);
     }
 
     try {
-      const [recipient, sender] = await Promise.all([
-        this.prisma.chatParticipant.findFirst({
-          where: { chatId, userId: { not: senderId } },
-          select: { userId: true },
-        }),
-        this.prisma.user.findUnique({
+      const recipientId = participantIds.find((id) => id !== senderId);
+
+      // Being connected is not the same as reading this chat: push unless the
+      // recipient currently has this chat screen open.
+      if (recipientId && !(await this.chatGateway.isViewingChat(recipientId, chatId))) {
+        const sender = await this.prisma.user.findUnique({
           where: { id: senderId },
           select: { username: true },
-        }),
-      ]);
-
-      if (recipient && !this.chatGateway.isOnline(recipient.userId)) {
+        });
         const rawText = message.text ?? '📷 Photo';
         const preview = rawText.length > 100 ? `${rawText.slice(0, 100)}…` : rawText;
         await this.notificationsService.sendToUser({
-          userId: recipient.userId,
+          userId: recipientId,
           type: NotificationType.CHAT_MESSAGE,
           title: sender?.username ?? 'New message',
           body: preview,
@@ -561,7 +572,11 @@ export class ChatService {
     });
 
     try {
-      this.chatGateway.emitMessageUpdated(chatId, updated);
+      this.chatGateway.emitMessageUpdated(
+        chatId,
+        updated,
+        await this.getChatParticipantIds(chatId),
+      );
     } catch (error) {
       this.logger.error(`Failed to emit message_updated for chat ${chatId}`, error);
     }
@@ -583,12 +598,18 @@ export class ChatService {
     });
 
     try {
-      this.chatGateway.emitMessageDeleted(chatId, messageId);
+      this.chatGateway.emitMessageDeleted(
+        chatId,
+        messageId,
+        await this.getChatParticipantIds(chatId),
+      );
     } catch (error) {
       this.logger.error(`Failed to emit message_deleted for chat ${chatId}`, error);
     }
   }
 
+  // Single implementation of the read watermark: both the HTTP endpoint and the
+  // gateway's mark_read handler go through here.
   async markAsRead(chatId: string, userId: string, messageIds: string[]): Promise<void> {
     const participant = await this.prisma.chatParticipant.findUnique({
       where: { chatId_userId: { chatId, userId } },
@@ -598,6 +619,10 @@ export class ChatService {
       throw new ForbiddenException('You are not a participant of this chat');
     }
 
+    if (messageIds.length === 0) return;
+
+    // Advance lastReadAt to the latest createdAt among the supplied
+    // messageIds (messages must belong to this chat).
     const latest = await this.prisma.message.findFirst({
       where: { id: { in: messageIds }, chatId },
       select: { createdAt: true },
@@ -606,7 +631,9 @@ export class ChatService {
 
     if (!latest) return;
 
-    if (participant.lastReadAt && participant.lastReadAt >= latest.createdAt) return;
+    const previousLastReadAt = participant.lastReadAt;
+
+    if (previousLastReadAt && previousLastReadAt >= latest.createdAt) return;
 
     await this.prisma.chatParticipant.update({
       where: { chatId_userId: { chatId, userId } },
@@ -614,12 +641,47 @@ export class ChatService {
     });
 
     try {
+      // The ids this advance flipped, newest first. Capped: the watermark in
+      // the event covers the rest, and getMessages recomputes status anyway.
+      const [newlyRead, participantIds] = await Promise.all([
+        this.prisma.message.findMany({
+          where: {
+            chatId,
+            senderId: { not: userId },
+            createdAt: {
+              lte: latest.createdAt,
+              ...(previousLastReadAt ? { gt: previousLastReadAt } : {}),
+            },
+          },
+          select: { id: true },
+          orderBy: { createdAt: 'desc' },
+          take: READ_RECEIPT_ID_LIMIT,
+        }),
+        this.getChatParticipantIds(chatId),
+      ]);
+
       // messages_read events are intentionally idempotent.
       // Clients should safely handle duplicate read notifications.
-      this.chatGateway.emitMessagesRead(chatId, userId);
+      this.chatGateway.emitMessagesRead(
+        chatId,
+        {
+          userId,
+          messageIds: newlyRead.map((m) => m.id),
+          lastReadAt: latest.createdAt,
+        },
+        participantIds,
+      );
     } catch (error) {
       this.logger.error(`Failed to emit messages_read for chat ${chatId}`, error);
     }
+  }
+
+  private async getChatParticipantIds(chatId: string): Promise<string[]> {
+    const participants = await this.prisma.chatParticipant.findMany({
+      where: { chatId },
+      select: { userId: true },
+    });
+    return participants.map((p) => p.userId);
   }
 
   private async recoverExistingChat(userId: string, businessId: string): Promise<Chat> {
