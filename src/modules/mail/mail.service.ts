@@ -158,9 +158,10 @@ export class MailService {
       contacts: formatContacts(need.user),
       coordinates,
       mapLink: `https://www.google.com/maps?q=${need.lat},${need.lng}`,
-      // The radius the matching pass actually used, not the one configured right now: the two
-      // drift apart the moment NEARBY_NEED_RADIUS_KM is retuned, and the mail describes a search
-      // that already happened.
+      // The widest service area in the category as of the matching pass, not as of now: a
+      // business can widen its radius right after, and the mail describes a search that already
+      // happened. NULL when no active business advertises a radius at all (all REMOTE, or none
+      // left in the category).
       radius: need.matchRadiusKm != null ? `${need.matchRadiusKm} km` : 'unknown',
       reason: need.noMatchReason
         ? NO_MATCH_REASON_LABELS[need.noMatchReason]
@@ -263,7 +264,7 @@ const URGENCY_LABELS: Record<NeedUrgency, string> = {
 const NO_MATCH_REASON_LABELS: Record<NeedNoMatchReason, string> = {
   NO_BUSINESS_IN_CATEGORY: 'No businesses at all are registered in this category',
   NO_ACTIVE_BUSINESS: 'The category has businesses, but none of them is active',
-  OUT_OF_RADIUS: 'Active businesses exist, but all of them are outside the search radius',
+  OUT_OF_RADIUS: 'Active businesses exist, but this Need falls outside every service area',
   NO_LOCATION: 'Active businesses exist in this category, but none of them has a location set',
 };
 

@@ -59,7 +59,8 @@ export class NeedExpirationProcessor extends WorkerHost {
       }),
       this.prisma.need.updateMany({
         where: { id: { in: needIds }, status: { in: NEED_ACTIVE_STATUSES } },
-        data: { status: NeedStatus.EXPIRED },
+        // Straight from an active status, so this is the first and only close.
+        data: { status: NeedStatus.EXPIRED, closedAt: new Date() },
       }),
     ]);
 
@@ -75,7 +76,11 @@ export class NeedExpirationProcessor extends WorkerHost {
 
     const completed = await this.prisma.$executeRaw`
       UPDATE needs
-      SET status = 'COMPLETED', "updatedAt" = NOW()
+      SET status = 'COMPLETED',
+          -- These needs left the active statuses days ago, when their offer was accepted.
+          -- NOW() would be a lie; the same COALESCE the cutoff uses names the real moment.
+          "closedAt" = COALESCE("closedAt", "inProgressAt", "updatedAt"),
+          "updatedAt" = NOW()
       WHERE status = 'IN_PROGRESS'
         AND COALESCE("inProgressAt", "updatedAt") < ${cutoff}
     `;

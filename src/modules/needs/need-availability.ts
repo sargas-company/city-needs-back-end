@@ -1,0 +1,222 @@
+// src/modules/needs/need-availability.ts
+
+import { NeedStatus, Prisma, ServiceAreaType } from '@prisma/client';
+import { withinServiceAreaSql } from 'src/common/sql/geo-distance.sql';
+import { PrismaService } from 'src/prisma/prisma.service';
+
+import { NEED_ACTIVE_STATUSES } from './need-status.constants';
+
+import type { GeoPointSql } from 'src/common/sql/geo-distance.sql';
+
+/**
+ * Why a need a business was once told about is no longer actionable for it.
+ *
+ * Machine-readable on purpose: the copy below deliberately merges two of these into
+ * one sentence, but the report, the client and any future screen still need to know
+ * which one actually happened.
+ */
+export enum NeedUnavailableReason {
+  /** Past `expiresAt`, or already swept into `EXPIRED` by the expiration cron. */
+  EXPIRED = 'EXPIRED',
+  /** Outside the business's service area — almost always because it shrank its radius. */
+  OUT_OF_SERVICE_AREA = 'OUT_OF_SERVICE_AREA',
+  /** Taken, finished or called off: alive, but not taking offers. */
+  CLOSED = 'CLOSED',
+  /** The row is gone entirely. */
+  GONE = 'GONE',
+}
+
+/**
+ * One sentence for expiry and for service area together, even though the backend knows
+ * exactly which it is.
+ *
+ * Deliberate: a business that shrank its radius this morning sees yesterday's pushes go
+ * quiet, and "outside your service area" alone would read as the radius eating needs that
+ * had simply run out of time. Naming both possibilities is what makes the row honest.
+ * The precise cause still travels next to it in `reason`.
+ */
+export const NEED_OUT_OF_REACH_MESSAGE =
+  'This need is no longer available to you — it has either expired or falls outside your current service area.';
+
+export const NEED_UNAVAILABLE_MESSAGES: Record<NeedUnavailableReason, string> = {
+  [NeedUnavailableReason.EXPIRED]: NEED_OUT_OF_REACH_MESSAGE,
+  [NeedUnavailableReason.OUT_OF_SERVICE_AREA]: NEED_OUT_OF_REACH_MESSAGE,
+  [NeedUnavailableReason.CLOSED]: 'This need is closed and is no longer taking offers.',
+  [NeedUnavailableReason.GONE]: 'This need is no longer available.',
+};
+
+export interface NeedAvailability {
+  isAvailable: boolean;
+  reason: NeedUnavailableReason | null;
+  message: string | null;
+}
+
+export const NEED_AVAILABLE: NeedAvailability = {
+  isAvailable: true,
+  reason: null,
+  message: null,
+};
+
+export function needUnavailable(reason: NeedUnavailableReason): NeedAvailability {
+  return { isAvailable: false, reason, message: NEED_UNAVAILABLE_MESSAGES[reason] };
+}
+
+/**
+ * Everything about the looking business the verdict depends on. Callers already read the
+ * business row for their own reasons, so this is passed in rather than re-fetched.
+ */
+export interface BusinessServiceArea {
+  id: string;
+  serviceAreaType: ServiceAreaType;
+  serviceRadiusKm: number;
+  lat: number | null;
+  lng: number | null;
+}
+
+export interface NeedAvailabilityForBusiness {
+  availability: NeedAvailability;
+  /**
+   * Whether this business has any prior tie to the need: it was pushed about it, it opened
+   * it, or it offered on it. A need it can no longer act on stays *visible* on a claim —
+   * that is the difference between "this opportunity has passed" and a bare 404 on a
+   * notification the business is holding in its hand.
+   */
+  hasClaim: boolean;
+}
+
+/** The need row inside the query below, as a geo point. */
+const NEED_POINT: GeoPointSql = { lat: Prisma.raw('n.lat'), lng: Prisma.raw('n.lng') };
+
+interface NeedAvailabilityRow {
+  id: string;
+  status: NeedStatus;
+  expiresAt: Date | null;
+  withinServiceArea: boolean;
+  hasOffer: boolean;
+  wasNotified: boolean;
+  wasViewed: boolean;
+}
+
+export function toBusinessServiceArea(business: {
+  id: string;
+  serviceAreaType: ServiceAreaType;
+  serviceRadiusKm: number;
+  location: { lat: number; lng: number } | null;
+}): BusinessServiceArea {
+  return {
+    id: business.id,
+    serviceAreaType: business.serviceAreaType,
+    serviceRadiusKm: business.serviceRadiusKm,
+    lat: business.location?.lat ?? null,
+    lng: business.location?.lng ?? null,
+  };
+}
+
+/**
+ * Re-checks, right now, whether each need is still something this business can act on.
+ *
+ * The point of doing this on read rather than on write: a business that changes its radius
+ * touches one row, not the notification history of every need it was ever told about. Nothing
+ * is deleted, nothing is backfilled, and the same pass covers every reason a need goes out of
+ * reach — expiry, closure, a shrunken radius — instead of one job per reason.
+ *
+ * Shares `withinServiceAreaSql` with the marketplace feed, the push dispatch and the admin
+ * report, so a notification can never say "still yours" about a need the feed has dropped.
+ *
+ * Needs that no longer exist are simply absent from the map; callers decide what that means.
+ */
+export async function resolveNeedAvailability(
+  prisma: PrismaService,
+  business: BusinessServiceArea,
+  needIds: string[],
+  now: Date = new Date(),
+): Promise<Map<string, NeedAvailabilityForBusiness>> {
+  const result = new Map<string, NeedAvailabilityForBusiness>();
+
+  if (needIds.length === 0) {
+    return result;
+  }
+
+  const unique = [...new Set(needIds)];
+
+  // A REMOTE business serves needs anywhere, so distance is not consulted at all.
+  //
+  // Neither is it for a business with no location: there is no point to measure from, so it has
+  // no service area for a need to fall outside of. Skipping the test rather than failing it is
+  // what keeps this from inventing a verdict — such a business is already stopped one step
+  // earlier, by the "Business location is not set" the marketplace feed answers with, and
+  // telling it a need is "outside your service area" would send it to fix the wrong setting.
+  let withinServiceAreaExpr: Prisma.Sql;
+  if (
+    business.serviceAreaType === ServiceAreaType.REMOTE ||
+    business.lat === null ||
+    business.lng === null
+  ) {
+    withinServiceAreaExpr = Prisma.raw('TRUE');
+  } else {
+    withinServiceAreaExpr = withinServiceAreaSql(
+      { lat: Prisma.sql`${business.lat}`, lng: Prisma.sql`${business.lng}` },
+      NEED_POINT,
+      {
+        type: Prisma.sql`${business.serviceAreaType}`,
+        radiusKm: Prisma.sql`${business.serviceRadiusKm}`,
+      },
+    );
+  }
+
+  const rows = await prisma.$queryRaw<NeedAvailabilityRow[]>`
+    SELECT
+      n.id,
+      n.status::text AS status,
+      n."expiresAt",
+      COALESCE(${withinServiceAreaExpr}, FALSE) AS "withinServiceArea",
+      EXISTS (
+        SELECT 1 FROM offers o
+         WHERE o."needId" = n.id AND o."businessId" = ${business.id}
+      ) AS "hasOffer",
+      EXISTS (
+        SELECT 1 FROM need_notification_deliveries d
+         WHERE d."needId" = n.id AND d."businessId" = ${business.id}
+      ) AS "wasNotified",
+      EXISTS (
+        SELECT 1 FROM need_views v
+         WHERE v."needId" = n.id AND v."businessId" = ${business.id}
+      ) AS "wasViewed"
+      FROM needs n
+     WHERE n.id IN (${Prisma.join(unique)})
+  `;
+
+  for (const row of rows) {
+    result.set(row.id, {
+      availability: classify(row, now),
+      hasClaim: row.hasOffer || row.wasNotified || row.wasViewed,
+    });
+  }
+
+  return result;
+}
+
+/**
+ * Expiry is checked before status: the expiration cron runs every 5 minutes, so a need can be
+ * past `expiresAt` while still sitting in `OPEN`, and the business should be told it ran out of
+ * time rather than handed a stale "open" row.
+ *
+ * An existing offer overrides the service area, never the clock: a business that already bid
+ * keeps seeing the need it bid on even after shrinking its radius, because its offer is still
+ * live and the customer may still pick it.
+ */
+function classify(row: NeedAvailabilityRow, now: Date): NeedAvailability {
+  if (row.status === NeedStatus.EXPIRED || (row.expiresAt !== null && row.expiresAt <= now)) {
+    return needUnavailable(NeedUnavailableReason.EXPIRED);
+  }
+
+  if (!NEED_ACTIVE_STATUSES.includes(row.status)) {
+    return needUnavailable(NeedUnavailableReason.CLOSED);
+  }
+
+  if (!row.withinServiceArea && !row.hasOffer) {
+    return needUnavailable(NeedUnavailableReason.OUT_OF_SERVICE_AREA);
+  }
+
+  return NEED_AVAILABLE;
+}

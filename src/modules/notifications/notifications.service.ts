@@ -1,13 +1,21 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { NeedNotificationStatus, NotificationType } from '@prisma/client';
+import { NeedNotificationStatus, NotificationType, Prisma } from '@prisma/client';
 import { Queue } from 'bullmq';
 import { BOOKING_REMINDER_CONFIG } from 'src/common/config/booking.config';
+import {
+  needUnavailable,
+  NeedUnavailableReason,
+  resolveNeedAvailability,
+  toBusinessServiceArea,
+} from 'src/modules/needs/need-availability';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 import { NOTIFICATION_CREATED_EVENT, type NotificationCreatedPayload } from './notification.events';
 import { NOTIFICATION_TEMPLATES } from './notification.templates';
+
+import type { NeedAvailability } from 'src/modules/needs/need-availability';
 
 interface SendToUserOptions {
   userId: string;
@@ -22,6 +30,20 @@ interface SendNeedCreatedOptions {
   lat: number;
   lng: number;
   categoryId: string;
+}
+
+/**
+ * Pulls `needId` out of a stored notification payload. `data` is free-form JSON written by
+ * whoever sent the notification, so it is narrowed rather than trusted.
+ */
+function readNeedId(data: Prisma.JsonValue | null): string | null {
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) {
+    return null;
+  }
+
+  const needId = (data as Record<string, unknown>).needId;
+
+  return typeof needId === 'string' && needId.length > 0 ? needId : null;
 }
 
 @Injectable()
@@ -77,7 +99,71 @@ export class NotificationsService {
     const data = hasNextPage ? items.slice(0, limit) : items;
     const nextCursor = hasNextPage ? data[data.length - 1].id : null;
 
-    return { data, nextCursor };
+    return { data: await this.attachNeedAvailability(userId, data), nextCursor };
+  }
+
+  /**
+   * Re-checks each "new need nearby" row against the business as it stands *now*, so a row
+   * whose need has since expired, closed, or fallen outside a shrunken service radius renders
+   * as spent instead of as a live opportunity.
+   *
+   * Done here rather than by deleting notifications when a business edits its radius: the push
+   * has already landed on the device and cannot be recalled, the delivery telemetry behind it
+   * (`need_notification_deliveries`) is a record of what actually happened, and expiry — by far
+   * the most common reason a row goes stale — has never had a cleanup job either. One read-time
+   * check answers all of it, and reverses by itself when the owner widens the radius back.
+   *
+   * Costs nothing on a page with no such rows, and two queries on a page that has them.
+   */
+  private async attachNeedAvailability<
+    T extends { type: NotificationType; data: Prisma.JsonValue | null },
+  >(userId: string, rows: T[]): Promise<(T & { needAvailability: NeedAvailability | null })[]> {
+    const needIdByRow = rows.map((row) =>
+      row.type === NotificationType.NEED_CREATED_NEARBY ? readNeedId(row.data) : null,
+    );
+
+    const needIds = needIdByRow.filter((id): id is string => id !== null);
+
+    if (needIds.length === 0) {
+      return rows.map((row) => ({ ...row, needAvailability: null }));
+    }
+
+    const business = await this.prisma.business.findUnique({
+      where: { ownerUserId: userId },
+      select: {
+        id: true,
+        serviceAreaType: true,
+        serviceRadiusKm: true,
+        location: { select: { lat: true, lng: true } },
+      },
+    });
+
+    // Only a business can be inside or outside a service area. Without one there is no verdict
+    // to give, so the rows stay unannotated rather than being guessed at.
+    if (!business) {
+      return rows.map((row) => ({ ...row, needAvailability: null }));
+    }
+
+    const resolved = await resolveNeedAvailability(
+      this.prisma,
+      toBusinessServiceArea(business),
+      needIds,
+    );
+
+    return rows.map((row, index) => {
+      const needId = needIdByRow[index];
+
+      if (needId === null) {
+        return { ...row, needAvailability: null };
+      }
+
+      // A need missing from the map no longer exists — the notification outlived its subject.
+      return {
+        ...row,
+        needAvailability:
+          resolved.get(needId)?.availability ?? needUnavailable(NeedUnavailableReason.GONE),
+      };
+    });
   }
 
   async markAsRead(userId: string, notificationId: string): Promise<boolean> {

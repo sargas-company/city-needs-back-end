@@ -123,7 +123,7 @@ export const adminNeedNoMatchTemplate = (need: AdminNoMatchMailData, link?: stri
       ${adminNeedRow('User', need.user)}
       ${adminNeedRow('Contacts', need.contacts)}
       ${adminNeedLinkRow('Location', need.coordinates, need.mapLink)}
-      ${adminNeedRow('Search radius', need.radius)}
+      ${adminNeedRow('Widest service area in category', need.radius)}
     </table>
     ${
       link

@@ -222,7 +222,7 @@ describe('AdminService — Need Actions & Audit Log', () => {
 
       expect(prisma.need.update).toHaveBeenCalledWith({
         where: { id: NEED_ID },
-        data: { status: NeedStatus.COMPLETED },
+        data: { status: NeedStatus.COMPLETED, closedAt: expect.any(Date) },
       });
       expect(prisma.needAuditLog.create).toHaveBeenCalledWith({
         data: {
@@ -259,7 +259,7 @@ describe('AdminService — Need Actions & Audit Log', () => {
 
       expect(prisma.need.update).toHaveBeenCalledWith({
         where: { id: NEED_ID },
-        data: { status: NeedStatus.CANCELLED },
+        data: { status: NeedStatus.CANCELLED, closedAt: expect.any(Date) },
       });
       expect(prisma.offer.updateMany).toHaveBeenCalledWith({
         where: { needId: NEED_ID, status: OfferStatus.ACTIVE },
@@ -316,6 +316,7 @@ describe('AdminService — Need Actions & Audit Log', () => {
 
       expect(prisma.need.update).toHaveBeenCalledWith({
         where: { id: NEED_ID },
+        // Restoring a need does not re-close it: closedAt still marks the original close.
         data: { status: NeedStatus.CANCELLED },
       });
       expect(result.status).toBe(NeedStatus.CANCELLED);

@@ -11,6 +11,7 @@ import { LaunchProgramService } from '../../src/modules/launch-program/launch-pr
 import { NotificationsService } from '../../src/modules/notifications/notifications.service';
 import { OfferService } from '../../src/modules/offers/offer.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
+import { paramsOf, sqlOf } from '../utils/raw-sql';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -268,6 +269,27 @@ describe('OfferService', () => {
   // ── getOffersForNeed ──────────────────────────────────────────────────────
 
   describe('getOffersForNeed', () => {
+    const NEED = { userId: USER_ID, lat: 51.5074, lng: -0.1278 };
+
+    /** One row as Postgres returns it for the offers-for-need query. */
+    const makeForNeedRow = (overrides: Record<string, unknown> = {}) => ({
+      id: OFFER_ID,
+      price: 15000,
+      message: 'I can help',
+      status: OfferStatus.ACTIVE,
+      createdAt: CREATED_AT,
+      isPremium: false,
+      distanceKm: 8.4,
+      distanceBucket: 0,
+      businessId: BUSINESS_ID,
+      businessName: 'Best Plumbing',
+      ratingAvg: 4.5,
+      ratingCount: 10,
+      logoId: null,
+      logoUrl: null,
+      ...overrides,
+    });
+
     it('should throw NotFoundException if need not found', async () => {
       prisma.need.findUnique.mockResolvedValue(null);
 
@@ -277,55 +299,109 @@ describe('OfferService', () => {
     });
 
     it('should throw ForbiddenException if user does not own the need', async () => {
-      prisma.need.findUnique.mockResolvedValue({ userId: OTHER_USER_ID });
+      prisma.need.findUnique.mockResolvedValue({ ...NEED, userId: OTHER_USER_ID });
 
       await expect(service.getOffersForNeed(USER_ID, NEED_ID, {})).rejects.toThrow(
         ForbiddenException,
       );
     });
 
-    it('should return paginated offers with business info', async () => {
-      prisma.need.findUnique.mockResolvedValue({ userId: USER_ID });
-      prisma.offer.findMany.mockResolvedValue([
-        {
-          id: OFFER_ID,
-          price: 15000,
-          message: 'I can help',
-          status: OfferStatus.ACTIVE,
-          createdAt: CREATED_AT,
-          business: {
-            id: BUSINESS_ID,
-            name: 'Best Plumbing',
-            ratingAvg: 4.5,
-            ratingCount: 10,
-            logo: null,
-          },
-        },
-      ]);
+    it('should return paginated offers with business info and distance', async () => {
+      prisma.need.findUnique.mockResolvedValue(NEED);
+      prisma.$queryRaw.mockResolvedValue([makeForNeedRow()]);
 
       const result = await service.getOffersForNeed(USER_ID, NEED_ID, {});
 
       expect(result.data).toHaveLength(1);
       expect(result.data[0].business.name).toBe('Best Plumbing');
+      expect(result.data[0].distanceKm).toBe(8.4);
       expect(result.meta.hasNextPage).toBe(false);
     });
 
+    it('should return a null distance for a business without a location', async () => {
+      prisma.need.findUnique.mockResolvedValue(NEED);
+      prisma.$queryRaw.mockResolvedValue([makeForNeedRow({ distanceKm: null, distanceBucket: 3 })]);
+
+      const result = await service.getOffersForNeed(USER_ID, NEED_ID, {});
+
+      expect(result.data[0].distanceKm).toBeNull();
+    });
+
     it('should set hasNextPage when more items exist', async () => {
-      prisma.need.findUnique.mockResolvedValue({ userId: USER_ID });
-      const offers = Array.from({ length: 11 }, (_, i) => ({
-        id: `offer-${i}`,
-        price: 100,
-        message: null,
-        status: OfferStatus.ACTIVE,
-        createdAt: new Date(Date.now() - i * 1000),
-        business: { id: BUSINESS_ID, name: 'Biz', ratingAvg: 4, ratingCount: 1, logo: null },
-      }));
-      prisma.offer.findMany.mockResolvedValue(offers);
+      prisma.need.findUnique.mockResolvedValue(NEED);
+      prisma.$queryRaw.mockResolvedValue(
+        Array.from({ length: 11 }, (_, i) => makeForNeedRow({ id: `offer-${i}` })),
+      );
 
       const result = await service.getOffersForNeed(USER_ID, NEED_ID, { limit: 10 });
 
       expect(result.data).toHaveLength(10);
       expect(result.meta.hasNextPage).toBe(true);
+    });
+
+    // ── ranking ─────────────────────────────────────────────────────────────
+
+    it('should rank by premium, then distance bucket, then price', async () => {
+      prisma.need.findUnique.mockResolvedValue(NEED);
+      prisma.$queryRaw.mockResolvedValue([]);
+
+      await service.getOffersForNeed(USER_ID, NEED_ID, {});
+
+      const sql = sqlOf(prisma.$queryRaw);
+      // The business point comes from its location, joined in without dropping
+      // businesses that have none.
+      expect(sql).toContain('LEFT JOIN locations bl ON bl."businessId" = b.id');
+      expect(sql).toContain('acos');
+      expect(sql.replace(/\s+/g, ' ')).toMatch(
+        /ORDER BY .*DESC, \(CASE WHEN.*END\) ASC, o.price ASC, o.id DESC/,
+      );
+      // Bucket edges are bound as parameters, the bucket numbers are literals.
+      expect(paramsOf(prisma.$queryRaw)).toEqual(expect.arrayContaining([10, 50, 200]));
+      expect(sql).toContain('ELSE 3 END');
+    });
+
+    it('should encode the distance bucket into the next cursor', async () => {
+      prisma.need.findUnique.mockResolvedValue(NEED);
+      prisma.$queryRaw.mockResolvedValue(
+        Array.from({ length: 2 }, (_, i) =>
+          makeForNeedRow({ id: `offer-${i}`, distanceBucket: 2, isPremium: true }),
+        ),
+      );
+
+      const result = await service.getOffersForNeed(USER_ID, NEED_ID, { limit: 1 });
+
+      expect(result.meta.nextCursor).not.toBeNull();
+      expect(
+        JSON.parse(Buffer.from(result.meta.nextCursor as string, 'base64').toString('utf-8')),
+      ).toEqual({ isPremium: 1, distanceBucket: 2, price: 15000, id: 'offer-0' });
+    });
+
+    it('should page on the full sort key, bucket included', async () => {
+      prisma.need.findUnique.mockResolvedValue(NEED);
+      prisma.$queryRaw.mockResolvedValue([]);
+
+      const cursor = Buffer.from(
+        JSON.stringify({ isPremium: 1, distanceBucket: 2, price: 15000, id: OFFER_ID }),
+      ).toString('base64');
+
+      await service.getOffersForNeed(USER_ID, NEED_ID, { cursor });
+
+      const params = paramsOf(prisma.$queryRaw);
+      expect(params).toContain(2);
+      expect(params).toContain(15000);
+      expect(params).toContain(OFFER_ID);
+    });
+
+    it('should reject a cursor from the old three-key shape', async () => {
+      prisma.need.findUnique.mockResolvedValue(NEED);
+
+      const stale = Buffer.from(
+        JSON.stringify({ isPremium: 1, price: 15000, id: OFFER_ID }),
+      ).toString('base64');
+
+      await expect(service.getOffersForNeed(USER_ID, NEED_ID, { cursor: stale })).rejects.toThrow(
+        BadRequestException,
+      );
     });
   });
 
@@ -601,6 +677,7 @@ describe('OfferService', () => {
             selectedOfferId: OFFER_ID,
             // Stamped here so the auto-complete sweep has a clock to measure from.
             inProgressAt: expect.any(Date),
+            closedAt: expect.any(Date),
           }),
         }),
       );

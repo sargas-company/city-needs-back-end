@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { BusinessStatus } from '@prisma/client';
+import { BusinessStatus, ServiceAreaType } from '@prisma/client';
 import { BusinessVideoDto, FileDto } from 'src/modules/auth/dto/auth-me.dto';
 
 export class AdminBusinessOwnerDto {
@@ -56,6 +56,21 @@ export class AdminBusinessListItemDto {
 
   @ApiProperty()
   createdAt!: string;
+
+  @ApiProperty({
+    enum: ServiceAreaType,
+    description:
+      'RADIUS — the business serves needs within serviceRadiusKm of its own location. REMOTE — geography is ignored.',
+  })
+  serviceAreaType!: ServiceAreaType;
+
+  @ApiProperty({
+    description: 'Service radius in km. Ignored by matching while serviceAreaType is REMOTE.',
+  })
+  serviceRadiusKm!: number;
+
+  @ApiProperty()
+  acceptsLongDistance!: boolean;
 
   @ApiProperty()
   category!: AdminBusinessCategoryDto;

@@ -1,13 +1,14 @@
 // src/modules/business/dto/update-business-profile.dto.ts
 
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { BookingMode } from '@prisma/client';
+import { BookingMode, ServiceAreaType } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
   IsArray,
   IsBoolean,
   IsEnum,
   IsNotEmpty,
+  IsNumber,
   IsOptional,
   IsString,
   IsInt,
@@ -16,7 +17,11 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Trim } from 'src/common/decorators/trim.decorator';
-import { MAX_BUSINESS_PRICE } from 'src/modules/business/business.constants';
+import {
+  LONG_DISTANCE_THRESHOLD_KM,
+  MAX_BUSINESS_PRICE,
+  MAX_SERVICE_RADIUS_KM,
+} from 'src/modules/business/business.constants';
 import { UpdateBusinessHoursDto } from 'src/modules/business-hours/dto/update-business-hours.dto';
 
 export class UpdateBusinessProfileDto {
@@ -69,6 +74,34 @@ export class UpdateBusinessProfileDto {
   @IsOptional()
   @IsEnum(BookingMode)
   bookingMode?: BookingMode;
+
+  @ApiPropertyOptional({
+    enum: ServiceAreaType,
+    description:
+      'RADIUS — the business serves needs within serviceRadiusKm of its own location. REMOTE — geography is ignored, the business sees needs of its category anywhere.',
+  })
+  @IsOptional()
+  @IsEnum(ServiceAreaType)
+  serviceAreaType?: ServiceAreaType;
+
+  @ApiPropertyOptional({
+    description: `Service radius in km. Values above ${LONG_DISTANCE_THRESHOLD_KM} require acceptsLongDistance. Kept (but ignored by matching) while serviceAreaType is REMOTE.`,
+    example: 20,
+    minimum: 1,
+    maximum: MAX_SERVICE_RADIUS_KM,
+  })
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  @Max(MAX_SERVICE_RADIUS_KM)
+  serviceRadiusKm?: number;
+
+  @ApiPropertyOptional({
+    description: `Opt-in required to set a service radius above ${LONG_DISTANCE_THRESHOLD_KM} km.`,
+  })
+  @IsOptional()
+  @IsBoolean()
+  acceptsLongDistance?: boolean;
 
   @ApiPropertyOptional({ type: [UpdateBusinessHoursDto] })
   @IsOptional()

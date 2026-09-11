@@ -4,6 +4,7 @@ import {
   BusinessStatus,
   BusinessVideoVerificationStatus,
   FileType,
+  ServiceAreaType,
   VideoProcessingStatus,
 } from '@prisma/client';
 import { IsNumber, IsString } from 'class-validator';
@@ -173,6 +174,21 @@ export class BusinessDto {
       'INSTANT — bookings are confirmed automatically. APPROVAL_REQUIRED — the owner confirms each booking.',
   })
   bookingMode!: BookingMode;
+
+  @ApiProperty({
+    enum: ServiceAreaType,
+    description:
+      'RADIUS — the business serves needs within serviceRadiusKm of its own location. REMOTE — geography is ignored.',
+  })
+  serviceAreaType!: ServiceAreaType;
+
+  @ApiProperty({
+    description: 'Service radius in km. Ignored by matching while serviceAreaType is REMOTE.',
+  })
+  serviceRadiusKm!: number;
+
+  @ApiProperty()
+  acceptsLongDistance!: boolean;
 }
 
 export class BusinessVerificationGateDto {

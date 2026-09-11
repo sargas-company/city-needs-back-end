@@ -11,9 +11,10 @@ import {
   NeedUrgency,
   OfferStatus,
   Prisma,
+  ServiceAreaType,
   UserRole,
 } from '@prisma/client';
-import { distanceKmSql, withinNearbyRadiusSql } from 'src/common/sql/geo-distance.sql';
+import { distanceKmSql, withinServiceAreaSql } from 'src/common/sql/geo-distance.sql';
 import { decodeCursor, encodeCursor } from 'src/common/utils/cursor.util';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -29,8 +30,15 @@ import {
   NeedStatusChangeResponseDto,
 } from './dto/need-response.dto';
 import { SubmitNeedFeedbackDto } from './dto/submit-need-feedback.dto';
+import {
+  needUnavailable,
+  NeedUnavailableReason,
+  resolveNeedAvailability,
+  toBusinessServiceArea,
+} from './need-availability';
 import { NEED_ACTIVE_STATUSES, NEED_CANCELLABLE_STATUSES } from './need-status.constants';
 
+import type { NeedAvailability } from './need-availability';
 import type { GeoPointSql } from 'src/common/sql/geo-distance.sql';
 import type { PaginationCursor } from 'src/common/utils/cursor.util';
 
@@ -230,39 +238,50 @@ export class NeedService {
 
     const business = await this.prisma.business.findUnique({
       where: { ownerUserId: userId },
+      select: {
+        id: true,
+        serviceAreaType: true,
+        serviceRadiusKm: true,
+        location: { select: { lat: true, lng: true } },
+      },
+    });
+
+    // No business behind the owner: nothing to measure a service area against, so the old
+    // rule stands on its own — active needs only.
+    if (!business) {
+      if (!NEED_ACTIVE_STATUSES.includes(need.status)) {
+        throw new NotFoundException('Need not found');
+      }
+
+      return NeedService.toDto(need);
+    }
+
+    const resolved = (
+      await resolveNeedAvailability(this.prisma, toBusinessServiceArea(business), [needId])
+    ).get(needId);
+
+    const availability = resolved?.availability ?? needUnavailable(NeedUnavailableReason.GONE);
+
+    // A need the business can no longer act on stays readable as long as it has a tie to it —
+    // it was pushed about it, opened it, or offered on it. That is what turns a tap on
+    // yesterday's push into "this opportunity has passed" instead of a 404 that reads like the
+    // need never existed. A business with no tie still gets the flat 404 it always got.
+    if (!availability.isAvailable && !resolved?.hasClaim) {
+      throw new NotFoundException('Need not found');
+    }
+
+    this.recordNeedView(needId, business.id);
+
+    const offer = await this.prisma.offer.findFirst({
+      where: { needId, businessId: business.id, status: OfferStatus.ACTIVE },
       select: { id: true },
     });
 
-    // BUSINESS_OWNER: visible if need is still active, or they have any offer on it
-    if (!NEED_ACTIVE_STATUSES.includes(need.status)) {
-      const hasOffer =
-        business !== null &&
-        (await this.prisma.offer.count({
-          where: { needId, businessId: business.id },
-        })) > 0;
-
-      if (!hasOffer) {
-        throw new NotFoundException('Need not found');
-      }
-    }
-
-    let hasMyOffer = false;
-    let myOfferId: string | null = null;
-
-    if (business) {
-      this.recordNeedView(needId, business.id);
-
-      const offer = await this.prisma.offer.findFirst({
-        where: { needId, businessId: business.id, status: OfferStatus.ACTIVE },
-        select: { id: true },
-      });
-      if (offer) {
-        hasMyOffer = true;
-        myOfferId = offer.id;
-      }
-    }
-
-    return NeedService.toDto(need, { hasMyOffer, myOfferId });
+    return NeedService.toDto(need, {
+      hasMyOffer: offer !== null,
+      myOfferId: offer?.id ?? null,
+      availability,
+    });
   }
 
   /**
@@ -293,6 +312,8 @@ export class NeedService {
       select: {
         id: true,
         categoryId: true,
+        serviceAreaType: true,
+        serviceRadiusKm: true,
         location: { select: { lat: true, lng: true } },
       },
     });
@@ -320,6 +341,17 @@ export class NeedService {
     if (query.cursor !== undefined) {
       decoded = decodeCursor(query.cursor);
     }
+
+    // A REMOTE business serves needs anywhere, so no distance filter is applied at all --
+    // `distance` is still selected below, where it is informational only. For everyone else the
+    // shared predicate keeps this feed in step with push dispatch and the admin activity report.
+    const serviceAreaCondition =
+      business.serviceAreaType === ServiceAreaType.REMOTE
+        ? Prisma.empty
+        : Prisma.sql`AND ${withinServiceAreaSql(businessPoint, NEED_POINT, {
+            type: Prisma.sql`${business.serviceAreaType}`,
+            radiusKm: Prisma.sql`${business.serviceRadiusKm}`,
+          })}`;
 
     const cursorCondition = decoded
       ? Prisma.sql`AND (
@@ -380,7 +412,7 @@ export class NeedService {
         AND n.lat IS NOT NULL
         AND n.lng IS NOT NULL
         AND (n."expiresAt" IS NULL OR n."expiresAt" > NOW())
-        AND ${withinNearbyRadiusSql(businessPoint, NEED_POINT)}
+        ${serviceAreaCondition}
         ${cursorCondition}
       ORDER BY n."createdAt" DESC, n.id DESC
       LIMIT ${limit + 1}
@@ -430,7 +462,10 @@ export class NeedService {
       const updatedAt = new Date();
       const result = await tx.need.updateMany({
         where: { id: needId, userId, status: { in: NEED_CANCELLABLE_STATUSES } },
-        data: { status: NeedStatus.CANCELLED, updatedAt },
+        // Cancelling is also allowed from IN_PROGRESS, where the need stopped being reachable
+        // earlier -- `inProgressAt` already holds that moment, and the report takes the earliest
+        // of the two, so writing the later timestamp here cannot widen the window.
+        data: { status: NeedStatus.CANCELLED, closedAt: updatedAt, updatedAt },
       });
 
       if (result.count === 0) {
@@ -549,7 +584,7 @@ export class NeedService {
     const updatedAt = new Date();
     const result = await this.prisma.need.updateMany({
       where: { id: needId, userId, status: NeedStatus.IN_PROGRESS },
-      data: { status: NeedStatus.COMPLETED, updatedAt },
+      data: { status: NeedStatus.COMPLETED, closedAt: updatedAt, updatedAt },
     });
 
     // Offers are left alone: the accepted one is already ACCEPTED and the rest were REJECTED
@@ -580,7 +615,16 @@ export class NeedService {
 
   private static toDto(
     need: NeedRow,
-    extras: { hasMyOffer: boolean; myOfferId: string | null } = {
+    extras: {
+      hasMyOffer: boolean;
+      myOfferId: string | null;
+      /**
+       * Only a business looking at someone else's need has a service area to be inside or
+       * outside of, so this stays `null` for the need's own owner and for an owner with no
+       * business — "not applicable", which is not the same answer as "unavailable".
+       */
+      availability?: NeedAvailability | null;
+    } = {
       hasMyOffer: false,
       myOfferId: null,
     },
@@ -608,6 +652,7 @@ export class NeedService {
       offersCount: need._count.offers,
       hasMyOffer: extras.hasMyOffer,
       myOfferId: extras.myOfferId,
+      availability: extras.availability ?? null,
       feedback: need.feedback
         ? {
             id: need.feedback.id,

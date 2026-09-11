@@ -50,7 +50,7 @@ describe('NeedExpirationProcessor', () => {
     });
     expect(prisma.need.updateMany).toHaveBeenCalledWith({
       where: { id: { in: ['need-1', 'need-2'] }, status: { in: NEED_ACTIVE_STATUSES } },
-      data: { status: NeedStatus.EXPIRED },
+      data: { status: NeedStatus.EXPIRED, closedAt: expect.any(Date) },
     });
   });
 

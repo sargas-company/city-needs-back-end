@@ -109,7 +109,12 @@ export function SwaggerGetOffersByNeed() {
     ApiBearerAuth(),
     ApiUnauthorizedResponse({ description: 'Unauthorized' }),
     ApiForbiddenResponse({ description: 'Need belongs to another user' }),
-    ApiOperation({ summary: 'Get offers for a need' }),
+    ApiOperation({
+      summary: 'Get offers for a need',
+      description:
+        'Ordered premium first, then by distance bucket (<=10 / <=50 / <=200 / beyond km), ' +
+        'then by ascending price. Businesses without a location rank in the last bucket.',
+    }),
     ApiParam({ name: 'id', description: 'Need ID' }),
     ApiQuery({ name: 'status', required: false, enum: OfferStatus }),
     ApiQuery({

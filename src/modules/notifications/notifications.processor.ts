@@ -1,6 +1,5 @@
 import { InjectQueue, OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger, OnModuleDestroy } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import {
   BookingStatus,
   BusinessStatus,
@@ -11,10 +10,11 @@ import {
   NeedStatus,
   NotificationType,
   Prisma,
+  ServiceAreaType,
 } from '@prisma/client';
 import { Job, Queue } from 'bullmq';
 import { ApnsService } from 'src/apns/apns.service';
-import { withinNearbyRadiusSql } from 'src/common/sql/geo-distance.sql';
+import { withinServiceAreaSql } from 'src/common/sql/geo-distance.sql';
 import { chunkArray } from 'src/common/utils/array.util';
 import { FirebaseService } from 'src/firebase/firebase.service';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -92,7 +92,6 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
     private readonly prisma: PrismaService,
     private readonly firebaseService: FirebaseService,
     private readonly apnsService: ApnsService,
-    private readonly configService: ConfigService,
     private readonly mailService: MailService,
     // Only for `emitCreated`: rows this processor writes itself have to reach the user's
     // open sockets exactly like the ones `sendToUser` writes.
@@ -320,21 +319,36 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
 
   private async processNeedCreatedDispatch(job: Job<NeedCreatedDispatchJobPayload>): Promise<void> {
     const { needId, lat, lng, categoryId } = job.data;
-    const radiusKm = Number(this.configService.get('NEARBY_NEED_RADIUS_KM', '20'));
 
     // One row per business: `Business.ownerUserId` and `Location.businessId` are both unique,
     // so the join cannot fan a business out into several rows.
-    type NearbyBusinessRow = { businessId: string; ownerUserId: string };
+    //
+    // `maxRadiusKm` is the widest radius among the businesses this pass reached -- the same
+    // value on every row, hence the window function rather than a second query. REMOTE
+    // businesses are filtered out of it: their stored radius plays no part in matching, so
+    // letting it into a "how far did we reach" number would be a lie. All-REMOTE matches leave
+    // it NULL, which is the honest answer.
+    type NearbyBusinessRow = {
+      businessId: string;
+      ownerUserId: string;
+      maxRadiusKm: number | null;
+    };
 
     const rows = await this.prisma.$queryRaw<NearbyBusinessRow[]>`
-      SELECT b.id AS "businessId", b."ownerUserId"
+      SELECT b.id AS "businessId", b."ownerUserId",
+             MAX(b."serviceRadiusKm") FILTER (WHERE b."serviceAreaType" <> 'REMOTE') OVER ()
+               AS "maxRadiusKm"
       FROM businesses b
       JOIN locations l ON l."businessId" = b.id
       WHERE b."categoryId" = ${categoryId}
         AND b.status = 'ACTIVE'
-        AND ${withinNearbyRadiusSql(
-          { lat: Prisma.sql`${lat}`, lng: Prisma.sql`${lng}` },
+        AND ${withinServiceAreaSql(
           { lat: Prisma.raw('l.lat'), lng: Prisma.raw('l.lng') },
+          { lat: Prisma.sql`${lat}`, lng: Prisma.sql`${lng}` },
+          {
+            type: Prisma.raw('b."serviceAreaType"'),
+            radiusKm: Prisma.raw('b."serviceRadiusKm"'),
+          },
         )}
     `;
 
@@ -344,11 +358,20 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
     try {
       const noMatchReason = rows.length === 0 ? await this.resolveNoMatchReason(categoryId) : null;
 
+      // Not "the radius we searched" anymore -- there is no single one. This is the widest
+      // service area that could have reached this need: among the matched businesses when there
+      // are any, otherwise across every active business of the category, which is the form the
+      // no-match admin alert reports it in.
+      const matchRadiusKm =
+        rows.length > 0
+          ? (rows[0]?.maxRadiusKm ?? null)
+          : await this.resolveWidestServiceRadiusKm(categoryId);
+
       await this.prisma.need.update({
         where: { id: needId },
         data: {
           matchedBusinessCount: rows.length,
-          matchRadiusKm: radiusKm,
+          matchRadiusKm,
           matchedAt: new Date(),
           noMatchReason,
           // Zero matches leave the need OPEN on purpose: nobody was reached, so it keeps
@@ -455,6 +478,26 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
     }
 
     return NeedNoMatchReason.OUT_OF_RADIUS;
+  }
+
+  /**
+   * Widest radius offered by any active business of the category, or `null` when there is none.
+   *
+   * Only reached on a zero-match dispatch, where the matching query returned no row to read the
+   * window aggregate off.
+   */
+  private async resolveWidestServiceRadiusKm(categoryId: string): Promise<number | null> {
+    // REMOTE excluded for the same reason as in the window aggregate above.
+    const { _max } = await this.prisma.business.aggregate({
+      where: {
+        categoryId,
+        status: BusinessStatus.ACTIVE,
+        serviceAreaType: { not: ServiceAreaType.REMOTE },
+      },
+      _max: { serviceRadiusKm: true },
+    });
+
+    return _max.serviceRadiusKm;
   }
 
   private async processNeedCreatedBatch(job: Job<NeedCreatedBatchJobPayload>): Promise<void> {

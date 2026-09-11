@@ -18,6 +18,7 @@ import {
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { CITIES, City } from 'src/common/config/cities.config';
+import { appendServiceAreaSnapshot } from 'src/modules/business/service-area-history';
 import { BusinessHoursService } from 'src/modules/business-hours/business-hours.service';
 import { REALTORS_CATEGORY_SLUG } from 'src/modules/categories/categories.constants';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -415,6 +416,19 @@ export class OnboardingService {
       },
     });
 
+    // The row that covers the business from its very first day. It carries no point yet -- the
+    // address step below is what supplies one -- which is exactly right: until then the business
+    // has no service area, and the report must not measure that period against a location it
+    // only acquired later.
+    await appendServiceAreaSnapshot(tx, {
+      businessId: business.id,
+      serviceAreaType: business.serviceAreaType,
+      serviceRadiusKm: business.serviceRadiusKm,
+      lat: null,
+      lng: null,
+      validFrom: business.createdAt,
+    });
+
     if (Array.isArray(dto.businessHours)) {
       await this.businessHours.setBusinessHoursTx(tx, business.id, dto.businessHours);
     }
@@ -448,7 +462,12 @@ export class OnboardingService {
 
     const business = await tx.business.findUnique({
       where: { ownerUserId: user.id },
-      select: { id: true, address: { select: { id: true } } },
+      select: {
+        id: true,
+        address: { select: { id: true } },
+        serviceAreaType: true,
+        serviceRadiusKm: true,
+      },
     });
 
     if (!business) {
@@ -482,6 +501,17 @@ export class OnboardingService {
         lng: dto.lng,
         source: 'manual',
       },
+    });
+
+    // Getting a location changes the service area as much as changing the radius does: the
+    // business goes from matching nothing to matching a disc. Carries the radius forward
+    // unchanged -- a snapshot is always the whole area, not the half that moved.
+    await appendServiceAreaSnapshot(tx, {
+      businessId: business.id,
+      serviceAreaType: business.serviceAreaType,
+      serviceRadiusKm: business.serviceRadiusKm,
+      lat: dto.lat,
+      lng: dto.lng,
     });
 
     await tx.business.update({

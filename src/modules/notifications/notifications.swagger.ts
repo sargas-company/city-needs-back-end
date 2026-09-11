@@ -16,7 +16,14 @@ export function SwaggerListNotifications() {
     ApiOperation({
       summary: 'List notifications',
       description:
-        'Returns paginated notifications for the authenticated user, ordered by newest first.',
+        'Returns paginated notifications for the authenticated user, ordered by newest first.\n\n' +
+        'Rows of type `NEED_CREATED_NEARBY` carry `needAvailability`, re-checked against the ' +
+        "business's service area, the need's status and its expiry at the moment of the request: " +
+        '`{ isAvailable, reason, message }`, or `null` when the check does not apply (any other ' +
+        'notification type, or an owner with no business). When `isAvailable` is false, render ' +
+        '`message` in place of the opportunity and do not route to the need. `reason` is one of ' +
+        '`EXPIRED`, `OUT_OF_SERVICE_AREA`, `CLOSED`, `GONE` — note that the first two deliberately ' +
+        'share one message, which names both possibilities.',
     }),
     ApiQuery({
       name: 'cursor',

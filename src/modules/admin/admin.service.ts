@@ -13,7 +13,7 @@ import {
   Prisma,
   VideoProcessingStatus,
 } from '@prisma/client';
-import { withinNearbyRadiusSql } from 'src/common/sql/geo-distance.sql';
+import { withinServiceAreaSql } from 'src/common/sql/geo-distance.sql';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 import { decodeAdminCursor } from './cursor/decode-admin-cursor';
@@ -95,8 +95,25 @@ interface AdminBusinessActivityRow {
 /** Business row of the activity report's `page` CTE, as a geo point. */
 const BUSINESS_PAGE_POINT: GeoPointSql = { lat: Prisma.raw('p.lat'), lng: Prisma.raw('p.lng') };
 
+/** Service-area columns of the same page CTE row, for `withinServiceAreaSql`. */
+const BUSINESS_PAGE_SERVICE_AREA = {
+  type: Prisma.raw('p."serviceAreaType"'),
+  radiusKm: Prisma.raw('p."serviceRadiusKm"'),
+};
+
 /** Need row of the needs-received subquery, as a geo point. */
 const NEED_POINT: GeoPointSql = { lat: Prisma.raw('n.lat'), lng: Prisma.raw('n.lng') };
+
+/**
+ * One row of the business's service-area history, as unpacked by the needs-received subquery.
+ * Falls back to the page row only for a business that has no history at all.
+ */
+const SNAPSHOT_POINT: GeoPointSql = { lat: Prisma.raw('area.lat'), lng: Prisma.raw('area.lng') };
+
+const SNAPSHOT_SERVICE_AREA = {
+  type: Prisma.raw('area."serviceAreaType"'),
+  radiusKm: Prisma.raw('area."serviceRadiusKm"'),
+};
 
 /**
  * Shared by the needs list and the single-need card so both render the same columns from the same
@@ -142,7 +159,7 @@ const ADMIN_NEED_LIST_SELECT = {
 } satisfies Prisma.NeedSelect;
 
 /**
- * A need matches the businesses of one category inside `NEARBY_NEED_RADIUS_KM` — dozens in
+ * A need matches the businesses of one category whose service area covers it — dozens in
  * practice — so a page this size usually swallows the whole log in one request.
  */
 const ADMIN_NEED_NOTIFICATIONS_DEFAULT_LIMIT = 50;
@@ -310,6 +327,9 @@ export class AdminService {
       name: b.name,
       status: b.status,
       createdAt: b.createdAt.toISOString(),
+      serviceAreaType: b.serviceAreaType,
+      serviceRadiusKm: b.serviceRadiusKm,
+      acceptsLongDistance: b.acceptsLongDistance,
       category: b.category,
       address: b.address,
       logo: b.logo,
@@ -376,7 +396,9 @@ export class AdminService {
           c.title AS "categoryTitle",
           u."lastActiveAt",
           loc.lat AS lat,
-          loc.lng AS lng
+          loc.lng AS lng,
+          b."serviceAreaType",
+          b."serviceRadiusKm"
         FROM businesses b
         JOIN users u ON u.id = b."ownerUserId"
         JOIN categories c ON c.id = b."categoryId"
@@ -419,21 +441,78 @@ export class AdminService {
         -- NEED_CREATED_NEARBY notifications: those rows only exist for needs
         -- created while the business was already registered and ACTIVE, so a
         -- freshly approved business showed 0 here while its marketplace was
-        -- already listing needs. Same category + radius match the marketplace
-        -- runs (NeedService.getNearbyNeeds), minus the status/expiresAt
-        -- filters -- this column is cumulative, not "visible right now".
+        -- already listing needs. Same category + service area as the
+        -- marketplace runs (NeedService.getNearbyNeeds), minus the
+        -- status/expiresAt filters -- this column is cumulative, not "visible
+        -- right now". The three matching sites agree because they share
+        -- withinServiceAreaSql(), not because they read one global constant.
+        --
+        -- The one deliberate difference from those two: they ask whether a need
+        -- is in the business's area *now*, this asks whether it ever was while
+        -- the need was alive. A business that shrinks its radius stops matching
+        -- new needs without erasing the ones it really did receive last month.
+        -- Read off the businesses row directly, this column rewrote its own
+        -- history whenever an owner touched the setting.
         --
         -- A need counts once it could have reached the business: created after
         -- it registered, or still unexpired at that moment (needs live 24h, so
         -- a new business inherits at most a day of backlog -- exactly what its
         -- marketplace showed it on day one).
+        --
+        -- No explicit lat/lng guard: without a location the distance is NULL and
+        -- the predicate never holds, while a REMOTE business needs no location.
         (SELECT COUNT(*)
            FROM needs n
-          WHERE p.lat IS NOT NULL
-            AND p.lng IS NOT NULL
-            AND n."categoryId" = p."categoryId"
+          WHERE n."categoryId" = p."categoryId"
             AND n."expiresAt" > p."createdAt"
-            AND ${withinNearbyRadiusSql(BUSINESS_PAGE_POINT, NEED_POINT)})    AS "needsReceived",
+            -- Counted if the need fell inside this business's area at any point while it was
+            -- alive -- not only at the instant it was created. The two differ in one direction
+            -- only: a business that widens its radius while a need is still running really does
+            -- see that need appear in its marketplace feed (NeedService.getNearbyNeeds filters
+            -- on expiresAt > NOW() and the *current* area), and the report has to agree.
+            --
+            -- Still immune to rewriting, which is the point of the whole table: once a need has
+            -- expired, no later change can overlap its window, so nothing moves it in or out.
+            -- Narrowing the radius afterwards leaves it counted, widening does not add it.
+            AND (
+              EXISTS (
+                SELECT 1
+                  FROM (
+                    -- Each snapshot runs until the next one starts; the newest runs open-ended.
+                    -- createdAt and id only break ties, so two changes within the same
+                    -- millisecond still order deterministically.
+                    SELECT h."serviceAreaType", h."serviceRadiusKm", h.lat, h.lng, h."validFrom",
+                           LEAD(h."validFrom") OVER (
+                             ORDER BY h."validFrom", h."createdAt", h.id
+                           ) AS "validTo"
+                      FROM business_service_area_history h
+                     WHERE h."businessId" = p.id
+                  ) area
+                 -- Half-open intervals on both sides, so a snapshot that starts exactly when a
+                 -- need stops being reachable does not count as having seen it.
+                 --
+                 -- The need's window ends at whichever came first: it was cancelled or
+                 -- completed (closedAt), its offer was accepted and it left the feed
+                 -- (inProgressAt), or it simply ran out (expiresAt). inProgressAt is in here
+                 -- as much to name that moment as to protect closedAt from being overwritten
+                 -- later -- cancelling an IN_PROGRESS need stamps closedAt a second time, and
+                 -- the earliest of the three still wins. LEAST skips NULLs, so an open need
+                 -- falls through to expiresAt on its own.
+                 WHERE area."validFrom" < LEAST(n."inProgressAt", n."closedAt", n."expiresAt")
+                   AND (area."validTo" IS NULL OR area."validTo" > n."createdAt")
+                   AND ${withinServiceAreaSql(SNAPSHOT_POINT, NEED_POINT, SNAPSHOT_SERVICE_AREA)}
+              )
+              -- A business with no history at all. That should not happen -- the migration
+              -- seeded every existing row and onboarding writes one per business -- but one
+              -- inserted straight into the database by a bulk import would have none, and
+              -- measuring it against its current area is the old behaviour, not a zero.
+              OR (
+                NOT EXISTS (
+                  SELECT 1 FROM business_service_area_history h WHERE h."businessId" = p.id
+                )
+                AND ${withinServiceAreaSql(BUSINESS_PAGE_POINT, NEED_POINT, BUSINESS_PAGE_SERVICE_AREA)}
+              )
+            ))                                                        AS "needsReceived",
 
         (SELECT COUNT(*)
            FROM need_views nv
@@ -2412,7 +2491,7 @@ export class AdminService {
 
       await tx.need.update({
         where: { id: needId },
-        data: { status: NeedStatus.COMPLETED },
+        data: { status: NeedStatus.COMPLETED, closedAt: new Date() },
       });
 
       const auditLog = await tx.needAuditLog.create({
@@ -2457,7 +2536,7 @@ export class AdminService {
 
       await tx.need.update({
         where: { id: needId },
-        data: { status: NeedStatus.CANCELLED },
+        data: { status: NeedStatus.CANCELLED, closedAt: new Date() },
       });
 
       // Reject all outstanding offers so businesses don't see stale open offers.
@@ -2513,6 +2592,10 @@ export class AdminService {
       const previousStatus = need.status;
 
       // If already ARCHIVED this is idempotent — just record the audit log.
+      //
+      // No `closedAt` here on purpose: archiving only follows COMPLETED, CANCELLED or EXPIRED
+      // (see the guard above), so the need stopped being reachable long before, and stamping it
+      // again would push the window past the point where businesses could still see it.
       if (need.status !== NeedStatus.ARCHIVED) {
         await tx.need.update({
           where: { id: needId },

@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { NeedStatus, OfferStatus, Prisma, UserRole } from '@prisma/client';
 import { NotificationType } from '@prisma/client';
+import { distanceBucketSql, distanceKmSql } from 'src/common/sql/geo-distance.sql';
 import { decodeCursor, encodeCursor, PaginationCursor } from 'src/common/utils/cursor.util';
 import { BILLING_GRACE_PERIOD_DAYS } from 'src/modules/billing/config/billing-grace-period.config';
 import { buildIsPremiumSql } from 'src/modules/business/public/sql/fragments/is-premium.sql';
@@ -27,6 +28,8 @@ import { OfferWithBusinessDto, OfferWithBusinessListDto } from './dto/offer-with
 import { OfferWithNeedDto, OfferWithNeedListDto } from './dto/offer-with-need.dto';
 import { shouldLock } from '../../common/utils/launch-program.util';
 import { LaunchProgramService } from '../launch-program/launch-program.service';
+
+import type { GeoPointSql } from 'src/common/sql/geo-distance.sql';
 
 // ---------------------------------------------------------------------------
 // Prisma selects
@@ -68,8 +71,20 @@ const OFFER_WITH_NEED_SELECT = {
 type OfferWithNeedRow = Prisma.OfferGetPayload<{ select: typeof OFFER_WITH_NEED_SELECT }>;
 
 // ---------------------------------------------------------------------------
-// getOffersForNeed: premium-first, price-ascending cursor pagination
+// getOffersForNeed: premium-first, then nearest distance bucket, then price
 // ---------------------------------------------------------------------------
+
+/**
+ * Upper bounds (km) of the distance buckets offers are ranked by. Anything past the
+ * last one shares the final bucket, so a courier 600 km out never displaces a local
+ * business, while two businesses in the same bucket are still ordered by price.
+ */
+const OFFER_DISTANCE_BUCKETS_KM = [10, 50, 200] as const;
+
+const BUSINESS_LOCATION_POINT: GeoPointSql = {
+  lat: Prisma.raw('bl.lat'),
+  lng: Prisma.raw('bl.lng'),
+};
 
 type OfferForNeedRow = {
   id: string;
@@ -78,6 +93,8 @@ type OfferForNeedRow = {
   status: OfferStatus;
   createdAt: Date;
   isPremium: boolean;
+  distanceKm: number | null;
+  distanceBucket: number;
   businessId: string;
   businessName: string;
   ratingAvg: number;
@@ -86,7 +103,7 @@ type OfferForNeedRow = {
   logoUrl: string | null;
 };
 
-type OfferForNeedCursor = { isPremium: 0 | 1; price: number; id: string };
+type OfferForNeedCursor = { isPremium: 0 | 1; distanceBucket: number; price: number; id: string };
 
 function encodeOfferForNeedCursor(payload: OfferForNeedCursor): string {
   return Buffer.from(JSON.stringify(payload)).toString('base64');
@@ -96,12 +113,14 @@ function decodeOfferForNeedCursor(raw: string): OfferForNeedCursor {
   try {
     const parsed = JSON.parse(Buffer.from(raw, 'base64').toString('utf-8')) as unknown as {
       isPremium: unknown;
+      distanceBucket: unknown;
       price: unknown;
       id: unknown;
     };
 
     if (
       (parsed.isPremium !== 0 && parsed.isPremium !== 1) ||
+      typeof parsed.distanceBucket !== 'number' ||
       typeof parsed.price !== 'number' ||
       typeof parsed.id !== 'string'
     ) {
@@ -242,7 +261,7 @@ export class OfferService {
   ): Promise<OfferWithBusinessListDto> {
     const need = await this.prisma.need.findUnique({
       where: { id: needId },
-      select: { userId: true },
+      select: { userId: true, lat: true, lng: true },
     });
 
     if (!need) {
@@ -262,6 +281,19 @@ export class OfferService {
 
     const isPremiumExpr = buildIsPremiumSql('b', BILLING_GRACE_PERIOD_DAYS);
 
+    const needPoint: GeoPointSql = { lat: Prisma.sql`${need.lat}`, lng: Prisma.sql`${need.lng}` };
+    // Reported only when there is a point to measure from: without one the distance
+    // expression clamps to the antipode rather than to NULL, which would read as a
+    // real 20 000 km in the client.
+    const distanceExpr = distanceKmSql(needPoint, BUSINESS_LOCATION_POINT);
+    const distanceBucketExpr = distanceBucketSql(
+      needPoint,
+      BUSINESS_LOCATION_POINT,
+      OFFER_DISTANCE_BUCKETS_KM,
+    );
+
+    // Keyset pagination over the full sort key (premium, bucket, price, id): compared
+    // lexicographically, each level in the same direction as its ORDER BY clause.
     const cursorCondition = decoded
       ? Prisma.sql`
           AND (
@@ -269,8 +301,14 @@ export class OfferService {
             OR (
               ${isPremiumExpr}::int = ${decoded.isPremium}
               AND (
-                o.price > ${decoded.price}
-                OR (o.price = ${decoded.price} AND o.id < ${decoded.id})
+                ${distanceBucketExpr} > ${decoded.distanceBucket}
+                OR (
+                  ${distanceBucketExpr} = ${decoded.distanceBucket}
+                  AND (
+                    o.price > ${decoded.price}
+                    OR (o.price = ${decoded.price} AND o.id < ${decoded.id})
+                  )
+                )
               )
             )
           )
@@ -285,6 +323,8 @@ export class OfferService {
         o.status,
         o."createdAt",
         ${isPremiumExpr} AS "isPremium",
+        CASE WHEN bl.id IS NULL THEN NULL ELSE ${distanceExpr} END AS "distanceKm",
+        ${distanceBucketExpr} AS "distanceBucket",
         b.id AS "businessId",
         b.name AS "businessName",
         b."ratingAvg",
@@ -293,12 +333,14 @@ export class OfferService {
         f.url AS "logoUrl"
       FROM offers o
       JOIN businesses b ON b.id = o."businessId"
+      LEFT JOIN locations bl ON bl."businessId" = b.id
       LEFT JOIN files f ON f.id = b.logo
       WHERE o."needId" = ${needId}
         ${query.status !== undefined ? Prisma.sql`AND o.status = ${query.status}::"OfferStatus"` : Prisma.empty}
         ${cursorCondition}
       ORDER BY
         ${isPremiumExpr} DESC,
+        ${distanceBucketExpr} ASC,
         o.price ASC,
         o.id DESC
       LIMIT ${limit + 1}
@@ -311,6 +353,7 @@ export class OfferService {
       hasNextPage && last !== undefined
         ? encodeOfferForNeedCursor({
             isPremium: last.isPremium ? 1 : 0,
+            distanceBucket: Number(last.distanceBucket),
             price: last.price,
             id: last.id,
           })
@@ -324,6 +367,7 @@ export class OfferService {
           message: o.message,
           status: o.status,
           createdAt: o.createdAt.toISOString(),
+          distanceKm: o.distanceKm !== null ? Number(o.distanceKm) : null,
           business: {
             id: o.businessId,
             name: o.businessName,
@@ -538,13 +582,23 @@ export class OfferService {
 
         // Update need first — if offer update fails, need stays OPEN (recoverable).
         // Reverse order would leave offer ACCEPTED with need still OPEN (unrecoverable).
+        // One timestamp for both columns: they record the same event from two angles, and a
+        // drift between them would show up as a need that left the feed at one moment and
+        // became unreachable at another.
+        const acceptedAt = new Date();
+
         await tx.need.update({
           where: { id: need.id },
           data: {
             status: NeedStatus.IN_PROGRESS,
             selectedOfferId: offerId,
             // Base for the auto-complete sweep in the expiration processor.
-            inProgressAt: new Date(),
+            inProgressAt: acceptedAt,
+            // Accepting an offer takes the need out of the active statuses, so this is a close
+            // like any other -- it keeps `closedAt IS NULL` meaning exactly "still reachable".
+            // A later cancel or complete stamps it again, but the report takes the earliest of
+            // closedAt and inProgressAt, so the window cannot widen.
+            closedAt: acceptedAt,
           },
         });
 

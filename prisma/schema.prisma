@@ -75,30 +75,33 @@ model Location {
 }
 
 model Business {
-  id                          String                     @id @default(uuid())
-  ownerUserId                 String                     @unique
+  id                          String                       @id @default(uuid())
+  ownerUserId                 String                       @unique
   name                        String
   description                 String
   phone                       String
-  launchProgramStatus         LaunchProgramStatus        @default(FREE)
+  launchProgramStatus         LaunchProgramStatus          @default(FREE)
   launchLockedAt              DateTime?
   launchDeadlineNotifiedAt    DateTime?
   activatedAt                 DateTime?
   email                       String
   price                       Int?
-  serviceOnSite               Boolean                    @default(true)
-  serviceInStudio             Boolean                    @default(true)
-  logoId                      String?                    @unique @map("logo")
-  status                      BusinessStatus             @default(PENDING)
-  ratingAvg                   Float                      @default(0)
-  ratingCount                 Int                        @default(0)
-  acceptedOffersCount         Int                        @default(0)
+  serviceOnSite               Boolean                      @default(true)
+  serviceInStudio             Boolean                      @default(true)
+  logoId                      String?                      @unique @map("logo")
+  status                      BusinessStatus               @default(PENDING)
+  ratingAvg                   Float                        @default(0)
+  ratingCount                 Int                          @default(0)
+  acceptedOffersCount         Int                          @default(0)
   categoryId                  String
   verificationGraceDeadlineAt DateTime?
-  timeZone                    String                     @default("America/Regina")
-  bookingMode                 BookingMode                @default(APPROVAL_REQUIRED)
-  createdAt                   DateTime                   @default(now())
-  updatedAt                   DateTime                   @updatedAt
+  timeZone                    String                       @default("America/Regina")
+  bookingMode                 BookingMode                  @default(APPROVAL_REQUIRED)
+  serviceAreaType             ServiceAreaType              @default(RADIUS)
+  serviceRadiusKm             Float                        @default(20)
+  acceptsLongDistance         Boolean                      @default(false)
+  createdAt                   DateTime                     @default(now())
+  updatedAt                   DateTime                     @updatedAt
   analyticsEvents             AnalyticsEvent[]
   billingCustomer             BillingCustomer?
   billingSubscriptions        BillingSubscription[]
@@ -106,11 +109,11 @@ model Business {
   businessHours               BusinessHour[]
   services                    BusinessService[]
   verifications               BusinessVerification[]
-  address                     Address?                   @relation("BusinessAddress")
-  category                    Category                   @relation("BusinessCategory", fields: [categoryId], references: [id])
-  logo                        File?                      @relation("BusinessLogo", fields: [logoId], references: [id], onDelete: SetNull)
-  owner                       User                       @relation("UserBusiness", fields: [ownerUserId], references: [id], onDelete: Cascade)
-  files                       File[]                     @relation("BusinessFiles")
+  address                     Address?                     @relation("BusinessAddress")
+  category                    Category                     @relation("BusinessCategory", fields: [categoryId], references: [id])
+  logo                        File?                        @relation("BusinessLogo", fields: [logoId], references: [id], onDelete: SetNull)
+  owner                       User                         @relation("UserBusiness", fields: [ownerUserId], references: [id], onDelete: Cascade)
+  files                       File[]                       @relation("BusinessFiles")
   location                    Location?
   reels                       Reel[]
   reviews                     Review[]
@@ -121,16 +124,46 @@ model Business {
   businessVideo               BusinessVideo?
   topPickItems                TopPickItem[]
   chats                       Chat[]
-  offers                      Offer[]                    @relation("BusinessOffers")
+  offers                      Offer[]                      @relation("BusinessOffers")
   needViews                   NeedView[]
-  needFeedbacks               NeedFeedback[]             @relation("HiredBusinessFeedbacks")
+  needFeedbacks               NeedFeedback[]               @relation("HiredBusinessFeedbacks")
   needNotificationDeliveries  NeedNotificationDelivery[]
+  serviceAreaHistory          BusinessServiceAreaHistory[]
 
   @@index([categoryId])
   @@index([status, categoryId])
   @@index([status])
   @@index([name(ops: raw("gin_trgm_ops"))], map: "business_name_trgm_idx", type: Gin)
   @@map("businesses")
+}
+
+/// Append-only snapshot of one business's service area — one row per change, never updated.
+///
+/// Exists for the admin activity report, which measures every need against the area that was
+/// in effect when that need was created. Without it a business that shrinks its radius rewrites
+/// its own history: needs it really did receive last month stop being counted.
+///
+/// Nothing else reads this table. Matching, the marketplace feed and the availability re-check
+/// all want the *current* settings and keep reading them off `businesses`.
+model BusinessServiceAreaHistory {
+  id              String          @id @default(uuid())
+  businessId      String
+  serviceAreaType ServiceAreaType
+  serviceRadiusKm Float
+  /// The business location as of `validFrom`. NULL until onboarding sets one — a business
+  /// without a point has no service area, and the report must not measure that period
+  /// against a location the business only acquired later.
+  lat             Float?
+  lng             Float?
+  /// When this setting took effect — deliberately not `createdAt`: the seed row written by the
+  /// migration carries `businesses.createdAt`, long before the row itself was inserted.
+  validFrom       DateTime
+  createdAt       DateTime        @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, validFrom(sort: Desc)])
+  @@map("business_service_area_history")
 }
 
 model BusinessService {
@@ -804,6 +837,13 @@ enum BookingMode {
   APPROVAL_REQUIRED
 }
 
+enum ServiceAreaType {
+  // Business serves needs within `serviceRadiusKm` of its own location.
+  RADIUS
+  // Geography does not matter: the service is delivered online / remotely.
+  REMOTE
+}
+
 enum FileType {
   AVATAR
   BUSINESS_LOGO
@@ -1298,6 +1338,15 @@ model Need {
   matchedAt            DateTime?
   feedbackPromptSentAt DateTime?
   inProgressAt         DateTime?
+  /// When the need stopped being something a business could act on — cancelled, completed,
+  /// expired. Not the same as `expiresAt`, which is only the deadline it would have reached
+  /// had nobody touched it. Read by the admin activity report to bound how long the need was
+  /// actually reachable; `updatedAt` cannot serve, since unrelated writes move it.
+  ///
+  /// Written on every transition out of NEED_ACTIVE_STATUSES, and deliberately not cleared
+  /// afterwards: ARCHIVE only ever follows a status that already set it, and UNARCHIVE
+  /// restores a non-active status, so a need never becomes reachable again.
+  closedAt             DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

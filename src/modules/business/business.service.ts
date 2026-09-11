@@ -19,6 +19,7 @@ import {
   BusinessVideoVerificationStatus,
   FileType,
   Prisma,
+  ServiceAreaType,
   User,
   VideoProcessingStatus,
 } from '@prisma/client';
@@ -33,9 +34,11 @@ import { StorageService } from 'src/storage/storage.service';
 
 const execFileAsync = promisify(execFile);
 
+import { LONG_DISTANCE_THRESHOLD_KM } from './business.constants';
 import { BusinessProfileDto } from './dto/business-profile.dto';
 import { BusinessPublicResponseDto } from './dto/business-public-response.dto';
 import { UpdateBusinessProfileDto } from './dto/update-business-profile.dto';
+import { appendServiceAreaSnapshot } from './service-area-history';
 
 @Injectable()
 export class BusinessService {
@@ -513,6 +516,9 @@ export class BusinessService {
       serviceInStudio,
       price,
       bookingMode,
+      serviceAreaType,
+      serviceRadiusKm,
+      acceptsLongDistance,
       businessHours,
     } = dto;
 
@@ -526,6 +532,28 @@ export class BusinessService {
       }
     }
 
+    // Validate the resulting state, not the incoming fields: turning the flag off
+    // in a separate request must not leave a 800 km radius behind.
+    const effectiveAreaType = serviceAreaType ?? business.serviceAreaType;
+    const effectiveRadiusKm = serviceRadiusKm ?? business.serviceRadiusKm;
+    const effectiveLongDistance = acceptsLongDistance ?? business.acceptsLongDistance;
+
+    if (
+      effectiveAreaType === ServiceAreaType.RADIUS &&
+      effectiveRadiusKm > LONG_DISTANCE_THRESHOLD_KM &&
+      !effectiveLongDistance
+    ) {
+      throw new BadRequestException(
+        `Enable long-distance opportunities to set a radius above ${LONG_DISTANCE_THRESHOLD_KM} km`,
+      );
+    }
+
+    // Only a real move is worth a history row: otherwise every rename would append one and the
+    // report would page through noise to find the two rows that matter.
+    const serviceAreaChanged =
+      effectiveAreaType !== business.serviceAreaType ||
+      effectiveRadiusKm !== business.serviceRadiusKm;
+
     const updateData: Prisma.BusinessUpdateInput = {};
 
     if (name !== undefined) updateData.name = name;
@@ -536,12 +564,35 @@ export class BusinessService {
     if (price !== undefined) updateData.price = price;
     // Only affects bookings created from now on — pending ones still need manual approval.
     if (bookingMode !== undefined) updateData.bookingMode = bookingMode;
+    if (serviceAreaType !== undefined) updateData.serviceAreaType = serviceAreaType;
+    // Switching to REMOTE keeps the radius: matching ignores it, and switching
+    // back must not lose the value the owner picked.
+    if (serviceRadiusKm !== undefined) updateData.serviceRadiusKm = serviceRadiusKm;
+    if (acceptsLongDistance !== undefined) updateData.acceptsLongDistance = acceptsLongDistance;
 
     const updated = await this.prisma.$transaction(async (tx) => {
       const updatedBusiness = await tx.business.update({
         where: { id: business.id },
         data: updateData,
       });
+
+      if (serviceAreaChanged) {
+        // In the same transaction as the update it describes: a snapshot that lands without the
+        // change, or a change without its snapshot, is worse than either alone -- the report
+        // would attribute needs to an area that never applied.
+        const location = await tx.location.findUnique({
+          where: { businessId: business.id },
+          select: { lat: true, lng: true },
+        });
+
+        await appendServiceAreaSnapshot(tx, {
+          businessId: business.id,
+          serviceAreaType: updatedBusiness.serviceAreaType,
+          serviceRadiusKm: updatedBusiness.serviceRadiusKm,
+          lat: location?.lat ?? null,
+          lng: location?.lng ?? null,
+        });
+      }
 
       if (businessHours) {
         await this.businessHoursService.setBusinessHoursTx(tx, business.id, businessHours);
@@ -559,6 +610,9 @@ export class BusinessService {
       serviceOnSite: updated.serviceOnSite,
       serviceInStudio: updated.serviceInStudio,
       bookingMode: updated.bookingMode,
+      serviceAreaType: updated.serviceAreaType,
+      serviceRadiusKm: updated.serviceRadiusKm,
+      acceptsLongDistance: updated.acceptsLongDistance,
     };
   }
 

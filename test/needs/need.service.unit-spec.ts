@@ -1,8 +1,16 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
-import { NeedStatus, NeedUrgency, OfferStatus, Prisma, UserRole } from '@prisma/client';
+import {
+  NeedStatus,
+  NeedUrgency,
+  OfferStatus,
+  Prisma,
+  ServiceAreaType,
+  UserRole,
+} from '@prisma/client';
 
+import { NeedUnavailableReason } from '../../src/modules/needs/need-availability';
 import { NEED_ACTIVE_STATUSES } from '../../src/modules/needs/need-status.constants';
 import { NeedService } from '../../src/modules/needs/need.service';
 import { NotificationsService } from '../../src/modules/notifications/notifications.service';
@@ -52,6 +60,33 @@ const makeNeedRow = (overrides = {}) => ({
   createdAt: CREATED_AT,
   updatedAt: UPDATED_AT,
   _count: { offers: 0 },
+  ...overrides,
+});
+
+/**
+ * `getNeedById` re-reads the need's availability for the looking business, so the business row
+ * now carries a service area and the raw availability query has to answer.
+ */
+const makeBusinessRow = (overrides = {}) => ({
+  id: BUSINESS_ID,
+  serviceAreaType: ServiceAreaType.RADIUS,
+  serviceRadiusKm: 20,
+  location: { lat: 51.5074, lng: -0.1278 },
+  ...overrides,
+});
+
+// Far-future expiry on purpose: the availability check compares against the real clock, so a
+// fixture frozen in the past would read as expired no matter what the test is about.
+const AVAILABLE_UNTIL = new Date('2099-01-01T00:00:00.000Z');
+
+const makeAvailabilityRow = (overrides = {}) => ({
+  id: NEED_ID,
+  status: NeedStatus.OPEN,
+  expiresAt: AVAILABLE_UNTIL,
+  withinServiceArea: true,
+  hasOffer: false,
+  wasNotified: false,
+  wasViewed: false,
   ...overrides,
 });
 
@@ -407,13 +442,101 @@ describe('NeedService', () => {
       });
     });
 
+    // A business that shrank its radius still holds yesterday's push. Opening it has to explain
+    // what happened rather than 404, which would read as "this need never existed".
+    describe('availability for the looking business', () => {
+      beforeEach(() => {
+        prisma.need.findUnique.mockResolvedValue(makeNeedRow({ status: NeedStatus.OPEN }));
+        prisma.business.findUnique.mockResolvedValue(makeBusinessRow());
+        prisma.offer.findFirst.mockResolvedValue(null);
+        prisma.needView.upsert.mockResolvedValue({});
+      });
+
+      it('should report an available need as available', async () => {
+        prisma.$queryRaw.mockResolvedValue([makeAvailabilityRow()]);
+
+        const result = await service.getNeedById(USER_ID, UserRole.BUSINESS_OWNER, NEED_ID);
+
+        expect(result.availability).toEqual({ isAvailable: true, reason: null, message: null });
+      });
+
+      it('should return a need outside the new radius with an explanation, not a 404', async () => {
+        prisma.$queryRaw.mockResolvedValue([
+          makeAvailabilityRow({ withinServiceArea: false, wasNotified: true }),
+        ]);
+
+        const result = await service.getNeedById(USER_ID, UserRole.BUSINESS_OWNER, NEED_ID);
+
+        expect(result.id).toBe(NEED_ID);
+        expect(result.availability).toMatchObject({
+          isAvailable: false,
+          reason: NeedUnavailableReason.OUT_OF_SERVICE_AREA,
+        });
+        expect(result.availability?.message).toMatch(/expired/i);
+        expect(result.availability?.message).toMatch(/service area/i);
+      });
+
+      it('should still 404 a need outside the radius that the business was never told about', async () => {
+        prisma.$queryRaw.mockResolvedValue([
+          makeAvailabilityRow({ withinServiceArea: false, wasNotified: false }),
+        ]);
+
+        await expect(
+          service.getNeedById(USER_ID, UserRole.BUSINESS_OWNER, NEED_ID),
+        ).rejects.toThrow(NotFoundException);
+      });
+
+      it('should not record a view for a need it refuses to show', async () => {
+        prisma.$queryRaw.mockResolvedValue([
+          makeAvailabilityRow({ withinServiceArea: false, wasNotified: false }),
+        ]);
+
+        await expect(
+          service.getNeedById(USER_ID, UserRole.BUSINESS_OWNER, NEED_ID),
+        ).rejects.toThrow(NotFoundException);
+
+        expect(prisma.needView.upsert).not.toHaveBeenCalled();
+      });
+
+      it('should show an expired need the business was notified about', async () => {
+        prisma.$queryRaw.mockResolvedValue([
+          makeAvailabilityRow({ status: NeedStatus.EXPIRED, wasNotified: true }),
+        ]);
+
+        const result = await service.getNeedById(USER_ID, UserRole.BUSINESS_OWNER, NEED_ID);
+
+        expect(result.availability).toMatchObject({
+          isAvailable: false,
+          reason: NeedUnavailableReason.EXPIRED,
+        });
+      });
+
+      it('should leave availability null for the need owner', async () => {
+        prisma.need.findUnique.mockResolvedValue(makeNeedRow());
+
+        const result = await service.getNeedById(USER_ID, UserRole.END_USER, NEED_ID);
+
+        expect(result.availability).toBeNull();
+      });
+
+      it('should leave availability null for an owner with no business', async () => {
+        prisma.business.findUnique.mockResolvedValue(null);
+
+        const result = await service.getNeedById(USER_ID, UserRole.BUSINESS_OWNER, NEED_ID);
+
+        expect(result.availability).toBeNull();
+        expect(prisma.$queryRaw).not.toHaveBeenCalled();
+      });
+    });
+
     // The view is recorded fire-and-forget, so assertions run after pending microtasks flush.
     describe('need view telemetry', () => {
       const flush = () => new Promise((resolve) => setImmediate(resolve));
 
       it('should record the view once when a business owner opens a need', async () => {
         prisma.need.findUnique.mockResolvedValue(makeNeedRow({ status: NeedStatus.OPEN }));
-        prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+        prisma.business.findUnique.mockResolvedValue(makeBusinessRow());
+        prisma.$queryRaw.mockResolvedValue([makeAvailabilityRow()]);
         prisma.offer.findFirst.mockResolvedValue(null);
         prisma.needView.upsert.mockResolvedValue({});
 
@@ -448,7 +571,8 @@ describe('NeedService', () => {
 
       it('should still return the need when recording the view fails', async () => {
         prisma.need.findUnique.mockResolvedValue(makeNeedRow({ status: NeedStatus.OPEN }));
-        prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+        prisma.business.findUnique.mockResolvedValue(makeBusinessRow());
+        prisma.$queryRaw.mockResolvedValue([makeAvailabilityRow()]);
         prisma.offer.findFirst.mockResolvedValue(null);
         prisma.needView.upsert.mockRejectedValue(new Error('db down'));
 
@@ -576,6 +700,22 @@ describe('NeedService', () => {
       });
     });
 
+    it('should stamp closedAt with the same moment it records as updatedAt', async () => {
+      prisma.need.updateMany.mockResolvedValue({ count: 1 });
+      prisma.offer.updateMany.mockResolvedValue({ count: 0 });
+
+      await service.cancelNeed(USER_ID, NEED_ID);
+
+      // One timestamp, not two: the admin activity report bounds the need's reachable window
+      // with closedAt, and a drift between the two would make that window disagree with the
+      // status change it describes.
+      const call = prisma.need.updateMany.mock.calls[0][0] as {
+        data: { closedAt: Date; updatedAt: Date };
+      };
+      expect(call.data.closedAt).toBeInstanceOf(Date);
+      expect(call.data.closedAt).toEqual(call.data.updatedAt);
+    });
+
     it('should be idempotent if need is already CANCELLED', async () => {
       const updatedAt = new Date('2026-04-07T11:00:00Z');
       prisma.need.updateMany.mockResolvedValue({ count: 0 });
@@ -654,7 +794,11 @@ describe('NeedService', () => {
       expect(result.status).toBe(NeedStatus.COMPLETED);
       expect(prisma.need.updateMany).toHaveBeenCalledWith({
         where: { id: NEED_ID, userId: USER_ID, status: NeedStatus.IN_PROGRESS },
-        data: { status: NeedStatus.COMPLETED, updatedAt: expect.any(Date) },
+        data: {
+          status: NeedStatus.COMPLETED,
+          closedAt: expect.any(Date),
+          updatedAt: expect.any(Date),
+        },
       });
     });
 

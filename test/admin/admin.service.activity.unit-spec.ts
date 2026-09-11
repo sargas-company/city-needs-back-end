@@ -2,11 +2,11 @@ import { BadRequestException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { BillingSubscriptionStatus, BusinessStatus, LaunchProgramStatus } from '@prisma/client';
 
-import { DEFAULT_NEARBY_NEED_RADIUS_KM } from '../../src/common/config/nearby-needs.config';
 import { AdminService } from '../../src/modules/admin/admin.service';
 import { LaunchProgramService } from '../../src/modules/launch-program/launch-program.service';
 import { NotificationsService } from '../../src/modules/notifications/notifications.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
+import { paramsOf, sqlOf } from '../utils/raw-sql';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -38,41 +38,6 @@ const makeRow = (overrides: Record<string, unknown> = {}) => ({
   billingStatus: BillingSubscriptionStatus.ACTIVE,
   ...overrides,
 });
-
-/**
- * Shared SQL fragments reach `$queryRaw` as interpolated `Prisma.Sql` values,
- * not as template text, so both helpers below have to walk into them.
- */
-interface SqlFragment {
-  strings: readonly string[];
-  values: unknown[];
-}
-
-const isSqlFragment = (value: unknown): value is SqlFragment =>
-  typeof value === 'object' &&
-  value !== null &&
-  Array.isArray((value as { strings?: unknown }).strings);
-
-const render = (strings: readonly string[], values: unknown[]): string =>
-  strings.reduce((acc, part, i) => {
-    if (i === 0) return part;
-    const value = values[i - 1];
-    return acc + (isSqlFragment(value) ? render(value.strings, value.values) : ' ') + part;
-  }, '');
-
-/** Flattens the tagged-template call into a single string of SQL. */
-const sqlOf = (mock: jest.Mock, call = 0): string => {
-  const [strings, ...values] = mock.mock.calls[call] as [TemplateStringsArray, ...unknown[]];
-  return render(strings, values);
-};
-
-/** The values interpolated into the tagged template, in order. */
-const paramsOf = (mock: jest.Mock, call = 0): unknown[] => {
-  const flatten = (values: unknown[]): unknown[] =>
-    values.flatMap((value) => (isSqlFragment(value) ? flatten(value.values) : [value]));
-
-  return flatten((mock.mock.calls[call] as unknown[]).slice(1));
-};
 
 describe('AdminService.getBusinessActivity', () => {
   let service: AdminService;
@@ -270,12 +235,50 @@ describe('AdminService.getBusinessActivity', () => {
 
     const sql = sqlOf(queryRaw);
     // Needs it never got a push for still count, so long as they landed in its
-    // radius while it existed; needs that had already expired do not.
+    // service area while it existed; needs that had already expired do not.
     expect(sql).toContain('FROM needs n');
     expect(sql).toContain('n."expiresAt" > p."createdAt"');
     expect(sql).toContain('acos');
     expect(sql).not.toContain('FROM notifications');
-    expect(paramsOf(queryRaw)).toContain(DEFAULT_NEARBY_NEED_RADIUS_KM);
+    // Each business is measured against its own service area -- there is no global radius
+    // parameter to bind any more. The page CTE row is the fallback branch; the snapshot is
+    // the one that normally applies (see the history test below).
+    expect(sql).toContain('p."serviceAreaType" = \'REMOTE\'');
+    expect(sql).toContain('<= p."serviceRadiusKm"');
+  });
+
+  it('should count a need whose lifetime overlaps a service area that covered it', async () => {
+    await service.getBusinessActivity({});
+
+    const sql = sqlOf(queryRaw);
+    expect(sql).toContain('FROM business_service_area_history h');
+    expect(sql).toContain('h."businessId" = p.id');
+    // Each snapshot runs until the next one starts.
+    expect(sql).toContain('LEAD(h."validFrom")');
+    // Overlap of two half-open intervals: the snapshot's and the need's lifetime. This is what
+    // makes a later radius change unable to rewrite the count -- an expired need's window can
+    // no longer be overlapped by anything new.
+    // The need's window ends at whichever came first: closed, taken into progress, or expired.
+    expect(sql).toContain(
+      'area."validFrom" < LEAST(n."inProgressAt", n."closedAt", n."expiresAt")',
+    );
+    expect(sql).toContain('area."validTo" IS NULL OR area."validTo" > n."createdAt"');
+    // The predicate runs on the snapshot's own columns, not on the business's current ones.
+    expect(sql).toContain('area."serviceAreaType" = \'REMOTE\'');
+    expect(sql).toContain('<= area."serviceRadiusKm"');
+  });
+
+  it('should fall back to the current service area for a business with no history', async () => {
+    await service.getBusinessActivity({});
+
+    // A business inserted straight into the database has no snapshot. It must keep the old
+    // behaviour rather than count zero -- and the fallback is chosen by the history being
+    // empty, never by one snapshot happening not to cover the need.
+    const sql = sqlOf(queryRaw);
+    expect(sql).toContain('NOT EXISTS');
+    expect(sql).toContain(
+      'SELECT 1 FROM business_service_area_history h WHERE h."businessId" = p.id',
+    );
   });
 
   it('should order by the same keys the cursor encodes', async () => {

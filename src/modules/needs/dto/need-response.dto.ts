@@ -1,6 +1,35 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { NeedOutcomeStatus, NeedStatus, NeedUrgency } from '@prisma/client';
 
+import { NEED_OUT_OF_REACH_MESSAGE, NeedUnavailableReason } from '../need-availability';
+
+/**
+ * Whether the business looking at this need can still act on it, re-checked on read.
+ *
+ * `reason` is the precise cause; `message` is the line to show, and it deliberately names
+ * both expiry and service area together for the two reasons that share it — see
+ * `NEED_OUT_OF_REACH_MESSAGE`. Render `message`, branch on `reason`.
+ */
+export class NeedAvailabilityDto {
+  @ApiProperty({ example: false })
+  isAvailable!: boolean;
+
+  @ApiPropertyOptional({
+    enum: NeedUnavailableReason,
+    nullable: true,
+    example: NeedUnavailableReason.OUT_OF_SERVICE_AREA,
+    description: 'Null while the need is still available.',
+  })
+  reason!: NeedUnavailableReason | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    example: NEED_OUT_OF_REACH_MESSAGE,
+    description: 'Ready-to-render explanation. Null while the need is still available.',
+  })
+  message!: string | null;
+}
+
 export class NeedFeedbackResponseDto {
   @ApiProperty({ example: 'b1c2d3e4-f5a6-7890-abcd-ef1234567890' })
   id!: string;
@@ -112,6 +141,15 @@ export class NeedResponseDto {
 
   @ApiPropertyOptional({ nullable: true, example: null })
   myOfferId!: string | null;
+
+  @ApiPropertyOptional({
+    type: NeedAvailabilityDto,
+    nullable: true,
+    description:
+      'Only present for a business viewing someone else\u2019s need. Null for the need\u2019s own ' +
+      'owner and for a business owner with no business \u2014 "not applicable", not "unavailable".',
+  })
+  availability!: NeedAvailabilityDto | null;
 
   @ApiPropertyOptional({ type: NeedFeedbackResponseDto, nullable: true })
   feedback!: NeedFeedbackResponseDto | null;

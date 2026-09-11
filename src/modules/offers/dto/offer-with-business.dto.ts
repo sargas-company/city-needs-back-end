@@ -21,6 +21,15 @@ export class OfferWithBusinessDto {
   @ApiPropertyOptional({ nullable: true }) message!: string | null;
   @ApiProperty({ enum: OfferStatus }) status!: OfferStatus;
   @ApiProperty() createdAt!: string;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: Number,
+    example: 8.4,
+    description: 'Distance in km between the need and the business location, null if it has none',
+  })
+  distanceKm!: number | null;
+
   @ApiProperty({ type: OfferBusinessDto }) business!: OfferBusinessDto;
 }
 

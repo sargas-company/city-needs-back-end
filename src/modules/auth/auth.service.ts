@@ -180,6 +180,9 @@ export class AuthService {
           serviceOnSite: user.business.serviceOnSite,
           serviceInStudio: user.business.serviceInStudio,
           bookingMode: user.business.bookingMode,
+          serviceAreaType: user.business.serviceAreaType,
+          serviceRadiusKm: user.business.serviceRadiusKm,
+          acceptsLongDistance: user.business.acceptsLongDistance,
         }
       : null;
 
