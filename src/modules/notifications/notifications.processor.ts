@@ -14,16 +14,39 @@ import {
 } from '@prisma/client';
 import { Job, Queue } from 'bullmq';
 import { ApnsService } from 'src/apns/apns.service';
-import { withinServiceAreaSql } from 'src/common/sql/geo-distance.sql';
+import { distanceKmSql, withinServiceAreaSql } from 'src/common/sql/geo-distance.sql';
 import { chunkArray } from 'src/common/utils/array.util';
 import { FirebaseService } from 'src/firebase/firebase.service';
+import { NEED_ACTIVE_STATUSES } from 'src/modules/needs/need-status.constants';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 import { NOTIFICATION_TEMPLATES } from './notification.templates';
 import { NotificationsService } from './notifications.service';
 import { MailService } from '../mail/mail.service';
 
+import type { GeoPointSql } from 'src/common/sql/geo-distance.sql';
+
 const FCM_MAX_TOKENS = 500;
+
+/**
+ * How many pushes one service-area expansion is allowed to send.
+ *
+ * A business that widens 20 km -> 100 km can become eligible for a long tail of needs at once,
+ * and one push per need would arrive as a burst the owner reads as spam. The newest needs win
+ * the cap; the rest stay visible in the business feed, which has no cap of its own.
+ *
+ * Deliberately not applied to the match counters: a need this business now reaches counts as
+ * matched whether or not a push fitted into the cap, otherwise the admin report would under-
+ * report matches the business can plainly see.
+ */
+export const SERVICE_AREA_PUSH_CAP = 10;
+
+/**
+ * Safety ceiling on how many needs one expansion may even look at. Switching to REMOTE makes
+ * every active need of the category reachable, and the counter update below must stay a
+ * bounded piece of work.
+ */
+const SERVICE_AREA_MAX_NEEDS = 500;
 
 export interface NotificationJobPayload {
   userId: string;
@@ -70,6 +93,20 @@ export interface NeedCreatedBatchJobPayload {
   recipients: NeedNotificationRecipient[];
 }
 
+export interface ServiceAreaExpandedDispatchJobPayload {
+  businessId: string;
+  /**
+   * The radius the business served *before* this change, in km, and the one thing the payload
+   * has to carry: it is the fixed end of the expansion, so it identifies the ring that opened
+   * up. The new area is deliberately not carried — by the time the job runs the owner may have
+   * moved the radius again, and the processor reads that end from the database.
+   *
+   * Always a RADIUS value: a business already serving REMOTE has nothing left to widen into,
+   * so no expansion is ever dispatched from one.
+   */
+  previousRadiusKm: number;
+}
+
 /**
  * What one `sendPush` call achieved, for callers that record delivery telemetry.
  * `ok` means at least one device on any platform was accepted by APNS or FCM;
@@ -111,6 +148,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
       | ReelBatchJobPayload
       | NeedCreatedDispatchJobPayload
       | NeedCreatedBatchJobPayload
+      | ServiceAreaExpandedDispatchJobPayload
     >,
   ): Promise<void> {
     switch (job.name) {
@@ -128,6 +166,11 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
         return;
       case 'need-created-batch':
         await this.processNeedCreatedBatch(job as Job<NeedCreatedBatchJobPayload>);
+        return;
+      case 'service-area-expanded-dispatch':
+        await this.processServiceAreaExpandedDispatch(
+          job as Job<ServiceAreaExpandedDispatchJobPayload>,
+        );
         return;
       default:
         break;
@@ -502,77 +545,314 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
 
   private async processNeedCreatedBatch(job: Job<NeedCreatedBatchJobPayload>): Promise<void> {
     const { needId, recipients } = job.data;
-    const template = NOTIFICATION_TEMPLATES[NotificationType.NEED_CREATED_NEARBY];
 
-    for (const { ownerUserId: userId, businessId } of recipients) {
-      let notificationId: string;
-
-      try {
-        const created = await this.prisma.notification.create({
-          data: {
-            userId,
-            type: NotificationType.NEED_CREATED_NEARBY,
-            title: template.title,
-            body: template.body,
-            data: { needId },
-          },
-        });
-        notificationId = created.id;
-        this.notificationsService.emitCreated({
-          userId,
-          notificationId,
-          type: NotificationType.NEED_CREATED_NEARBY,
-        });
-      } catch (error: unknown) {
-        this.logger.error(
-          `Failed to notify business owner ${userId} for need ${needId}: ${String(error)}`,
-        );
-        await this.recordDeliveryOutcome(needId, businessId, {
-          status: NeedNotificationStatus.FAILED,
-          failureReason: NeedNotificationFailure.INTERNAL_ERROR,
-          failureDetail: String(error),
-        });
-        continue;
-      }
-
-      let outcome: PushOutcome;
-      try {
-        outcome = await this.sendPush(userId, {
-          title: template.title,
-          body: template.body,
-          type: NotificationType.NEED_CREATED_NEARBY,
-          data: { needId, notificationId },
-        });
-      } catch (error: unknown) {
-        // `sendPush` swallows provider errors itself, so anything thrown here is on our side
-        // (the device or unread-count query), not a verdict from APNS or FCM.
-        this.logger.error(
-          `Failed to notify business owner ${userId} for need ${needId}: ${String(error)}`,
-        );
-        outcome = {
-          ok: false,
-          reason: NeedNotificationFailure.INTERNAL_ERROR,
-          detail: String(error),
-        };
-      }
-
-      await this.recordDeliveryOutcome(
-        needId,
-        businessId,
-        outcome.ok
-          ? { status: NeedNotificationStatus.SENT, sentAt: new Date(), notificationId }
-          : {
-              status: NeedNotificationStatus.FAILED,
-              failureReason: outcome.reason,
-              failureDetail: outcome.detail,
-              notificationId,
-            },
-      );
+    for (const recipient of recipients) {
+      await this.notifyOwnerAboutNeed(needId, recipient);
     }
 
     this.logger.log(
       `Need created batch completed: ${recipients.length} business owner(s) for need ${needId}`,
     );
+  }
+
+  /**
+   * Writes and sends one NEED_CREATED_NEARBY notification, then records what became of it.
+   *
+   * The single place a business owner is told about a need, shared by the need-created fan-out
+   * and the service-area backfill: two copies of this would drift, and the client cannot tell
+   * which path produced the row it is holding.
+   *
+   * Expects the `NeedNotificationDelivery` row for the pair to exist already — both callers
+   * create it before calling, which is what keeps a retry from sending twice.
+   */
+  private async notifyOwnerAboutNeed(
+    needId: string,
+    { ownerUserId: userId, businessId }: NeedNotificationRecipient,
+  ): Promise<void> {
+    const template = NOTIFICATION_TEMPLATES[NotificationType.NEED_CREATED_NEARBY];
+
+    let notificationId: string;
+
+    try {
+      const created = await this.prisma.notification.create({
+        data: {
+          userId,
+          type: NotificationType.NEED_CREATED_NEARBY,
+          title: template.title,
+          body: template.body,
+          data: { needId },
+        },
+      });
+      notificationId = created.id;
+      this.notificationsService.emitCreated({
+        userId,
+        notificationId,
+        type: NotificationType.NEED_CREATED_NEARBY,
+      });
+    } catch (error: unknown) {
+      this.logger.error(
+        `Failed to notify business owner ${userId} for need ${needId}: ${String(error)}`,
+      );
+      await this.recordDeliveryOutcome(needId, businessId, {
+        status: NeedNotificationStatus.FAILED,
+        failureReason: NeedNotificationFailure.INTERNAL_ERROR,
+        failureDetail: String(error),
+      });
+      return;
+    }
+
+    let outcome: PushOutcome;
+    try {
+      outcome = await this.sendPush(userId, {
+        title: template.title,
+        body: template.body,
+        type: NotificationType.NEED_CREATED_NEARBY,
+        data: { needId, notificationId },
+      });
+    } catch (error: unknown) {
+      // `sendPush` swallows provider errors itself, so anything thrown here is on our side
+      // (the device or unread-count query), not a verdict from APNS or FCM.
+      this.logger.error(
+        `Failed to notify business owner ${userId} for need ${needId}: ${String(error)}`,
+      );
+      outcome = {
+        ok: false,
+        reason: NeedNotificationFailure.INTERNAL_ERROR,
+        detail: String(error),
+      };
+    }
+
+    await this.recordDeliveryOutcome(
+      needId,
+      businessId,
+      outcome.ok
+        ? { status: NeedNotificationStatus.SENT, sentAt: new Date(), notificationId }
+        : {
+            status: NeedNotificationStatus.FAILED,
+            failureReason: outcome.reason,
+            failureDetail: outcome.detail,
+            notificationId,
+          },
+    );
+  }
+
+  /**
+   * Backfills NEED_CREATED_NEARBY pushes after a business widens its service area.
+   *
+   * The mirror image of `processNeedCreatedDispatch`: that one runs from one need out to every
+   * business, this one from one business out to every need it can now reach. Sharing the
+   * direction would not work — re-running the need-created dispatch would push the same need at
+   * every business already told about it.
+   *
+   * The new area is read here rather than taken from the payload: a second save can land while
+   * this job is still queued, and acting on the value that triggered it would dispatch on an
+   * area the business no longer has. The old radius does travel in the payload — it is settled
+   * history by then, and it is what says which needs are actually news.
+   *
+   * Scope is the ring between the two: a business hears about what its widening brought into
+   * reach, never about the needs that were sitting in its area all along.
+   */
+  private async processServiceAreaExpandedDispatch(
+    job: Job<ServiceAreaExpandedDispatchJobPayload>,
+  ): Promise<void> {
+    const { businessId, previousRadiusKm } = job.data;
+
+    const business = await this.prisma.business.findUnique({
+      where: { id: businessId },
+      select: {
+        id: true,
+        ownerUserId: true,
+        categoryId: true,
+        status: true,
+        serviceAreaType: true,
+        serviceRadiusKm: true,
+        location: { select: { lat: true, lng: true } },
+      },
+    });
+
+    if (!business) {
+      this.logger.warn(`Business ${businessId} not found, skipping service area backfill`);
+      return;
+    }
+
+    // The same two gates the need-created fan-out applies from its side: `status = 'ACTIVE'`
+    // and an inner join to `locations`. A business failing either is not reached by a new need
+    // either, and a push about a need its own feed refuses to show would be a dead end — the
+    // feed answers "Business location is not set" rather than listing it.
+    if (business.status !== BusinessStatus.ACTIVE || !business.location) {
+      this.logger.log(
+        `Business ${businessId} is not eligible for matching, skipping service area backfill`,
+      );
+      return;
+    }
+
+    const businessPoint = {
+      lat: Prisma.sql`${business.location.lat}`,
+      lng: Prisma.sql`${business.location.lng}`,
+    };
+    const needPoint = { lat: Prisma.raw('n.lat'), lng: Prisma.raw('n.lng') };
+
+    // The ring that opened up, and only it: inside the new area, outside the old one.
+    //
+    // Measuring the old area rather than leaning on the delivery rows alone is what makes this
+    // right for a business that has never been notified about anything. A newly created one has
+    // no delivery rows at all, so "no row yet" would read every need already sitting in its
+    // marketplace as newly reachable and push the lot on the first radius change. Needs that
+    // were always inside the area are not news, whether or not a push ever went out about them.
+    //
+    // The delivery check stays underneath as the duplicate guard it actually is: retries,
+    // two expansions racing, or the need-created fan-out reaching the same pair first.
+    //
+    // Ordered newest first so that the push cap below spends itself on the needs most likely
+    // to still be worth answering.
+    const needs = await this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT n.id
+        FROM needs n
+       WHERE n."categoryId" = ${business.categoryId}
+         AND n.status::text IN (${Prisma.join(NEED_ACTIVE_STATUSES)})
+         AND n."expiresAt" > now()
+         AND ${withinServiceAreaSql(businessPoint, needPoint, {
+           type: Prisma.sql`${business.serviceAreaType}`,
+           radiusKm: Prisma.sql`${business.serviceRadiusKm}`,
+         })}
+         AND ${distanceKmSql(businessPoint, needPoint)} > ${previousRadiusKm}
+         AND NOT EXISTS (
+           SELECT 1
+             FROM need_notification_deliveries d
+            WHERE d."needId" = n.id
+              AND d."businessId" = ${business.id}
+         )
+       ORDER BY n."createdAt" DESC
+       LIMIT ${SERVICE_AREA_MAX_NEEDS}
+    `;
+
+    if (needs.length === 0) {
+      this.logger.log(
+        `Business ${businessId}: nothing new between ${previousRadiusKm} km and the current service area`,
+      );
+      return;
+    }
+
+    if (needs.length === SERVICE_AREA_MAX_NEEDS) {
+      this.logger.warn(
+        `Business ${businessId}: service area backfill hit the ${SERVICE_AREA_MAX_NEEDS}-need ceiling — ` +
+          `needs beyond it keep their existing match counters`,
+      );
+    }
+
+    const needIds = needs.map((need) => need.id);
+
+    // Every need this business now reaches, not just the ones a push fits in: the counters say
+    // how many businesses a need found, and the business is one of them whether or not its
+    // owner was pushed about it.
+    await this.refreshMatchCounters(needIds);
+
+    if (needs.length > SERVICE_AREA_PUSH_CAP) {
+      this.logger.warn(
+        `Business ${businessId}: ${needs.length} newly reachable need(s) after the service area change, ` +
+          `notifying the ${SERVICE_AREA_PUSH_CAP} most recent, ${needs.length - SERVICE_AREA_PUSH_CAP} not pushed`,
+      );
+    }
+
+    let notified = 0;
+
+    for (const needId of needIds.slice(0, SERVICE_AREA_PUSH_CAP)) {
+      // The delivery row doubles as the lock. The unique index on (needId, businessId) turns a
+      // race with the need-created fan-out over the same pair, or a retry of this job after a
+      // partial run, into a rejected insert instead of a second push.
+      try {
+        await this.prisma.needNotificationDelivery.create({
+          data: { needId, businessId: business.id },
+        });
+      } catch (error: unknown) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+          continue;
+        }
+
+        this.logger.error(
+          `Failed to seed notification delivery for need ${needId}, business ${businessId}: ${String(error)}`,
+        );
+        continue;
+      }
+
+      await this.notifyOwnerAboutNeed(needId, {
+        ownerUserId: business.ownerUserId,
+        businessId: business.id,
+      });
+      notified += 1;
+    }
+
+    this.logger.log(
+      `Service area backfill completed for business ${businessId}: ${notified} notification(s) sent, ` +
+        `${needIds.length} need(s) rematched`,
+    );
+  }
+
+  /**
+   * Recomputes the match counters of the given needs from the businesses table.
+   *
+   * Recomputed, never incremented: a need past the push cap gets no delivery row, so an
+   * increment would count the same business again the next time its owner widens the area.
+   * Counting from scratch is idempotent, and it counts the same way `processNeedCreatedDispatch`
+   * does at creation, so the two paths cannot end up disagreeing about one need.
+   *
+   * `noMatchReason` is cleared only where a business was actually found, and `status` only ever
+   * moves `OPEN` -> `MATCHED`: a need someone has already responded to or that has been taken
+   * must not be walked backwards by a counter refresh.
+   */
+  private async refreshMatchCounters(needIds: string[]): Promise<void> {
+    if (needIds.length === 0) {
+      return;
+    }
+
+    const businessPoint: GeoPointSql = { lat: Prisma.raw('l.lat'), lng: Prisma.raw('l.lng') };
+    const needPoint: GeoPointSql = { lat: Prisma.raw('n2.lat'), lng: Prisma.raw('n2.lng') };
+
+    try {
+      await this.prisma.$executeRaw`
+        UPDATE needs n
+           SET "matchedBusinessCount" = m.match_count,
+               "matchRadiusKm"        = m.max_radius,
+               "matchedAt"            = now(),
+               "noMatchReason"        = CASE
+                                          WHEN m.match_count > 0 THEN NULL
+                                          ELSE n."noMatchReason"
+                                        END,
+               status                 = CASE
+                                          WHEN n.status = 'OPEN' AND m.match_count > 0
+                                            THEN 'MATCHED'::"NeedStatus"
+                                          ELSE n.status
+                                        END
+          FROM (
+            SELECT n2.id,
+                   COUNT(b.id)::int AS match_count,
+                   -- REMOTE businesses are left out of the width for the same reason as in the
+                   -- need-created dispatch: their stored radius plays no part in matching.
+                   MAX(b."serviceRadiusKm") FILTER (WHERE b."serviceAreaType" <> 'REMOTE')
+                     AS max_radius
+              FROM needs n2
+              LEFT JOIN (
+                     businesses b
+                     JOIN locations l ON l."businessId" = b.id
+                   )
+                ON b."categoryId" = n2."categoryId"
+               AND b.status = 'ACTIVE'
+               AND ${withinServiceAreaSql(businessPoint, needPoint, {
+                 type: Prisma.raw('b."serviceAreaType"'),
+                 radiusKm: Prisma.raw('b."serviceRadiusKm"'),
+               })}
+             WHERE n2.id IN (${Prisma.join(needIds)})
+             GROUP BY n2.id
+          ) m
+         WHERE n.id = m.id
+      `;
+    } catch (error: unknown) {
+      // Telemetry is the lesser duty, exactly as in the need-created dispatch: the pushes below
+      // are what the business is waiting for, and a BullMQ retry recomputes the same numbers.
+      this.logger.error(
+        `Failed to refresh match counters for ${needIds.length} need(s): ${String(error)}`,
+      );
+    }
   }
 
   /**

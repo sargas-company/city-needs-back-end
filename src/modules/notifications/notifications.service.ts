@@ -32,6 +32,12 @@ interface SendNeedCreatedOptions {
   categoryId: string;
 }
 
+interface SendServiceAreaExpandedOptions {
+  businessId: string;
+  /** The radius the business served before the change, in km — the inner edge of the new ring. */
+  previousRadiusKm: number;
+}
+
 /**
  * Pulls `needId` out of a stored notification payload. `data` is free-form JSON written by
  * whoever sent the notification, so it is narrowed rather than trusted.
@@ -405,6 +411,44 @@ export class NotificationsService {
     } catch (error: unknown) {
       this.logger.error(
         `Failed to queue need created dispatch for need ${needId}: ${String(error)}`,
+      );
+    }
+  }
+
+  /**
+   * Queues the backfill that tells a business about the needs its widening brought into reach.
+   *
+   * Runs with no delay, exactly like the need-created dispatch. An earlier version debounced it
+   * by a minute to collapse repeated saves; what that actually produced was a business widening
+   * its radius and hearing nothing, then a minute later a burst of pushes landing next to some
+   * unrelated event. The wait bought nothing worth that: repeated saves cost an extra query
+   * each, and they cannot produce a duplicate push, because the backfill skips every need this
+   * business already has a delivery row for.
+   *
+   * Errors are swallowed on purpose, like the need-created dispatch above: a Redis hiccup must
+   * not fail the profile update that has already been written.
+   */
+  async sendServiceAreaExpandedNotification(
+    options: SendServiceAreaExpandedOptions,
+  ): Promise<void> {
+    const { businessId, previousRadiusKm } = options;
+
+    try {
+      await this.notificationQueue.add(
+        'service-area-expanded-dispatch',
+        { businessId, previousRadiusKm },
+        {
+          attempts: 3,
+          backoff: { type: 'exponential', delay: 3000 },
+          removeOnComplete: true,
+          removeOnFail: 1000,
+        },
+      );
+
+      this.logger.log(`Service area backfill queued for business ${businessId}`);
+    } catch (error: unknown) {
+      this.logger.error(
+        `Failed to queue service area backfill for business ${businessId}: ${String(error)}`,
       );
     }
   }

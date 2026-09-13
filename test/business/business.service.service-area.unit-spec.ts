@@ -4,6 +4,7 @@ import { Business, ServiceAreaType, User } from '@prisma/client';
 import { LONG_DISTANCE_THRESHOLD_KM } from '../../src/modules/business/business.constants';
 import { BusinessService } from '../../src/modules/business/business.service';
 import { BusinessHoursService } from '../../src/modules/business-hours/business-hours.service';
+import { NotificationsService } from '../../src/modules/notifications/notifications.service';
 import { VideoProcessingService } from '../../src/modules/video-processing/video-processing.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { StorageService } from '../../src/storage/storage.service';
@@ -51,14 +52,16 @@ const makePrisma = (business: Business, location: typeof LOCATION | null = LOCAT
 
 const makeService = (business: Business, location: typeof LOCATION | null = LOCATION) => {
   const { prisma, update, snapshot } = makePrisma(business, location);
+  const backfill = jest.fn().mockResolvedValue(undefined);
   const service = new BusinessService(
     prisma as unknown as PrismaService,
     {} as BusinessHoursService,
     {} as StorageService,
     {} as VideoProcessingService,
+    { sendServiceAreaExpandedNotification: backfill } as unknown as NotificationsService,
   );
 
-  return { service, update, snapshot };
+  return { service, update, snapshot, backfill };
 };
 
 describe('BusinessService.updateProfile — service area', () => {
@@ -193,5 +196,65 @@ describe('BusinessService.updateProfile — service area history', () => {
     expect(snapshot).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ lat: null, lng: null }) }),
     );
+  });
+});
+
+describe('BusinessService.updateProfile — service area backfill', () => {
+  it('queues a backfill when the radius grows', async () => {
+    const { service, backfill } = makeService(makeBusiness({ serviceRadiusKm: 20 }));
+
+    await service.updateProfile(user, { serviceRadiusKm: 50 });
+
+    // The radius as it was before the edit: it is the inner edge of the ring that just opened,
+    // and the backfill needs it to tell a genuinely new need from one that was always in range.
+    expect(backfill).toHaveBeenCalledWith({ businessId: 'business-1', previousRadiusKm: 20 });
+  });
+
+  it('queues a backfill when the business goes REMOTE, even on a smaller radius', async () => {
+    const { service, backfill } = makeService(makeBusiness({ serviceRadiusKm: 50 }));
+
+    await service.updateProfile(user, {
+      serviceAreaType: ServiceAreaType.REMOTE,
+      serviceRadiusKm: 5,
+    });
+
+    expect(backfill).toHaveBeenCalledWith({ businessId: 'business-1', previousRadiusKm: 50 });
+  });
+
+  it('queues nothing when the radius shrinks', async () => {
+    const { service, snapshot, backfill } = makeService(makeBusiness({ serviceRadiusKm: 50 }));
+
+    await service.updateProfile(user, { serviceRadiusKm: 5 });
+
+    // The area did move — the history row proves the edit landed — but nothing has come into
+    // reach, so there is nothing to tell the business about.
+    expect(snapshot).toHaveBeenCalled();
+    expect(backfill).not.toHaveBeenCalled();
+  });
+
+  it('queues nothing when a REMOTE business takes on a radius', async () => {
+    const { service, backfill } = makeService(
+      makeBusiness({ serviceAreaType: ServiceAreaType.REMOTE, serviceRadiusKm: 20 }),
+    );
+
+    await service.updateProfile(user, { serviceAreaType: ServiceAreaType.RADIUS });
+
+    expect(backfill).not.toHaveBeenCalled();
+  });
+
+  it('queues nothing when the edit leaves the service area alone', async () => {
+    const { service, backfill } = makeService(makeBusiness());
+
+    await service.updateProfile(user, { name: 'New name' });
+
+    expect(backfill).not.toHaveBeenCalled();
+  });
+
+  it('queues nothing when the request repeats the radius the business already has', async () => {
+    const { service, backfill } = makeService(makeBusiness({ serviceRadiusKm: 20 }));
+
+    await service.updateProfile(user, { serviceRadiusKm: 20 });
+
+    expect(backfill).not.toHaveBeenCalled();
   });
 });

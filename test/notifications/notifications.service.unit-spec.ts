@@ -102,3 +102,72 @@ describe('NotificationsService delivery confirmations', () => {
     expect(prisma.notification.update).not.toHaveBeenCalled();
   });
 });
+
+describe('NotificationsService.sendServiceAreaExpandedNotification', () => {
+  let service: NotificationsService;
+  let queue: { add: jest.Mock };
+
+  beforeEach(async () => {
+    queue = { add: jest.fn().mockResolvedValue({ id: 'job-1' }) };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        NotificationsService,
+        { provide: PrismaService, useValue: {} },
+        { provide: getQueueToken('notifications'), useValue: queue },
+        { provide: EventEmitter2, useValue: { emit: jest.fn() } },
+      ],
+    }).compile();
+
+    service = module.get<NotificationsService>(NotificationsService);
+  });
+
+  it('dispatches straight away, with nothing holding the job back', async () => {
+    await service.sendServiceAreaExpandedNotification({
+      businessId: 'business-1',
+      previousRadiusKm: 20,
+    });
+
+    expect(queue.add).toHaveBeenCalledTimes(1);
+    const [name, payload, options] = queue.add.mock.calls[0] as [
+      string,
+      unknown,
+      Record<string, unknown>,
+    ];
+
+    expect(name).toBe('service-area-expanded-dispatch');
+    expect(payload).toEqual({ businessId: 'business-1', previousRadiusKm: 20 });
+
+    // The point of the fix: a widened radius has to reach the owner now. A `delay` parks the
+    // job, and a `deduplication` window swallows the saves that land inside it — both of which
+    // showed up as pushes arriving minutes late, in a burst, next to unrelated activity.
+    expect(options.delay).toBeUndefined();
+    expect(options.deduplication).toBeUndefined();
+  });
+
+  it('lets every widening through, so a second one is not swallowed by the first', async () => {
+    await service.sendServiceAreaExpandedNotification({
+      businessId: 'business-1',
+      previousRadiusKm: 20,
+    });
+    await service.sendServiceAreaExpandedNotification({
+      businessId: 'business-1',
+      previousRadiusKm: 20,
+    });
+
+    // Two dispatches, not one: the second covers the ring the first did not reach. Duplicate
+    // pushes are ruled out downstream, by the delivery row the backfill writes per need.
+    expect(queue.add).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not fail the profile update when the queue is down', async () => {
+    queue.add.mockRejectedValue(new Error('redis is down'));
+
+    await expect(
+      service.sendServiceAreaExpandedNotification({
+        businessId: 'business-1',
+        previousRadiusKm: 20,
+      }),
+    ).resolves.toBeUndefined();
+  });
+});

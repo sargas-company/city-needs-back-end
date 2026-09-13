@@ -27,6 +27,7 @@ import convert from 'heic-convert';
 import sharp from 'sharp';
 import { BusinessHoursService } from 'src/modules/business-hours/business-hours.service';
 import { REALTORS_CATEGORY_SLUG } from 'src/modules/categories/categories.constants';
+import { NotificationsService } from 'src/modules/notifications/notifications.service';
 import { MAX_BUSINESS_VIDEO_DURATION_SECONDS } from 'src/modules/video-processing/ffmpeg.utils';
 import { VideoProcessingService } from 'src/modules/video-processing/video-processing.service';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -47,6 +48,7 @@ export class BusinessService {
     private readonly businessHoursService: BusinessHoursService,
     private readonly storageService: StorageService,
     private readonly videoProcessing: VideoProcessingService,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   async getBusinessOrThrow(user: User): Promise<Business> {
@@ -554,6 +556,15 @@ export class BusinessService {
       effectiveAreaType !== business.serviceAreaType ||
       effectiveRadiusKm !== business.serviceRadiusKm;
 
+    // Widening only. Shrinking needs no dispatch — needs that fall out of reach are re-checked
+    // on read by `resolveNeedAvailability`, so nothing has to be sent or cleaned up for them.
+    // Leaving RADIUS for REMOTE counts as widening whatever happens to the radius: REMOTE is
+    // unbounded. The reverse does not, and neither does REMOTE staying REMOTE.
+    const serviceAreaWidened =
+      business.serviceAreaType === ServiceAreaType.RADIUS &&
+      (effectiveAreaType === ServiceAreaType.REMOTE ||
+        effectiveRadiusKm > business.serviceRadiusKm);
+
     const updateData: Prisma.BusinessUpdateInput = {};
 
     if (name !== undefined) updateData.name = name;
@@ -600,6 +611,19 @@ export class BusinessService {
 
       return updatedBusiness;
     });
+
+    // After the transaction, never inside it: the queue has no part in the database
+    // transaction, and a job enqueued from a transaction that then rolls back would dispatch on
+    // an area the business does not have. The call swallows its own errors, so a queue outage
+    // costs the backfill, not the profile update.
+    if (serviceAreaWidened) {
+      // `business` is the row as it was read before the update, so this is the old radius —
+      // the inner edge of the ring the owner has just opened up.
+      await this.notificationsService.sendServiceAreaExpandedNotification({
+        businessId: business.id,
+        previousRadiusKm: business.serviceRadiusKm,
+      });
+    }
 
     return {
       id: updated.id,
