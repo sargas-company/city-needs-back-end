@@ -14,7 +14,7 @@ import {
 } from '@prisma/client';
 import { Job, Queue } from 'bullmq';
 import { ApnsService } from 'src/apns/apns.service';
-import { distanceKmSql, withinServiceAreaSql } from 'src/common/sql/geo-distance.sql';
+import { withinServiceAreaSql } from 'src/common/sql/geo-distance.sql';
 import { chunkArray } from 'src/common/utils/array.util';
 import { FirebaseService } from 'src/firebase/firebase.service';
 import { NEED_ACTIVE_STATUSES } from 'src/modules/needs/need-status.constants';
@@ -96,15 +96,16 @@ export interface NeedCreatedBatchJobPayload {
 export interface ServiceAreaExpandedDispatchJobPayload {
   businessId: string;
   /**
-   * The radius the business served *before* this change, in km, and the one thing the payload
-   * has to carry: it is the fixed end of the expansion, so it identifies the ring that opened
-   * up. The new area is deliberately not carried — by the time the job runs the owner may have
-   * moved the radius again, and the processor reads that end from the database.
+   * When the change took effect, ISO-8601, matching the `validFrom` of the history row it wrote.
    *
-   * Always a RADIUS value: a business already serving REMOTE has nothing left to widen into,
-   * so no expansion is ever dispatched from one.
+   * The one thing the payload has to carry, and it carries an instant rather than a radius: the
+   * job's job is to tell needs this business has already had in reach from needs it has not, and
+   * that is a question about the past, not about a distance. It is the cut-off that separates
+   * the history preceding this change from the change itself — and from any later one, so a
+   * second save landing while this job is queued cannot make its own area count as already
+   * served.
    */
-  previousRadiusKm: number;
+  changedAt: string;
 }
 
 /**
@@ -655,7 +656,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
   private async processServiceAreaExpandedDispatch(
     job: Job<ServiceAreaExpandedDispatchJobPayload>,
   ): Promise<void> {
-    const { businessId, previousRadiusKm } = job.data;
+    const { businessId, changedAt } = job.data;
 
     const business = await this.prisma.business.findUnique({
       where: { id: businessId },
@@ -690,18 +691,23 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
       lat: Prisma.sql`${business.location.lat}`,
       lng: Prisma.sql`${business.location.lng}`,
     };
+    const changedAtDate = new Date(changedAt);
     const needPoint = { lat: Prisma.raw('n.lat'), lng: Prisma.raw('n.lng') };
 
-    // The ring that opened up, and only it: inside the new area, outside the old one.
+    // Inside the new area, and never inside any area this business held while the need was
+    // alive. That second half is a question about the past, which is why it is answered against
+    // the service-area history rather than against a single previous radius.
     //
-    // Measuring the old area rather than leaning on the delivery rows alone is what makes this
-    // right for a business that has never been notified about anything. A newly created one has
-    // no delivery rows at all, so "no row yet" would read every need already sitting in its
-    // marketplace as newly reachable and push the lot on the first radius change. Needs that
-    // were always inside the area are not news, whether or not a push ever went out about them.
+    // Each history row is paired with the instant the next one replaced it, so a row disqualifies
+    // a need only if it both covered the need's point and was still in force after the need
+    // existed. A radius of 20 km that was narrowed to 1 km before the need was even posted has
+    // never had that need in reach, and the need is news despite falling inside the old figure.
     //
-    // The delivery check stays underneath as the duplicate guard it actually is: retries,
-    // two expansions racing, or the need-created fan-out reaching the same pair first.
+    // Leaning on the delivery rows for this instead would be wrong in the other direction: a
+    // newly created business has none at all, so "no row yet" would read every need already
+    // sitting in its marketplace as newly reachable and push the lot on the first radius change.
+    // The delivery check stays underneath as the duplicate guard it actually is: retries, two
+    // expansions racing, or the need-created fan-out reaching the same pair first.
     //
     // Ordered newest first so that the push cap below spends itself on the needs most likely
     // to still be worth answering.
@@ -715,7 +721,32 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
            type: Prisma.sql`${business.serviceAreaType}`,
            radiusKm: Prisma.sql`${business.serviceRadiusKm}`,
          })}
-         AND ${distanceKmSql(businessPoint, needPoint)} > ${previousRadiusKm}
+         AND NOT EXISTS (
+           SELECT 1
+             FROM (
+               SELECT h."serviceAreaType", h."serviceRadiusKm", h.lat, h.lng,
+                      -- The instant this row stopped applying: the next change, or this one for
+                      -- the row still in force when it happened.
+                      COALESCE(
+                        LEAD(h."validFrom") OVER (ORDER BY h."validFrom", h.id),
+                        ${changedAtDate}
+                      ) AS "until"
+                 FROM business_service_area_history h
+                WHERE h."businessId" = ${business.id}
+                  AND h."validFrom" < ${changedAtDate}
+             ) past
+            WHERE n."createdAt" < past."until"
+              -- A RADIUS row with no point covers nothing: the comparison goes NULL and the row
+              -- drops out, which is right — the business had no service area back then.
+              AND ${withinServiceAreaSql(
+                { lat: Prisma.raw('past.lat'), lng: Prisma.raw('past.lng') },
+                needPoint,
+                {
+                  type: Prisma.raw('past."serviceAreaType"'),
+                  radiusKm: Prisma.raw('past."serviceRadiusKm"'),
+                },
+              )}
+         )
          AND NOT EXISTS (
            SELECT 1
              FROM need_notification_deliveries d
@@ -728,7 +759,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
 
     if (needs.length === 0) {
       this.logger.log(
-        `Business ${businessId}: nothing new between ${previousRadiusKm} km and the current service area`,
+        `Business ${businessId}: the widened area brought nothing into reach that was not already there`,
       );
       return;
     }

@@ -34,8 +34,8 @@ interface SendNeedCreatedOptions {
 
 interface SendServiceAreaExpandedOptions {
   businessId: string;
-  /** The radius the business served before the change, in km — the inner edge of the new ring. */
-  previousRadiusKm: number;
+  /** When the change took effect — the same instant its service-area history row carries. */
+  changedAt: Date;
 }
 
 /**
@@ -431,12 +431,12 @@ export class NotificationsService {
   async sendServiceAreaExpandedNotification(
     options: SendServiceAreaExpandedOptions,
   ): Promise<void> {
-    const { businessId, previousRadiusKm } = options;
+    const { businessId, changedAt } = options;
 
     try {
       await this.notificationQueue.add(
         'service-area-expanded-dispatch',
-        { businessId, previousRadiusKm },
+        { businessId, changedAt: changedAt.toISOString() },
         {
           attempts: 3,
           backoff: { type: 'exponential', delay: 3000 },

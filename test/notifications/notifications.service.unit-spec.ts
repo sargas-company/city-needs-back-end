@@ -103,6 +103,8 @@ describe('NotificationsService delivery confirmations', () => {
   });
 });
 
+const CHANGED_AT = '2026-09-13T12:00:00.000Z';
+
 describe('NotificationsService.sendServiceAreaExpandedNotification', () => {
   let service: NotificationsService;
   let queue: { add: jest.Mock };
@@ -125,7 +127,7 @@ describe('NotificationsService.sendServiceAreaExpandedNotification', () => {
   it('dispatches straight away, with nothing holding the job back', async () => {
     await service.sendServiceAreaExpandedNotification({
       businessId: 'business-1',
-      previousRadiusKm: 20,
+      changedAt: new Date(CHANGED_AT),
     });
 
     expect(queue.add).toHaveBeenCalledTimes(1);
@@ -136,7 +138,7 @@ describe('NotificationsService.sendServiceAreaExpandedNotification', () => {
     ];
 
     expect(name).toBe('service-area-expanded-dispatch');
-    expect(payload).toEqual({ businessId: 'business-1', previousRadiusKm: 20 });
+    expect(payload).toEqual({ businessId: 'business-1', changedAt: CHANGED_AT });
 
     // The point of the fix: a widened radius has to reach the owner now. A `delay` parks the
     // job, and a `deduplication` window swallows the saves that land inside it — both of which
@@ -148,11 +150,11 @@ describe('NotificationsService.sendServiceAreaExpandedNotification', () => {
   it('lets every widening through, so a second one is not swallowed by the first', async () => {
     await service.sendServiceAreaExpandedNotification({
       businessId: 'business-1',
-      previousRadiusKm: 20,
+      changedAt: new Date(CHANGED_AT),
     });
     await service.sendServiceAreaExpandedNotification({
       businessId: 'business-1',
-      previousRadiusKm: 20,
+      changedAt: new Date(CHANGED_AT),
     });
 
     // Two dispatches, not one: the second covers the ring the first did not reach. Duplicate
@@ -166,7 +168,7 @@ describe('NotificationsService.sendServiceAreaExpandedNotification', () => {
     await expect(
       service.sendServiceAreaExpandedNotification({
         businessId: 'business-1',
-        previousRadiusKm: 20,
+        changedAt: new Date(CHANGED_AT),
       }),
     ).resolves.toBeUndefined();
   });

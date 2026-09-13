@@ -82,16 +82,16 @@ const boundValues = (args: unknown[]): unknown[] =>
     return Array.isArray(arg) ? [] : [arg];
   });
 
-const PREVIOUS_RADIUS_KM = 20;
+const CHANGED_AT = '2026-09-13T12:00:00.000Z';
 
 const run = (
   processor: NotificationsProcessor,
   businessId = 'business-1',
-  previousRadiusKm = PREVIOUS_RADIUS_KM,
+  changedAt = CHANGED_AT,
 ) =>
   processor.process({
     name: 'service-area-expanded-dispatch',
-    data: { businessId, previousRadiusKm } satisfies ServiceAreaExpandedDispatchJobPayload,
+    data: { businessId, changedAt } satisfies ServiceAreaExpandedDispatchJobPayload,
   } as Job<ServiceAreaExpandedDispatchJobPayload>);
 
 describe('NotificationsProcessor — service area backfill', () => {
@@ -116,18 +116,21 @@ describe('NotificationsProcessor — service area backfill', () => {
     expect(prisma.notification.create).not.toHaveBeenCalled();
   });
 
-  it('asks only for the ring the widening opened, not for the whole new area', async () => {
+  it('asks only for what the widening brought into reach, not for the whole new area', async () => {
     const { processor, prisma } = makeHarness(BUSINESS, makeNeeds(1));
 
-    await run(processor, 'business-1', 35);
+    await run(processor);
 
     const [sql, ...args] = prisma.$queryRaw.mock.calls[0] as [string[], ...unknown[]];
+    const text = sql.join('?');
 
-    // The old radius has to reach the query. Without it the filter falls back to "no delivery
-    // row yet", which for a business that has never been notified — a newly created one — means
-    // every need already sitting in its marketplace looks newly reachable.
-    expect(boundValues(args)).toContain(35);
-    expect(sql.join('?')).toContain('need_notification_deliveries');
+    // The past has to reach the query, bounded by the moment of this change. Without it the
+    // filter falls back to "no delivery row yet", which for a business that has never been
+    // notified — a newly created one — means every need already sitting in its marketplace
+    // looks newly reachable.
+    expect(text).toContain('business_service_area_history');
+    expect(text).toContain('need_notification_deliveries');
+    expect(boundValues(args)).toContainEqual(new Date(CHANGED_AT));
   });
 
   it('sends nothing, and refreshes no counters, when nothing new is reachable', async () => {

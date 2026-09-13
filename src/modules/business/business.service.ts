@@ -581,6 +581,11 @@ export class BusinessService {
     if (serviceRadiusKm !== undefined) updateData.serviceRadiusKm = serviceRadiusKm;
     if (acceptsLongDistance !== undefined) updateData.acceptsLongDistance = acceptsLongDistance;
 
+    // Stamped here rather than left to default inside the snapshot helper, because two things
+    // have to agree on it: the history row this change writes, and the backfill job, which uses
+    // it as the cut-off between "history that predates this change" and the change itself.
+    const changedAt = new Date();
+
     const updated = await this.prisma.$transaction(async (tx) => {
       const updatedBusiness = await tx.business.update({
         where: { id: business.id },
@@ -602,6 +607,7 @@ export class BusinessService {
           serviceRadiusKm: updatedBusiness.serviceRadiusKm,
           lat: location?.lat ?? null,
           lng: location?.lng ?? null,
+          validFrom: changedAt,
         });
       }
 
@@ -617,11 +623,9 @@ export class BusinessService {
     // an area the business does not have. The call swallows its own errors, so a queue outage
     // costs the backfill, not the profile update.
     if (serviceAreaWidened) {
-      // `business` is the row as it was read before the update, so this is the old radius —
-      // the inner edge of the ring the owner has just opened up.
       await this.notificationsService.sendServiceAreaExpandedNotification({
         businessId: business.id,
-        previousRadiusKm: business.serviceRadiusKm,
+        changedAt,
       });
     }
 

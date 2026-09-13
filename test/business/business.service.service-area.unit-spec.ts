@@ -23,13 +23,41 @@ const makeBusiness = (overrides: Partial<Business> = {}) =>
 
 const LOCATION = { lat: 52.13, lng: -106.67 };
 
-const makePrisma = (business: Business, location: typeof LOCATION | null = LOCATION) => {
+/** One row of the business's service-area history, as `resolveServedArea` reads it. */
+const historyRow = (
+  serviceRadiusKm: number,
+  serviceAreaType: ServiceAreaType = ServiceAreaType.RADIUS,
+  point: typeof LOCATION | null = LOCATION,
+) => ({
+  serviceAreaType,
+  serviceRadiusKm,
+  lat: point?.lat ?? null,
+  lng: point?.lng ?? null,
+});
+
+const makePrisma = (
+  business: Business,
+  location: typeof LOCATION | null = LOCATION,
+  history: ReturnType<typeof historyRow>[] = [],
+) => {
   const update = jest
     .fn()
     .mockImplementation(({ data }: { data: Record<string, unknown> }) =>
       Promise.resolve({ ...business, ...data }),
     );
-  const snapshot = jest.fn().mockResolvedValue({});
+  // Appends to `history`, like the real table does, so that reading the history at the wrong
+  // moment — after the edit rather than before — is visible to the assertions below.
+  const snapshot = jest
+    .fn()
+    .mockImplementation(({ data }: { data: ReturnType<typeof historyRow> }) => {
+      history.push(
+        historyRow(data.serviceRadiusKm, data.serviceAreaType, {
+          lat: data.lat as number,
+          lng: data.lng as number,
+        }),
+      );
+      return Promise.resolve({});
+    });
 
   return {
     update,
@@ -37,6 +65,10 @@ const makePrisma = (business: Business, location: typeof LOCATION | null = LOCAT
     prisma: {
       business: { findUnique: jest.fn().mockResolvedValue(business), update },
       category: { findUnique: jest.fn().mockResolvedValue({ slug: 'plumbers' }) },
+      location: { findUnique: jest.fn().mockResolvedValue(location) },
+      businessServiceAreaHistory: {
+        findMany: jest.fn().mockImplementation(() => Promise.resolve([...history])),
+      },
       $transaction: jest.fn().mockImplementation((fn: (tx: unknown) => unknown) =>
         Promise.resolve(
           fn({
@@ -50,8 +82,12 @@ const makePrisma = (business: Business, location: typeof LOCATION | null = LOCAT
   };
 };
 
-const makeService = (business: Business, location: typeof LOCATION | null = LOCATION) => {
-  const { prisma, update, snapshot } = makePrisma(business, location);
+const makeService = (
+  business: Business,
+  location: typeof LOCATION | null = LOCATION,
+  history: ReturnType<typeof historyRow>[] = [],
+) => {
+  const { prisma, update, snapshot } = makePrisma(business, location, history);
   const backfill = jest.fn().mockResolvedValue(undefined);
   const service = new BusinessService(
     prisma as unknown as PrismaService,
@@ -205,9 +241,10 @@ describe('BusinessService.updateProfile — service area backfill', () => {
 
     await service.updateProfile(user, { serviceRadiusKm: 50 });
 
-    // The radius as it was before the edit: it is the inner edge of the ring that just opened,
-    // and the backfill needs it to tell a genuinely new need from one that was always in range.
-    expect(backfill).toHaveBeenCalledWith({ businessId: 'business-1', previousRadiusKm: 20 });
+    expect(backfill).toHaveBeenCalledWith({
+      businessId: 'business-1',
+      changedAt: expect.any(Date),
+    });
   });
 
   it('queues a backfill when the business goes REMOTE, even on a smaller radius', async () => {
@@ -218,7 +255,10 @@ describe('BusinessService.updateProfile — service area backfill', () => {
       serviceRadiusKm: 5,
     });
 
-    expect(backfill).toHaveBeenCalledWith({ businessId: 'business-1', previousRadiusKm: 50 });
+    expect(backfill).toHaveBeenCalledWith({
+      businessId: 'business-1',
+      changedAt: expect.any(Date),
+    });
   });
 
   it('queues nothing when the radius shrinks', async () => {
@@ -256,5 +296,32 @@ describe('BusinessService.updateProfile — service area backfill', () => {
     await service.updateProfile(user, { serviceRadiusKm: 20 });
 
     expect(backfill).not.toHaveBeenCalled();
+  });
+});
+
+describe('BusinessService.updateProfile — the moment of the change', () => {
+  it('hands the backfill the same instant the history row carries', async () => {
+    const { service, backfill, snapshot } = makeService(makeBusiness({ serviceRadiusKm: 20 }));
+
+    await service.updateProfile(user, { serviceRadiusKm: 50 });
+
+    const [{ data }] = snapshot.mock.calls[0] as [{ data: { validFrom: Date } }];
+    const [options] = backfill.mock.calls[0] as [{ businessId: string; changedAt: Date }];
+
+    // The two have to be the same instant. The backfill uses it as the cut-off between the
+    // history that predates this change and the change itself, so a drift of even a millisecond
+    // either lets this change's own row count as already-served ground — an empty ring every
+    // time — or leaves it out of the window it belongs to.
+    expect(options).toEqual({ businessId: 'business-1', changedAt: data.validFrom });
+  });
+
+  it('stamps the history row itself rather than leaving it to default', async () => {
+    const { service, snapshot } = makeService(makeBusiness({ serviceRadiusKm: 20 }));
+
+    await service.updateProfile(user, { serviceRadiusKm: 50 });
+
+    const [{ data }] = snapshot.mock.calls[0] as [{ data: { validFrom: unknown } }];
+
+    expect(data.validFrom).toBeInstanceOf(Date);
   });
 });
