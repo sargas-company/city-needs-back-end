@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { BusinessStatus } from '@prisma/client';
+import { BusinessStatus, ContactMethod } from '@prisma/client';
 import { BusinessVideoDto, FileDto } from 'src/modules/auth/dto/auth-me.dto';
 
 export class AdminBusinessOwnerDto {
@@ -11,6 +11,9 @@ export class AdminBusinessOwnerDto {
 
   @ApiProperty({ nullable: true })
   username!: string | null;
+
+  @ApiProperty({ nullable: true })
+  phone!: string | null;
 }
 
 export class AdminBusinessCategoryDto {
@@ -50,6 +53,12 @@ export class AdminBusinessListItemDto {
 
   @ApiProperty()
   name!: string;
+
+  @ApiProperty()
+  phone!: string;
+
+  @ApiProperty({ enum: ContactMethod, nullable: true })
+  preferredContactMethod!: ContactMethod | null;
 
   @ApiProperty({ enum: BusinessStatus })
   status!: BusinessStatus;

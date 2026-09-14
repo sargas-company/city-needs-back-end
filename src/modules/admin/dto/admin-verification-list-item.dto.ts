@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { BusinessVerificationStatus, FileType } from '@prisma/client';
+import { BusinessVerificationStatus, ContactMethod, FileType } from '@prisma/client';
 
 export class AdminVerificationFileDto {
   @ApiProperty()
@@ -32,6 +32,9 @@ export class AdminVerificationBusinessOwnerDto {
 
   @ApiProperty({ type: String, nullable: true })
   username!: string | null;
+
+  @ApiProperty({ type: String, nullable: true })
+  phone!: string | null;
 }
 
 export class AdminVerificationBusinessCategoryDto {
@@ -106,6 +109,12 @@ export class AdminVerificationBusinessDto {
 
   @ApiProperty()
   name!: string;
+
+  @ApiProperty({ type: String, nullable: true })
+  phone!: string | null;
+
+  @ApiProperty({ enum: ContactMethod, nullable: true })
+  preferredContactMethod!: ContactMethod | null;
 
   @ApiProperty({ type: AdminVerificationBusinessLogoDto, nullable: true })
   logo!: AdminVerificationBusinessLogoDto | null;
