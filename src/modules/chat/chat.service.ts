@@ -62,15 +62,19 @@ export class ChatService {
   async createChat(
     currentUser: User,
     dto: { businessId?: string; targetUserId?: string },
+    effectiveRole: UserRole | null,
   ): Promise<Chat> {
     let chatUserId: string;
     let chatBusinessId: string;
 
-    if (currentUser.role === UserRole.END_USER) {
+    // Branch on the *effective* role, not the account role: a business owner who flipped the app
+    // into user mode is a customer for the duration of this request and must take the END_USER
+    // path — address a business by id and land in the chat as `chat.userId`, like anyone else.
+    if (effectiveRole === UserRole.END_USER) {
       if (!dto.businessId) throw new BadRequestException('businessId is required');
       chatUserId = currentUser.id;
       chatBusinessId = dto.businessId;
-    } else if (currentUser.role === UserRole.BUSINESS_OWNER) {
+    } else if (effectiveRole === UserRole.BUSINESS_OWNER) {
       if (!dto.targetUserId) throw new BadRequestException('targetUserId is required');
       const ownedBusiness = await this.prisma.business.findUnique({
         where: { ownerUserId: currentUser.id },
@@ -94,7 +98,7 @@ export class ChatService {
 
         if (!business) throw new NotFoundException('Business not found');
 
-        if (currentUser.role === UserRole.END_USER) {
+        if (effectiveRole === UserRole.END_USER) {
           if (business.status !== BusinessStatus.ACTIVE)
             throw new BadRequestException('Business is not active');
           if (chatUserId === business.ownerUserId)
@@ -105,8 +109,13 @@ export class ChatService {
             select: { id: true, role: true },
           });
           if (!targetUser) throw new NotFoundException('User not found');
-          if (targetUser.role !== UserRole.END_USER)
-            throw new BadRequestException('Can only initiate chats with end users');
+          // The customer on the other side may now be another business owner running in user
+          // mode, so "END_USER only" no longer holds. What stays forbidden is messaging
+          // yourself — `business` is the caller's own business, so its owner is the caller.
+          if (targetUser.id === business.ownerUserId)
+            throw new BadRequestException('Cannot create chat with yourself');
+          if (targetUser.role === UserRole.ADMIN)
+            throw new BadRequestException('Can only initiate chats with customers');
         }
 
         const chat = await tx.chat.create({
@@ -158,6 +167,7 @@ export class ChatService {
 
     let message: Message;
     let participantIds: string[];
+    let customerUserId: string | null;
     try {
       const result = await this.prisma.$transaction(async (tx) => {
         const participant = await tx.chatParticipant.findUnique({
@@ -238,20 +248,26 @@ export class ChatService {
           }
         }
 
-        await tx.chat.update({
+        const updatedChat = await tx.chat.update({
           where: { id: chatId },
           data: {
             lastMessageText: preview,
             lastMessageAt: created.createdAt,
             lastMessageId: created.id,
           },
+          select: { userId: true },
         });
 
-        return { created, participantIds: participants.map((p) => p.userId) };
+        return {
+          created,
+          participantIds: participants.map((p) => p.userId),
+          customerUserId: updatedChat?.userId ?? null,
+        };
       });
 
       message = result.created;
       participantIds = result.participantIds;
+      customerUserId = result.customerUserId;
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
         throw new NotFoundException('Chat not found');
@@ -302,7 +318,14 @@ export class ChatService {
           type: NotificationType.CHAT_MESSAGE,
           title: sender?.username ?? 'New message',
           body: preview,
-          data: { chatId, messageId: message.id },
+          // A business owner can sit on either side of a chat, and the app keeps the two sides in
+          // separate modes. The hint tells a tap which one to open: the chat's customer is always
+          // `chat.userId`, anyone else is there as the business.
+          data: {
+            chatId,
+            messageId: message.id,
+            accountMode: recipientId === customerUserId ? 'user' : 'business',
+          },
         });
       }
     } catch (error) {
@@ -400,6 +423,7 @@ export class ChatService {
 
   async getChats(
     currentUser: User,
+    effectiveRole: UserRole | null,
     cursor?: { lastMessageAt: string | null; id: string },
     limit = 20,
   ): Promise<{
@@ -429,7 +453,20 @@ export class ChatService {
     const take = Math.min(Math.max(limit, 1), 50);
     const cursorDate = cursor?.lastMessageAt ? new Date(cursor.lastMessageAt) : null;
 
-    const where: Prisma.ChatParticipantWhereInput = { userId };
+    // A business owner sits in two disjoint sets of chats: the ones belonging to their business,
+    // and the ones where they are themselves the customer. The mode picks a side so the two never
+    // show up in one list. ADMIN keeps the unscoped view it had.
+    const chatScope: Prisma.ChatWhereInput | null =
+      effectiveRole === UserRole.BUSINESS_OWNER
+        ? { business: { ownerUserId: userId } }
+        : effectiveRole === UserRole.END_USER
+          ? { userId }
+          : null;
+
+    const scope: Prisma.ChatParticipantWhereInput = { userId };
+    if (chatScope) scope.chat = chatScope;
+
+    const where: Prisma.ChatParticipantWhereInput = { ...scope };
     if (cursor) {
       if (cursorDate) {
         where.OR = [
@@ -438,7 +475,7 @@ export class ChatService {
           { chat: { lastMessageAt: null } },
         ];
       } else {
-        where.chat = { lastMessageAt: null, id: { lt: cursor.id } };
+        where.chat = { ...chatScope, lastMessageAt: null, id: { lt: cursor.id } };
       }
     }
 
@@ -470,7 +507,7 @@ export class ChatService {
           },
         },
       }),
-      this.prisma.chatParticipant.count({ where: { userId } }),
+      this.prisma.chatParticipant.count({ where: scope }),
     ]);
 
     if (participants.length === 0) {
@@ -514,7 +551,10 @@ export class ChatService {
       ? Buffer.from(JSON.stringify(nextCursorRaw)).toString('base64')
       : null;
 
-    const isEndUser = currentUser.role === UserRole.END_USER;
+    // Which side of the conversation the caller is on is decided by the mode, not the account
+    // role: in user mode the owner is the customer, so the counterpart to name and picture is the
+    // other business — otherwise the list would label every row with the owner's own name.
+    const isEndUser = effectiveRole === UserRole.END_USER;
 
     const data = participants.map(({ chat }) => ({
       id: chat.id,

@@ -23,11 +23,17 @@ export class ViewsService {
 
     const reel = await this.prisma.reel.findUnique({
       where: { id: reelId },
-      select: { id: true, durationSeconds: true },
+      select: { id: true, durationSeconds: true, business: { select: { ownerUserId: true } } },
     });
 
     if (!reel) {
       throw new NotFoundException('Reel not found');
+    }
+
+    // The owner watching their own reel would inflate its analytics. Dropped silently rather than
+    // rejected: the client fires this in the background and has nothing to do with an error.
+    if (reel.business.ownerUserId === user.id) {
+      return;
     }
 
     let watchTimeSec = dto.watchTimeSec;

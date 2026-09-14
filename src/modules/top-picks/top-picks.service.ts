@@ -124,7 +124,8 @@ export class TopPicksService {
           orderBy: { position: 'asc' },
           include: {
             business: {
-              select: TopPicksService.BUSINESS_SELECT,
+              // `ownerUserId` only here, not in the shared select: the admin view has no use for it.
+              select: { ...TopPicksService.BUSINESS_SELECT, ownerUserId: true },
             },
           },
         },
@@ -150,7 +151,11 @@ export class TopPicksService {
       ? group.items
           .filter(
             // TODO: verification filter is temporarily disabled — uncomment the second condition to re-enable
-            (item) => item.business.status === BusinessStatus.ACTIVE,
+            (item) =>
+              item.business.status === BusinessStatus.ACTIVE &&
+              // The viewer's own business is never one of their top picks, even when an admin put it
+              // in the group — same ownership rule as business search. Its slot goes to the fallback.
+              (!userId || item.business.ownerUserId !== userId),
             // && item.business.verifications.length > 0,
           )
           .map((item) => ({
@@ -183,6 +188,7 @@ export class TopPicksService {
             some: { status: BusinessVerificationStatus.APPROVED },
           },
           ...(excludeIds.length > 0 && { id: { notIn: excludeIds } }),
+          ...(userId && { ownerUserId: { not: userId } }),
         },
         select: {
           id: true,

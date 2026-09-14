@@ -15,6 +15,7 @@ describe('ViewsService', () => {
   let redis: { setNx: jest.Mock };
 
   const mockUser = { id: 'user-1' } as User;
+  const OTHER_BUSINESS = { ownerUserId: 'owner-9' };
 
   beforeEach(async () => {
     prisma = {
@@ -67,10 +68,30 @@ describe('ViewsService', () => {
     );
   });
 
+  // An owner watching their own reel must not show up in its analytics; the call still succeeds.
+  it('should not record a view of the viewer’s own reel', async () => {
+    prisma.reel.findUnique.mockResolvedValue({
+      id: 'reel-1',
+      durationSeconds: 10,
+      business: { ownerUserId: mockUser.id },
+    });
+
+    await expect(
+      service.trackView(mockUser, 'reel-1', { watchTimeSec: 10 }),
+    ).resolves.toBeUndefined();
+
+    expect(redis.setNx).not.toHaveBeenCalled();
+    expect(prisma.reelViewEvent.create).not.toHaveBeenCalled();
+  });
+
   // ── Watch time clamping ───────────────────────────────────
 
   it('should clamp watchTimeSec to durationSeconds + 2', async () => {
-    prisma.reel.findUnique.mockResolvedValue({ id: 'reel-1', durationSeconds: 10 });
+    prisma.reel.findUnique.mockResolvedValue({
+      id: 'reel-1',
+      durationSeconds: 10,
+      business: OTHER_BUSINESS,
+    });
     redis.setNx.mockResolvedValue(true);
 
     await service.trackView(mockUser, 'reel-1', { watchTimeSec: 50 });
@@ -83,7 +104,11 @@ describe('ViewsService', () => {
   });
 
   it('should not clamp if watchTimeSec <= durationSeconds + 2', async () => {
-    prisma.reel.findUnique.mockResolvedValue({ id: 'reel-1', durationSeconds: 30 });
+    prisma.reel.findUnique.mockResolvedValue({
+      id: 'reel-1',
+      durationSeconds: 30,
+      business: OTHER_BUSINESS,
+    });
     redis.setNx.mockResolvedValue(true);
 
     await service.trackView(mockUser, 'reel-1', { watchTimeSec: 15 });
@@ -96,7 +121,11 @@ describe('ViewsService', () => {
   });
 
   it('should not clamp if durationSeconds is null', async () => {
-    prisma.reel.findUnique.mockResolvedValue({ id: 'reel-1', durationSeconds: null });
+    prisma.reel.findUnique.mockResolvedValue({
+      id: 'reel-1',
+      durationSeconds: null,
+      business: OTHER_BUSINESS,
+    });
     redis.setNx.mockResolvedValue(true);
 
     await service.trackView(mockUser, 'reel-1', { watchTimeSec: 100 });
@@ -111,7 +140,11 @@ describe('ViewsService', () => {
   // ── Minimum watch time filter ─────────────────────────────
 
   it('should return early if watchTimeSec < 3 (after clamping)', async () => {
-    prisma.reel.findUnique.mockResolvedValue({ id: 'reel-1', durationSeconds: 1 });
+    prisma.reel.findUnique.mockResolvedValue({
+      id: 'reel-1',
+      durationSeconds: 1,
+      business: OTHER_BUSINESS,
+    });
 
     // duration=1, max=3, watchTimeSec=2 -> clamped to 2 -> < 3 -> skip
     await service.trackView(mockUser, 'reel-1', { watchTimeSec: 2 });
@@ -121,7 +154,11 @@ describe('ViewsService', () => {
   });
 
   it('should skip views with watchTimeSec exactly 2', async () => {
-    prisma.reel.findUnique.mockResolvedValue({ id: 'reel-1', durationSeconds: 30 });
+    prisma.reel.findUnique.mockResolvedValue({
+      id: 'reel-1',
+      durationSeconds: 30,
+      business: OTHER_BUSINESS,
+    });
 
     await service.trackView(mockUser, 'reel-1', { watchTimeSec: 2 });
 
@@ -131,7 +168,11 @@ describe('ViewsService', () => {
   // ── Redis deduplication ───────────────────────────────────
 
   it('should skip if Redis dedup key already exists', async () => {
-    prisma.reel.findUnique.mockResolvedValue({ id: 'reel-1', durationSeconds: 30 });
+    prisma.reel.findUnique.mockResolvedValue({
+      id: 'reel-1',
+      durationSeconds: 30,
+      business: OTHER_BUSINESS,
+    });
     redis.setNx.mockResolvedValue(false);
 
     await service.trackView(mockUser, 'reel-1', { watchTimeSec: 10 });
@@ -141,7 +182,11 @@ describe('ViewsService', () => {
   });
 
   it('should use correct Redis key format', async () => {
-    prisma.reel.findUnique.mockResolvedValue({ id: 'reel-1', durationSeconds: 30 });
+    prisma.reel.findUnique.mockResolvedValue({
+      id: 'reel-1',
+      durationSeconds: 30,
+      business: OTHER_BUSINESS,
+    });
     redis.setNx.mockResolvedValue(true);
 
     await service.trackView(mockUser, 'reel-1', { watchTimeSec: 10 });
@@ -152,7 +197,11 @@ describe('ViewsService', () => {
   // ── Completion calculation ────────────────────────────────
 
   it('should set completed=true when watchTime >= 90% of duration', async () => {
-    prisma.reel.findUnique.mockResolvedValue({ id: 'reel-1', durationSeconds: 10 });
+    prisma.reel.findUnique.mockResolvedValue({
+      id: 'reel-1',
+      durationSeconds: 10,
+      business: OTHER_BUSINESS,
+    });
     redis.setNx.mockResolvedValue(true);
 
     await service.trackView(mockUser, 'reel-1', { watchTimeSec: 9 });
@@ -165,7 +214,11 @@ describe('ViewsService', () => {
   });
 
   it('should set completed=false when watchTime < 90% of duration', async () => {
-    prisma.reel.findUnique.mockResolvedValue({ id: 'reel-1', durationSeconds: 10 });
+    prisma.reel.findUnique.mockResolvedValue({
+      id: 'reel-1',
+      durationSeconds: 10,
+      business: OTHER_BUSINESS,
+    });
     redis.setNx.mockResolvedValue(true);
 
     await service.trackView(mockUser, 'reel-1', { watchTimeSec: 8 });
@@ -178,7 +231,11 @@ describe('ViewsService', () => {
   });
 
   it('should set completed=false when durationSeconds is null', async () => {
-    prisma.reel.findUnique.mockResolvedValue({ id: 'reel-1', durationSeconds: null });
+    prisma.reel.findUnique.mockResolvedValue({
+      id: 'reel-1',
+      durationSeconds: null,
+      business: OTHER_BUSINESS,
+    });
     redis.setNx.mockResolvedValue(true);
 
     await service.trackView(mockUser, 'reel-1', { watchTimeSec: 10 });
@@ -193,7 +250,11 @@ describe('ViewsService', () => {
   // ── Successful event creation ─────────────────────────────
 
   it('should create ReelViewEvent with all correct fields', async () => {
-    prisma.reel.findUnique.mockResolvedValue({ id: 'reel-1', durationSeconds: 30 });
+    prisma.reel.findUnique.mockResolvedValue({
+      id: 'reel-1',
+      durationSeconds: 30,
+      business: OTHER_BUSINESS,
+    });
     redis.setNx.mockResolvedValue(true);
 
     await service.trackView(mockUser, 'reel-1', {
@@ -215,7 +276,11 @@ describe('ViewsService', () => {
   });
 
   it('should save source as null when not provided', async () => {
-    prisma.reel.findUnique.mockResolvedValue({ id: 'reel-1', durationSeconds: 30 });
+    prisma.reel.findUnique.mockResolvedValue({
+      id: 'reel-1',
+      durationSeconds: 30,
+      business: OTHER_BUSINESS,
+    });
     redis.setNx.mockResolvedValue(true);
 
     await service.trackView(mockUser, 'reel-1', { watchTimeSec: 10 });

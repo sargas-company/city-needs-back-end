@@ -106,18 +106,22 @@ describe('ChatService', () => {
 
     it('should throw ForbiddenException for ADMIN role', async () => {
       const admin = { id: userId, role: UserRole.ADMIN } as User;
-      await expect(service.createChat(admin, { businessId })).rejects.toThrow(ForbiddenException);
+      await expect(service.createChat(admin, { businessId }, UserRole.ADMIN)).rejects.toThrow(
+        ForbiddenException,
+      );
     });
 
     it('should throw BadRequestException if END_USER does not provide businessId', async () => {
-      await expect(service.createChat(endUser as User, {})).rejects.toThrow(BadRequestException);
+      await expect(service.createChat(endUser as User, {}, UserRole.END_USER)).rejects.toThrow(
+        BadRequestException,
+      );
     });
 
     it('should throw NotFoundException if business not found (END_USER)', async () => {
       prisma.business.findUnique.mockResolvedValue(null);
-      await expect(service.createChat(endUser as User, { businessId })).rejects.toThrow(
-        NotFoundException,
-      );
+      await expect(
+        service.createChat(endUser as User, { businessId }, UserRole.END_USER),
+      ).rejects.toThrow(NotFoundException);
     });
 
     it('should throw BadRequestException if business is not ACTIVE (END_USER)', async () => {
@@ -125,16 +129,16 @@ describe('ChatService', () => {
         ...activeBusiness,
         status: BusinessStatus.PENDING,
       });
-      await expect(service.createChat(endUser as User, { businessId })).rejects.toThrow(
-        BadRequestException,
-      );
+      await expect(
+        service.createChat(endUser as User, { businessId }, UserRole.END_USER),
+      ).rejects.toThrow(BadRequestException);
     });
 
     it('should throw BadRequestException if END_USER is the business owner', async () => {
       prisma.business.findUnique.mockResolvedValue({ ...activeBusiness, ownerUserId: userId });
-      await expect(service.createChat(endUser as User, { businessId })).rejects.toThrow(
-        BadRequestException,
-      );
+      await expect(
+        service.createChat(endUser as User, { businessId }, UserRole.END_USER),
+      ).rejects.toThrow(BadRequestException);
     });
 
     it('should create chat and participants on happy path (END_USER)', async () => {
@@ -142,7 +146,7 @@ describe('ChatService', () => {
       prisma.chat.create.mockResolvedValue(createdChat);
       prisma.chatParticipant.createMany.mockResolvedValue({ count: 2 });
 
-      const result = await service.createChat(endUser as User, { businessId });
+      const result = await service.createChat(endUser as User, { businessId }, UserRole.END_USER);
 
       expect(result).toEqual(createdChat);
       expect(prisma.chat.create).toHaveBeenCalledWith({ data: { userId, businessId } });
@@ -159,7 +163,7 @@ describe('ChatService', () => {
       prisma.chat.create.mockResolvedValue(createdChat);
       prisma.chatParticipant.createMany.mockResolvedValue({ count: 2 });
 
-      await service.createChat(endUser as User, { businessId });
+      await service.createChat(endUser as User, { businessId }, UserRole.END_USER);
 
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     });
@@ -170,7 +174,7 @@ describe('ChatService', () => {
       prisma.business.findUniqueOrThrow.mockResolvedValue({ ownerUserId: ownerId });
       prisma.chatParticipant.createMany.mockResolvedValue({ count: 0 });
 
-      const result = await service.createChat(endUser as User, { businessId });
+      const result = await service.createChat(endUser as User, { businessId }, UserRole.END_USER);
 
       expect(result).toEqual(createdChat);
     });
@@ -178,23 +182,68 @@ describe('ChatService', () => {
     it('should rethrow non-P2002 errors from transaction (END_USER)', async () => {
       prisma.$transaction.mockRejectedValue(new Error('unexpected'));
 
-      await expect(service.createChat(endUser as User, { businessId })).rejects.toThrow(
-        'unexpected',
+      await expect(
+        service.createChat(endUser as User, { businessId }, UserRole.END_USER),
+      ).rejects.toThrow('unexpected');
+    });
+
+    // ── user mode (BUSINESS_OWNER acting as a customer) ───────
+
+    it('should take the END_USER path for a BUSINESS_OWNER in user mode', async () => {
+      const ownerChat = { id: chatId, userId: ownerId, businessId: 'biz-2' };
+      prisma.business.findUnique.mockResolvedValue({
+        id: 'biz-2',
+        ownerUserId: 'someone-else',
+        status: BusinessStatus.ACTIVE,
+      });
+      prisma.chat.create.mockResolvedValue(ownerChat);
+      prisma.chatParticipant.createMany.mockResolvedValue({ count: 2 });
+
+      const result = await service.createChat(
+        businessOwner as User,
+        { businessId: 'biz-2' },
+        UserRole.END_USER,
       );
+
+      expect(result).toEqual(ownerChat);
+      // They are the customer side of the chat, addressed the other business by id, and never
+      // looked up a business of their own.
+      expect(prisma.chat.create).toHaveBeenCalledWith({
+        data: { userId: ownerId, businessId: 'biz-2' },
+      });
+      expect(prisma.business.findUnique).not.toHaveBeenCalledWith(
+        expect.objectContaining({ where: { ownerUserId: ownerId } }),
+      );
+    });
+
+    it('should still refuse a BUSINESS_OWNER in user mode chatting their own business', async () => {
+      prisma.business.findUnique.mockResolvedValue({
+        id: businessId,
+        ownerUserId: ownerId,
+        status: BusinessStatus.ACTIVE,
+      });
+
+      await expect(
+        service.createChat(businessOwner as User, { businessId }, UserRole.END_USER),
+      ).rejects.toThrow(BadRequestException);
     });
 
     // ── BUSINESS_OWNER flow ───────────────────────────────────
 
     it('should throw BadRequestException if BUSINESS_OWNER does not provide targetUserId', async () => {
-      await expect(service.createChat(businessOwner as User, {})).rejects.toThrow(
-        BadRequestException,
-      );
+      await expect(
+        service.createChat(businessOwner as User, {}, UserRole.BUSINESS_OWNER),
+      ).rejects.toThrow(BadRequestException);
     });
 
     it('should throw NotFoundException if BUSINESS_OWNER has no business', async () => {
       prisma.business.findUnique.mockResolvedValue(null);
       await expect(
-        service.createChat(businessOwner as User, { targetUserId: userId }),
+        service.createChat(
+          businessOwner as User,
+          { targetUserId: userId },
+          UserRole.BUSINESS_OWNER,
+        ),
       ).rejects.toThrow(NotFoundException);
     });
 
@@ -204,7 +253,11 @@ describe('ChatService', () => {
         status: BusinessStatus.SUSPENDED,
       });
       await expect(
-        service.createChat(businessOwner as User, { targetUserId: userId }),
+        service.createChat(
+          businessOwner as User,
+          { targetUserId: userId },
+          UserRole.BUSINESS_OWNER,
+        ),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -215,18 +268,58 @@ describe('ChatService', () => {
       prisma.user.findUnique.mockResolvedValue(null);
 
       await expect(
-        service.createChat(businessOwner as User, { targetUserId: userId }),
+        service.createChat(
+          businessOwner as User,
+          { targetUserId: userId },
+          UserRole.BUSINESS_OWNER,
+        ),
       ).rejects.toThrow(NotFoundException);
     });
 
-    it('should throw BadRequestException if target user is not END_USER (BUSINESS_OWNER)', async () => {
+    it('should allow chatting a customer who is themselves a BUSINESS_OWNER', async () => {
       prisma.business.findUnique
         .mockResolvedValueOnce({ id: businessId, status: BusinessStatus.ACTIVE })
         .mockResolvedValueOnce(activeBusiness);
       prisma.user.findUnique.mockResolvedValue({ id: userId, role: UserRole.BUSINESS_OWNER });
+      prisma.chat.create.mockResolvedValue(createdChat);
+      prisma.chatParticipant.createMany.mockResolvedValue({ count: 2 });
+
+      const result = await service.createChat(
+        businessOwner as User,
+        { targetUserId: userId },
+        UserRole.BUSINESS_OWNER,
+      );
+
+      expect(result).toEqual(createdChat);
+    });
+
+    it('should throw BadRequestException if target user is an ADMIN (BUSINESS_OWNER)', async () => {
+      prisma.business.findUnique
+        .mockResolvedValueOnce({ id: businessId, status: BusinessStatus.ACTIVE })
+        .mockResolvedValueOnce(activeBusiness);
+      prisma.user.findUnique.mockResolvedValue({ id: userId, role: UserRole.ADMIN });
 
       await expect(
-        service.createChat(businessOwner as User, { targetUserId: userId }),
+        service.createChat(
+          businessOwner as User,
+          { targetUserId: userId },
+          UserRole.BUSINESS_OWNER,
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('should throw BadRequestException if the target is the caller themselves (BUSINESS_OWNER)', async () => {
+      prisma.business.findUnique
+        .mockResolvedValueOnce({ id: businessId, status: BusinessStatus.ACTIVE })
+        .mockResolvedValueOnce(activeBusiness);
+      prisma.user.findUnique.mockResolvedValue({ id: ownerId, role: UserRole.BUSINESS_OWNER });
+
+      await expect(
+        service.createChat(
+          businessOwner as User,
+          { targetUserId: ownerId },
+          UserRole.BUSINESS_OWNER,
+        ),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -238,7 +331,11 @@ describe('ChatService', () => {
       prisma.chat.create.mockResolvedValue(createdChat);
       prisma.chatParticipant.createMany.mockResolvedValue({ count: 2 });
 
-      const result = await service.createChat(businessOwner as User, { targetUserId: userId });
+      const result = await service.createChat(
+        businessOwner as User,
+        { targetUserId: userId },
+        UserRole.BUSINESS_OWNER,
+      );
 
       expect(result).toEqual(createdChat);
       expect(prisma.chat.create).toHaveBeenCalledWith({ data: { userId, businessId } });
@@ -295,6 +392,7 @@ describe('ChatService', () => {
           lastMessageAt: createdAt,
           lastMessageId: messageId,
         },
+        select: { userId: true },
       });
     });
 
@@ -644,7 +742,7 @@ describe('ChatService', () => {
       prisma.chatParticipant.findMany.mockResolvedValue([]);
       prisma.chatParticipant.count.mockResolvedValue(0);
 
-      const result = await service.getChats(currentEndUser);
+      const result = await service.getChats(currentEndUser, UserRole.END_USER);
 
       expect(result.data).toEqual([]);
       expect(result.meta.hasNextPage).toBe(false);
@@ -657,7 +755,7 @@ describe('ChatService', () => {
       prisma.chatParticipant.count.mockResolvedValue(1);
       prisma.$queryRaw.mockResolvedValue([{ chatId, unreadCount: 3 }]);
 
-      const result = await service.getChats(currentEndUser);
+      const result = await service.getChats(currentEndUser, UserRole.END_USER);
 
       expect(result.data).toHaveLength(1);
       expect(result.data[0]).toMatchObject({
@@ -679,7 +777,7 @@ describe('ChatService', () => {
       prisma.chatParticipant.count.mockResolvedValue(1);
       prisma.$queryRaw.mockResolvedValue([{ chatId, unreadCount: 0 }]);
 
-      const result = await service.getChats(currentBusinessOwner);
+      const result = await service.getChats(currentBusinessOwner, UserRole.BUSINESS_OWNER);
 
       expect(result.data[0].participantName).toBe('john');
       expect(result.data[0].participantAvatar).toBeNull();
@@ -690,7 +788,7 @@ describe('ChatService', () => {
       prisma.chatParticipant.count.mockResolvedValue(1);
       prisma.$queryRaw.mockResolvedValue([]);
 
-      const result = await service.getChats(currentEndUser);
+      const result = await service.getChats(currentEndUser, UserRole.END_USER);
 
       expect(result.data[0].unreadCount).toBe(0);
     });
@@ -702,9 +800,68 @@ describe('ChatService', () => {
       prisma.chatParticipant.count.mockResolvedValue(1);
       prisma.$queryRaw.mockResolvedValue([{ chatId, unreadCount: 0 }]);
 
-      const result = await service.getChats(currentEndUser);
+      const result = await service.getChats(currentEndUser, UserRole.END_USER);
 
       expect(result.data[0].lastMessageTime).toBeNull();
+    });
+
+    it('should scope the list to the owned business in business mode', async () => {
+      prisma.chatParticipant.findMany.mockResolvedValue([]);
+      prisma.chatParticipant.count.mockResolvedValue(0);
+
+      await service.getChats(currentBusinessOwner, UserRole.BUSINESS_OWNER);
+
+      const scope = { userId: ownerId, chat: { business: { ownerUserId: ownerId } } };
+      expect(prisma.chatParticipant.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: scope }),
+      );
+      expect(prisma.chatParticipant.count).toHaveBeenCalledWith({ where: scope });
+    });
+
+    it('should scope the list to chats where the owner is the customer in user mode', async () => {
+      prisma.chatParticipant.findMany.mockResolvedValue([]);
+      prisma.chatParticipant.count.mockResolvedValue(0);
+
+      await service.getChats(currentBusinessOwner, UserRole.END_USER);
+
+      const scope = { userId: ownerId, chat: { userId: ownerId } };
+      expect(prisma.chatParticipant.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: scope }),
+      );
+      expect(prisma.chatParticipant.count).toHaveBeenCalledWith({ where: scope });
+    });
+
+    it('should keep the mode scope when paginating with a null-lastMessageAt cursor', async () => {
+      prisma.chatParticipant.findMany.mockResolvedValue([]);
+      prisma.chatParticipant.count.mockResolvedValue(0);
+
+      await service.getChats(currentBusinessOwner, UserRole.BUSINESS_OWNER, {
+        lastMessageAt: null,
+        id: chatId,
+      });
+
+      expect(prisma.chatParticipant.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            userId: ownerId,
+            chat: {
+              business: { ownerUserId: ownerId },
+              lastMessageAt: null,
+              id: { lt: chatId },
+            },
+          },
+        }),
+      );
+    });
+
+    it('should show the other business name/logo to an owner in user mode', async () => {
+      prisma.chatParticipant.findMany.mockResolvedValue([makeParticipant()]);
+      prisma.chatParticipant.count.mockResolvedValue(1);
+      prisma.$queryRaw.mockResolvedValue([]);
+
+      const result = await service.getChats(currentBusinessOwner, UserRole.END_USER);
+
+      expect(result.data[0].participantName).toBe('Acme');
     });
 
     it('should return meta with pagination info', async () => {
@@ -712,7 +869,7 @@ describe('ChatService', () => {
       prisma.chatParticipant.count.mockResolvedValue(5);
       prisma.$queryRaw.mockResolvedValue([]);
 
-      const result = await service.getChats(currentEndUser, undefined, 20);
+      const result = await service.getChats(currentEndUser, UserRole.END_USER, undefined, 20);
 
       expect(result.meta.totalCount).toBe(5);
       expect(result.meta.hasNextPage).toBe(false);
@@ -798,7 +955,7 @@ describe('ChatService', () => {
       prisma.business.findUniqueOrThrow.mockResolvedValue({ ownerUserId: ownerId });
       prisma.chatParticipant.createMany.mockResolvedValue({ count: 0 });
 
-      const result = await service.createChat(endUser as User, { businessId });
+      const result = await service.createChat(endUser as User, { businessId }, UserRole.END_USER);
 
       expect(result).toEqual(createdChat);
     });
@@ -808,7 +965,7 @@ describe('ChatService', () => {
       prisma.business.findUniqueOrThrow.mockResolvedValue({ ownerUserId: ownerId });
       prisma.chatParticipant.createMany.mockResolvedValue({ count: 0 });
 
-      await service.createChat(endUser as User, { businessId });
+      await service.createChat(endUser as User, { businessId }, UserRole.END_USER);
 
       expect(prisma.chatParticipant.createMany).toHaveBeenCalledWith(
         expect.objectContaining({ skipDuplicates: true }),
@@ -818,9 +975,9 @@ describe('ChatService', () => {
     it('should throw NotFoundException if chat disappeared after P2002', async () => {
       prisma.chat.findUniqueOrThrow.mockRejectedValue(makePrismaError('P2025'));
 
-      await expect(service.createChat(endUser as User, { businessId })).rejects.toThrow(
-        NotFoundException,
-      );
+      await expect(
+        service.createChat(endUser as User, { businessId }, UserRole.END_USER),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 });

@@ -77,6 +77,12 @@ export interface NeedCreatedDispatchJobPayload {
   lat: number;
   lng: number;
   categoryId: string;
+  /**
+   * Author of the need -- their own business is kept out of the fan-out, so a business owner
+   * never gets pushed their own need. Optional because jobs queued before this field existed
+   * may still be sitting in Redis; those simply skip the exclusion.
+   */
+  authorUserId?: string;
 }
 
 /**
@@ -362,7 +368,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
   }
 
   private async processNeedCreatedDispatch(job: Job<NeedCreatedDispatchJobPayload>): Promise<void> {
-    const { needId, lat, lng, categoryId } = job.data;
+    const { needId, lat, lng, categoryId, authorUserId } = job.data;
 
     // One row per business: `Business.ownerUserId` and `Location.businessId` are both unique,
     // so the join cannot fan a business out into several rows.
@@ -378,6 +384,12 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
       maxRadiusKm: number | null;
     };
 
+    // The author's own business never matches their own need: no push, no delivery row, and no
+    // place in `matchedBusinessCount`. Same rule the marketplace feed and `createOffer` enforce.
+    const excludeAuthorCondition = authorUserId
+      ? Prisma.sql`AND b."ownerUserId" <> ${authorUserId}`
+      : Prisma.empty;
+
     const rows = await this.prisma.$queryRaw<NearbyBusinessRow[]>`
       SELECT b.id AS "businessId", b."ownerUserId",
              MAX(b."serviceRadiusKm") FILTER (WHERE b."serviceAreaType" <> 'REMOTE') OVER ()
@@ -386,6 +398,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
       JOIN locations l ON l."businessId" = b.id
       WHERE b."categoryId" = ${categoryId}
         AND b.status = 'ACTIVE'
+        ${excludeAuthorCondition}
         AND ${withinServiceAreaSql(
           { lat: Prisma.raw('l.lat'), lng: Prisma.raw('l.lng') },
           { lat: Prisma.sql`${lat}`, lng: Prisma.sql`${lng}` },

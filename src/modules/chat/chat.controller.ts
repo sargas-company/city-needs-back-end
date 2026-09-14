@@ -11,8 +11,9 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
-import { User } from '@prisma/client';
+import { User, UserRole } from '@prisma/client';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
+import { EffectiveRole } from 'src/common/decorators/effective-role.decorator';
 import { DbUserAuthGuard } from 'src/common/guards/db-user-auth.guard';
 import { successResponse } from 'src/common/utils/response.util';
 
@@ -40,8 +41,12 @@ export class ChatController {
 
   @SwaggerCreateChat()
   @Post()
-  async createChat(@CurrentUser() user: User, @Body() dto: CreateChatDto) {
-    const data = await this.chatService.createChat(user, dto);
+  async createChat(
+    @CurrentUser() user: User,
+    @EffectiveRole() effectiveRole: UserRole | null,
+    @Body() dto: CreateChatDto,
+  ) {
+    const data = await this.chatService.createChat(user, dto, effectiveRole);
     return successResponse({ data, message: 'Chat created' });
   }
 
@@ -91,7 +96,11 @@ export class ChatController {
 
   @SwaggerGetChats()
   @Get()
-  async getChats(@CurrentUser() user: User, @Query() query: GetChatsQueryDto) {
+  async getChats(
+    @CurrentUser() user: User,
+    @EffectiveRole() effectiveRole: UserRole | null,
+    @Query() query: GetChatsQueryDto,
+  ) {
     let cursor: { lastMessageAt: string | null; id: string } | undefined;
     if (query.cursor) {
       try {
@@ -104,7 +113,7 @@ export class ChatController {
       }
     }
 
-    const result = await this.chatService.getChats(user, cursor, query.limit);
+    const result = await this.chatService.getChats(user, effectiveRole, cursor, query.limit);
     return successResponse(result);
   }
 

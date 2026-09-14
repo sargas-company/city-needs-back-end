@@ -21,7 +21,9 @@ export class ReelsPublicService {
       where: {
         id: reelId,
         status: 'ACTIVE',
-        business: { status: 'ACTIVE' },
+        // Your own reel is not something to watch, like or save as a viewer — it reads as not found,
+        // same as in the feed. The owner manages it through `/business/me/reel` instead.
+        business: { status: 'ACTIVE', ...this.excludeOwnBusiness(currentUserId) },
       },
       include: {
         video: {
@@ -125,6 +127,7 @@ export class ReelsPublicService {
       status: 'ACTIVE',
       business: {
         status: 'ACTIVE',
+        ...this.excludeOwnBusiness(currentUserId),
         ...(query.categoryId && { categoryId: query.categoryId }),
         ...(query.search && {
           name: { contains: query.search, mode: 'insensitive' },
@@ -253,6 +256,14 @@ export class ReelsPublicService {
       nextCursor,
       hasNextPage,
     };
+  }
+
+  /**
+   * Keeps the caller's own business's reels out — by ownership, not by account mode, like the rest
+   * of the self-dealing rules (`createOffer`, the needs marketplace). Anonymous viewers see everything.
+   */
+  private excludeOwnBusiness(currentUserId: string | null): Prisma.BusinessWhereInput {
+    return currentUserId ? { ownerUserId: { not: currentUserId } } : {};
   }
 
   // --------------------------------------------------

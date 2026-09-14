@@ -15,6 +15,9 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import { NOTIFICATION_CREATED_EVENT, type NotificationCreatedPayload } from './notification.events';
 import { NOTIFICATION_TEMPLATES } from './notification.templates';
 
+// `import type` on purpose: the processor imports this service at runtime, so a value import
+// back would close the cycle.
+import type { NeedCreatedDispatchJobPayload } from './notifications.processor';
 import type { NeedAvailability } from 'src/modules/needs/need-availability';
 
 interface SendToUserOptions {
@@ -30,6 +33,8 @@ interface SendNeedCreatedOptions {
   lat: number;
   lng: number;
   categoryId: string;
+  /** Author of the need; their own business is excluded from the dispatch. */
+  authorUserId: string;
 }
 
 interface SendServiceAreaExpandedOptions {
@@ -392,12 +397,12 @@ export class NotificationsService {
   }
 
   async sendNeedCreatedNotification(options: SendNeedCreatedOptions): Promise<void> {
-    const { needId, lat, lng, categoryId } = options;
+    const { needId, lat, lng, categoryId, authorUserId } = options;
 
     try {
       await this.notificationQueue.add(
         'need-created-dispatch',
-        { needId, lat, lng, categoryId },
+        { needId, lat, lng, categoryId, authorUserId } satisfies NeedCreatedDispatchJobPayload,
         {
           jobId: `need-created-dispatch-${needId}`,
           attempts: 3,

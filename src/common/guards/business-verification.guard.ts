@@ -22,8 +22,12 @@ export class BusinessVerificationGuard implements CanActivate {
     const gate = req.gate;
     if (!gate) return true; // public routes / other auth
 
-    // Only BUSINESS_OWNER
-    if (gate.role !== UserRole.BUSINESS_OWNER) return true;
+    // Only BUSINESS_OWNER, and only while the request is actually acting as one. This guard is
+    // global, so reading the account role here would answer 403 VERIFICATION_REQUIRED to an owner
+    // who flipped the app into user mode and is merely posting a need or booking — verification
+    // gates the business side, not the person. Business routes stay closed in user mode anyway,
+    // via RolesGuard.
+    if ((gate.effectiveRole ?? gate.role) !== UserRole.BUSINESS_OWNER) return true;
 
     // Don't block during onboarding
     // if (gate.onboardingStep !== null) return true;

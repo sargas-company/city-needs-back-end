@@ -112,7 +112,9 @@ describe('OfferService', () => {
   describe('createOffer', () => {
     const dto = { needId: NEED_ID, price: 15000, message: 'I can help' };
 
-    const needLock = { id: NEED_ID, userId: USER_ID, status: NeedStatus.OPEN };
+    // The need belongs to somebody else: answering your own need is rejected outright,
+    // so `USER_ID` here would make every case below fail for the wrong reason.
+    const needLock = { id: NEED_ID, userId: OTHER_USER_ID, status: NeedStatus.OPEN };
 
     it('should create offer for an OPEN need', async () => {
       prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
@@ -136,6 +138,14 @@ describe('OfferService', () => {
       prisma.$queryRaw.mockResolvedValueOnce([]);
 
       await expect(service.createOffer(USER_ID, dto)).rejects.toThrow(NotFoundException);
+    });
+
+    it('should throw ForbiddenException when responding to your own need', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.$queryRaw.mockResolvedValueOnce([{ ...needLock, userId: USER_ID }]);
+
+      await expect(service.createOffer(USER_ID, dto)).rejects.toThrow(ForbiddenException);
+      expect(prisma.offer.create).not.toHaveBeenCalled();
     });
 
     it('should throw BadRequestException if need is IN_PROGRESS', async () => {
@@ -213,7 +223,7 @@ describe('OfferService', () => {
 
     it('should send OFFER_CREATED notification to need owner', async () => {
       prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
-      prisma.$queryRaw.mockResolvedValueOnce([{ ...needLock, userId: OTHER_USER_ID }]);
+      prisma.$queryRaw.mockResolvedValueOnce([needLock]);
       prisma.offer.create.mockResolvedValue(makeOfferRow());
 
       await service.createOffer(USER_ID, dto);
@@ -227,7 +237,7 @@ describe('OfferService', () => {
 
     it('should return offer even if notification throws', async () => {
       prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
-      prisma.$queryRaw.mockResolvedValueOnce([{ ...needLock, userId: OTHER_USER_ID }]);
+      prisma.$queryRaw.mockResolvedValueOnce([needLock]);
       prisma.offer.create.mockResolvedValue(makeOfferRow());
       notificationsService.sendToUser.mockRejectedValue(new Error('push failed'));
 

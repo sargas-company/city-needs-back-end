@@ -11,6 +11,7 @@ import request from 'supertest';
 
 import { DbUserAuthGuard } from '../../src/common/guards/db-user-auth.guard';
 import { RolesGuard } from '../../src/common/guards/roles.guard';
+import { AuthedRequestGate } from '../../src/common/types/request-content.type';
 import { NeedController } from '../../src/modules/needs/need.controller';
 import { NeedService } from '../../src/modules/needs/need.service';
 import { OfferService } from '../../src/modules/offers/offer.service';
@@ -64,6 +65,8 @@ describe('NeedController (e2e)', () => {
   };
   let offerService: { getOffersForNeed: jest.Mock };
   let currentUser: ReturnType<typeof makeUser>;
+  // `null` reproduces a build that predates X-Account-Mode: no gate on the request at all.
+  let currentGate: Partial<AuthedRequestGate> | null;
 
   beforeEach(async () => {
     needService = {
@@ -77,6 +80,7 @@ describe('NeedController (e2e)', () => {
     };
     offerService = { getOffersForNeed: jest.fn() };
     currentUser = makeUser();
+    currentGate = null;
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [NeedController],
@@ -88,7 +92,9 @@ describe('NeedController (e2e)', () => {
       .overrideGuard(DbUserAuthGuard)
       .useValue({
         canActivate: (ctx: any) => {
-          ctx.switchToHttp().getRequest().user = currentUser;
+          const req = ctx.switchToHttp().getRequest();
+          req.user = currentUser;
+          if (currentGate) req.gate = currentGate;
           return true;
         },
       })
@@ -353,6 +359,26 @@ describe('NeedController (e2e)', () => {
       expect(needService.getNeedById).toHaveBeenCalledWith(
         currentUser.id,
         UserRole.BUSINESS_OWNER,
+        NEED_UUID,
+      );
+    });
+
+    // Without this the owner would be handed the marketplace view of a need they authored
+    // themselves — "available in my service area?" instead of "here is my need".
+    it('should pass the effective role for a business owner in user mode', async () => {
+      needService.getNeedById.mockResolvedValue(makeNeedResponse());
+      currentUser = makeUser({ role: UserRole.BUSINESS_OWNER });
+      currentGate = {
+        role: UserRole.BUSINESS_OWNER,
+        accountMode: 'user',
+        effectiveRole: UserRole.END_USER,
+      };
+
+      await request(app.getHttpServer()).get(`/needs/${NEED_UUID}`);
+
+      expect(needService.getNeedById).toHaveBeenCalledWith(
+        currentUser.id,
+        UserRole.END_USER,
         NEED_UUID,
       );
     });

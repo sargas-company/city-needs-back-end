@@ -2383,7 +2383,7 @@ export class AdminService {
   ): Promise<AdminNeedActionResponseDto> {
     const need = await this.prisma.need.findUnique({
       where: { id: needId },
-      select: { status: true, lat: true, lng: true, categoryId: true },
+      select: { status: true, lat: true, lng: true, categoryId: true, userId: true },
     });
 
     if (!need) throw new NotFoundException('Need not found');
@@ -2399,6 +2399,7 @@ export class AdminService {
       lat: need.lat,
       lng: need.lng,
       categoryId: need.categoryId,
+      authorUserId: need.userId,
     });
 
     const auditLog = await this.prisma.needAuditLog.create({
@@ -2431,7 +2432,7 @@ export class AdminService {
   ): Promise<AdminNeedActionResponseDto> {
     const need = await this.prisma.need.findUnique({
       where: { id: needId },
-      select: { status: true, lat: true, lng: true, categoryId: true },
+      select: { status: true, lat: true, lng: true, categoryId: true, userId: true },
     });
 
     if (!need) throw new NotFoundException('Need not found');
@@ -2447,6 +2448,7 @@ export class AdminService {
       lat: need.lat,
       lng: need.lng,
       categoryId: need.categoryId,
+      authorUserId: need.userId,
     });
 
     const auditLog = await this.prisma.needAuditLog.create({

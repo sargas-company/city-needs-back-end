@@ -205,6 +205,14 @@ export class OfferService {
           throw new NotFoundException('Need not found');
         }
 
+        // `userId` is the business owner (`getBusinessIdOrThrow` above), so this is the author of
+        // the need answering their own need from Business Mode. Blocked outright rather than
+        // flagged: an accepted self-offer would inflate `acceptedOffersCount`, the rating and the
+        // activity report with data that is hard to unwind afterwards.
+        if (need.userId === userId) {
+          throw new ForbiddenException('You cannot respond to your own need');
+        }
+
         if (!NEED_ACTIVE_STATUSES.includes(need.status)) {
           throw new BadRequestException('Cannot submit offer: need is not open');
         }

@@ -265,6 +265,7 @@ describe('NeedService', () => {
 
       expect(notificationsService.sendNeedCreatedNotification).toHaveBeenCalledWith({
         needId: need.id,
+        authorUserId: USER_ID,
         lat: need.lat,
         lng: need.lng,
         categoryId: need.categoryId,
@@ -669,6 +670,18 @@ describe('NeedService', () => {
 
       expect(typeof result.data[0].price).toBe('number');
       expect(result.data[0].price).toBe(15000);
+    });
+
+    it("should keep the caller's own needs out of the feed", async () => {
+      prisma.business.findUnique.mockResolvedValue(businessWithLocation);
+      prisma.$queryRaw.mockResolvedValue([]);
+
+      await service.getNearbyNeeds(USER_ID, {});
+
+      // Tagged template: [0] is the SQL fragments, the rest are the bound values.
+      const [fragments, ...values] = prisma.$queryRaw.mock.calls[0] as [string[], ...unknown[]];
+      expect(fragments.join('?')).toContain('n."userId" <>');
+      expect(values).toContain(USER_ID);
     });
 
     it('should return null price when price is null', async () => {

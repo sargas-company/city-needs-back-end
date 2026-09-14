@@ -12,6 +12,7 @@ import { ApiTags } from '@nestjs/swagger';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { User, UserRole } from '@prisma/client';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
+import { EffectiveRole } from 'src/common/decorators/effective-role.decorator';
 import { Roles } from 'src/common/decorators/roles.decorator';
 import { DbUserAuthGuard } from 'src/common/guards/db-user-auth.guard';
 import { RolesGuard } from 'src/common/guards/roles.guard';
@@ -74,8 +75,14 @@ export class NeedController {
   @Get(':id')
   @Roles(UserRole.END_USER, UserRole.BUSINESS_OWNER)
   @SwaggerGetNeedById()
-  async getById(@CurrentUser() user: User, @Param('id', new ParseUUIDPipe()) needId: string) {
-    const need = await this.needService.getNeedById(user.id, user.role!, needId);
+  async getById(
+    @CurrentUser() user: User,
+    @EffectiveRole() effectiveRole: UserRole,
+    @Param('id', new ParseUUIDPipe()) needId: string,
+  ) {
+    // Effective role, not `user.role`: a business owner in user mode is looking at their own
+    // need and must get the author's view, not the marketplace one.
+    const need = await this.needService.getNeedById(user.id, effectiveRole, needId);
     return successResponse({ data: need });
   }
 

@@ -6,6 +6,7 @@ import request from 'supertest';
 
 import { DbUserAuthGuard } from '../../src/common/guards/db-user-auth.guard';
 import { RolesGuard } from '../../src/common/guards/roles.guard';
+import { AuthedRequestGate } from '../../src/common/types/request-content.type';
 import { OfferController } from '../../src/modules/offers/offer.controller';
 import { OfferService } from '../../src/modules/offers/offer.service';
 
@@ -50,6 +51,8 @@ describe('OfferController (e2e)', () => {
     acceptOffer: jest.Mock;
   };
   let currentUser: ReturnType<typeof makeUser>;
+  // `null` reproduces a build that predates X-Account-Mode: no gate on the request at all.
+  let currentGate: Partial<AuthedRequestGate> | null;
 
   beforeEach(async () => {
     offerService = {
@@ -61,6 +64,7 @@ describe('OfferController (e2e)', () => {
       acceptOffer: jest.fn(),
     };
     currentUser = makeUser();
+    currentGate = null;
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [OfferController],
@@ -69,7 +73,9 @@ describe('OfferController (e2e)', () => {
       .overrideGuard(DbUserAuthGuard)
       .useValue({
         canActivate: (ctx: any) => {
-          ctx.switchToHttp().getRequest().user = currentUser;
+          const req = ctx.switchToHttp().getRequest();
+          req.user = currentUser;
+          if (currentGate) req.gate = currentGate;
           return true;
         },
       })
@@ -284,6 +290,26 @@ describe('OfferController (e2e)', () => {
     it('should pass user role to service', async () => {
       offerService.getOfferById.mockResolvedValue(makeOfferResponse());
       currentUser = makeUser({ role: UserRole.END_USER });
+
+      await request(app.getHttpServer()).get(`/offers/${OFFER_UUID}`);
+
+      expect(offerService.getOfferById).toHaveBeenCalledWith(
+        currentUser.id,
+        UserRole.END_USER,
+        OFFER_UUID,
+      );
+    });
+
+    // In user mode the owner is the need's author, so the service has to match them against
+    // `offer.need.userId` rather than against the business that made the offer.
+    it('should pass the effective role for a business owner in user mode', async () => {
+      offerService.getOfferById.mockResolvedValue(makeOfferResponse());
+      currentUser = makeUser({ role: UserRole.BUSINESS_OWNER });
+      currentGate = {
+        role: UserRole.BUSINESS_OWNER,
+        accountMode: 'user',
+        effectiveRole: UserRole.END_USER,
+      };
 
       await request(app.getHttpServer()).get(`/offers/${OFFER_UUID}`);
 

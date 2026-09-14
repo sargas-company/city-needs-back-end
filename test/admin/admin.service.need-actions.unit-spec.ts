@@ -9,6 +9,7 @@ import { PrismaService } from '../../src/prisma/prisma.service';
 
 const NEED_ID = 'need-test-123';
 const ADMIN_USER_ID = 'admin-user-456';
+const NEED_AUTHOR_ID = 'need-author-uuid';
 const AUDITED_AT = new Date('2026-09-01T12:00:00.000Z');
 
 describe('AdminService — Need Actions & Audit Log', () => {
@@ -139,6 +140,7 @@ describe('AdminService — Need Actions & Audit Log', () => {
         lat: 52.13,
         lng: -106.67,
         categoryId: 'cat-1',
+        userId: NEED_AUTHOR_ID,
       });
       prisma.needAuditLog.create.mockResolvedValue({
         createdAt: AUDITED_AT,
@@ -151,6 +153,8 @@ describe('AdminService — Need Actions & Audit Log', () => {
         lat: 52.13,
         lng: -106.67,
         categoryId: 'cat-1',
+        // Travels with the job so the author's own business is left out of the fan-out.
+        authorUserId: NEED_AUTHOR_ID,
       });
       expect(prisma.needAuditLog.create).toHaveBeenCalledWith({
         data: {
@@ -184,6 +188,7 @@ describe('AdminService — Need Actions & Audit Log', () => {
         lat: 52.13,
         lng: -106.67,
         categoryId: 'cat-1',
+        userId: NEED_AUTHOR_ID,
       });
       prisma.needAuditLog.create.mockResolvedValue({
         createdAt: AUDITED_AT,
@@ -196,6 +201,8 @@ describe('AdminService — Need Actions & Audit Log', () => {
         lat: 52.13,
         lng: -106.67,
         categoryId: 'cat-1',
+        // Travels with the job so the author's own business is left out of the fan-out.
+        authorUserId: NEED_AUTHOR_ID,
       });
       expect(prisma.needAuditLog.create).toHaveBeenCalledWith({
         data: {

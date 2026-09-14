@@ -1,4 +1,9 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 
@@ -19,7 +24,8 @@ export class LikesService {
         userId,
         reel: {
           status: 'ACTIVE',
-          business: { status: 'ACTIVE' },
+          // Likes left on your own reels before self-likes were blocked stay hidden here.
+          business: { status: 'ACTIVE', ownerUserId: { not: userId } },
         },
         ...(decodedCursor && {
           OR: [
@@ -121,7 +127,7 @@ export class LikesService {
   async toggleLike(userId: string, reelId: string) {
     const reel = await this.prisma.reel.findUnique({
       where: { id: reelId },
-      include: { business: { select: { status: true } } },
+      include: { business: { select: { status: true, ownerUserId: true } } },
     });
 
     if (!reel) {
@@ -142,6 +148,12 @@ export class LikesService {
 
     if (existingLike) {
       return this.unlike(userId, reelId);
+    }
+
+    // Checked after the toggle-off branch on purpose: an owner can no longer like their own reel,
+    // but a like left from before this rule can still be removed.
+    if (reel.business.ownerUserId === userId) {
+      throw new ForbiddenException('You cannot like your own reel');
     }
 
     return this.like(userId, reelId);

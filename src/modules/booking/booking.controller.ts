@@ -1,8 +1,9 @@
 // src/modules/booking/booking.controller.ts
 import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
-import { User } from '@prisma/client';
+import { User, UserRole } from '@prisma/client';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
+import { EffectiveRole } from 'src/common/decorators/effective-role.decorator';
 import { DbUserAuthGuard } from 'src/common/guards/db-user-auth.guard';
 import { successResponse } from 'src/common/utils/response.util';
 
@@ -31,8 +32,12 @@ export class BookingController {
     description: 'Booking successfully created',
     type: BookingResponseDto,
   })
-  async create(@CurrentUser() user: User, @Body() dto: CreateBookingDto) {
-    const booking = await this.bookingService.createBooking(user, dto);
+  async create(
+    @CurrentUser() user: User,
+    @EffectiveRole() effectiveRole: UserRole,
+    @Body() dto: CreateBookingDto,
+  ) {
+    const booking = await this.bookingService.createBooking(user, dto, effectiveRole);
 
     return successResponse({ data: booking }, 201);
   }
@@ -51,14 +56,18 @@ export class BookingController {
   })
   async cancel(
     @CurrentUser() user: User,
+    @EffectiveRole() effectiveRole: UserRole,
     @Param('id') bookingId: string,
     @Body() dto: CancelBookingDto,
   ) {
+    // The effective role decides both sides of this: in user mode the owner can only cancel the
+    // bookings they made as a customer, and `cancelledBy` is recorded as END_USER rather than
+    // mislabelling a customer cancellation as coming from the business.
     const booking = await this.bookingService.cancelBooking(
       bookingId,
       {
         userId: user.id,
-        role: user.role!,
+        role: effectiveRole,
       },
       dto,
     );

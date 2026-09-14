@@ -2,6 +2,7 @@ import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { UserStatus } from '@prisma/client';
 import { Request } from 'express';
 
+import { ACCOUNT_MODE_HEADER, parseAccountMode, resolveEffectiveRole } from './account-mode.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuthedRequestGate } from '../types/request-content.type';
 
@@ -61,8 +62,15 @@ export async function findUser(
 
   request.user = dbUser;
 
+  // The effective role is resolved once, here, for every authenticated request — both guards that
+  // load a user go through this function. Authorization (RolesGuard) and the services that branch
+  // on "customer or business" read it instead of `dbUser.role`.
+  const accountMode = parseAccountMode(request.headers?.[ACCOUNT_MODE_HEADER]);
+
   request.gate = {
     role: dbUser.role,
+    accountMode,
+    effectiveRole: resolveEffectiveRole(dbUser.role, accountMode),
     onboardingStep: dbUser.onboardingStep,
     business: {
       businessId: dbUser.business?.id ?? null,

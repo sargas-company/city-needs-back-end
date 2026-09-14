@@ -12,6 +12,7 @@ import { ApiTags } from '@nestjs/swagger';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { User, UserRole } from '@prisma/client';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
+import { EffectiveRole } from 'src/common/decorators/effective-role.decorator';
 import { Roles } from 'src/common/decorators/roles.decorator';
 import { DbUserAuthGuard } from 'src/common/guards/db-user-auth.guard';
 import { RolesGuard } from 'src/common/guards/roles.guard';
@@ -55,8 +56,14 @@ export class OfferController {
   @Get(':id')
   @Roles(UserRole.END_USER, UserRole.BUSINESS_OWNER)
   @SwaggerGetOfferById()
-  async getById(@CurrentUser() user: User, @Param('id', new ParseUUIDPipe()) offerId: string) {
-    const offer = await this.offerService.getOfferById(user.id, user.role!, offerId);
+  async getById(
+    @CurrentUser() user: User,
+    @EffectiveRole() effectiveRole: UserRole,
+    @Param('id', new ParseUUIDPipe()) offerId: string,
+  ) {
+    // A business owner in user mode is the need's author here, so they must be matched against
+    // `offer.need.userId` like any customer — not against the offering business.
+    const offer = await this.offerService.getOfferById(user.id, effectiveRole, offerId);
     return successResponse({ data: offer });
   }
 

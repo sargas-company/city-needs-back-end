@@ -569,6 +569,44 @@ describe('TopPicksService', () => {
       });
     });
 
+    // ── Own business ────────────────────────────────────────
+
+    it('should drop the viewer’s own business from the group', async () => {
+      const items = [
+        makePublicItem('own-biz', 1, { ownerUserId: 'user-123' }),
+        makePublicItem('biz-2', 2, { ownerUserId: 'owner-2' }),
+      ];
+
+      prisma.topPickGroup.findFirst.mockResolvedValue({ id: 'group-1', items });
+      prisma.business.findMany.mockResolvedValue([]);
+
+      const result = await service.getPublicTopPicks('Saskatoon', 'user-123');
+
+      expect(result.items.map((i) => i.id)).toEqual(['biz-2']);
+      // The freed slot is refilled from the fallback, and never with the own business again.
+      expect(prisma.business.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            id: { notIn: ['biz-2'] },
+            ownerUserId: { not: 'user-123' },
+          }),
+          take: 9,
+        }),
+      );
+    });
+
+    it('should not filter by owner for an anonymous viewer', async () => {
+      const items = [makePublicItem('biz-1', 1, { ownerUserId: 'owner-1' })];
+
+      prisma.topPickGroup.findFirst.mockResolvedValue({ id: 'group-1', items });
+      prisma.business.findMany.mockResolvedValue([]);
+
+      const result = await service.getPublicTopPicks('Saskatoon');
+
+      expect(result.items.map((i) => i.id)).toEqual(['biz-1']);
+      expect(prisma.business.findMany.mock.calls[0][0].where).not.toHaveProperty('ownerUserId');
+    });
+
     it('should set isSaved to true when business is saved by user', async () => {
       const items = [makePublicItem('biz-1', 1)];
 

@@ -1,4 +1,9 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 
@@ -19,7 +24,8 @@ export class SavesService {
         userId,
         reel: {
           status: 'ACTIVE',
-          business: { status: 'ACTIVE' },
+          // Saves left on your own reels before self-saves were blocked stay hidden here.
+          business: { status: 'ACTIVE', ownerUserId: { not: userId } },
         },
         ...(decodedCursor && {
           OR: [
@@ -121,7 +127,7 @@ export class SavesService {
   async toggleSave(userId: string, reelId: string) {
     const reel = await this.prisma.reel.findUnique({
       where: { id: reelId },
-      include: { business: { select: { status: true } } },
+      include: { business: { select: { status: true, ownerUserId: true } } },
     });
 
     if (!reel) {
@@ -142,6 +148,12 @@ export class SavesService {
 
     if (existingSave) {
       return this.unsave(userId, reelId);
+    }
+
+    // Checked after the toggle-off branch on purpose: an owner can no longer save their own reel,
+    // but a save left from before this rule can still be removed.
+    if (reel.business.ownerUserId === userId) {
+      throw new ForbiddenException('You cannot save your own reel');
     }
 
     return this.save(userId, reelId);

@@ -171,6 +171,7 @@ export class NeedService {
           lat: resolvedLat,
           lng: resolvedLng,
           categoryId: need.categoryId,
+          authorUserId: userId,
         })
         .catch(() => {});
 
@@ -409,6 +410,7 @@ export class NeedService {
       LEFT JOIN files f ON f."userId" = n."userId"
       WHERE n.status IN (${Prisma.join(NEED_ACTIVE_STATUSES)})
         AND n."categoryId" = ${categoryId}
+        AND n."userId" <> ${userId}
         AND n.lat IS NOT NULL
         AND n.lng IS NOT NULL
         AND (n."expiresAt" IS NULL OR n."expiresAt" > NOW())

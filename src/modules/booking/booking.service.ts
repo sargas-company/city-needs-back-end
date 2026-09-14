@@ -51,16 +51,21 @@ export class BookingService {
     private readonly gamificationService: GamificationService,
   ) {}
 
-  async createBooking(user: User, dto: CreateBookingDto): Promise<BookingResponseDto> {
+  async createBooking(
+    user: User,
+    dto: CreateBookingDto,
+    effectiveRole: UserRole,
+  ): Promise<BookingResponseDto> {
     const { businessId, serviceIds, startAt } = dto;
 
     if (!serviceIds?.length) {
       throw new BadRequestException('serviceIds must not be empty');
     }
 
-    // Check user role - only end users can create bookings
-
-    if (user.role !== UserRole.END_USER) {
+    // Only customers book. This reads the *effective* role so a business owner who flipped the
+    // app into user mode can book like anyone else, while the same owner in business mode still
+    // cannot. There is no RolesGuard on this controller, so this check is the only gate.
+    if (effectiveRole !== UserRole.END_USER) {
       throw new ForbiddenException('Only end users can create bookings');
     }
 
@@ -72,6 +77,13 @@ export class BookingService {
     if (!business) throw new NotFoundException('Business not found');
     if (business.status !== BusinessStatus.ACTIVE) {
       throw new BadRequestException('Business is not active');
+    }
+
+    // An owner in user mode passes the role check above, so this is what stops them booking their
+    // own business — a self-booking would feed the booking stats, gamification and, once completed,
+    // a review of their own business.
+    if (business.ownerUserId === user.id) {
+      throw new ForbiddenException('You cannot book your own business');
     }
 
     const timeZone = business.timeZone;
@@ -267,7 +279,9 @@ export class BookingService {
       await this.notificationsService.sendToUser({
         userId: notifyUserId,
         type: NotificationType.BOOKING_CANCELLED,
-        data: { bookingId: booking.id },
+        // The only booking push that can land on either side, so it says which one: the client
+        // cancelling notifies the business, the business cancelling notifies the client.
+        data: { bookingId: booking.id, accountMode: isUserOwner ? 'business' : 'user' },
       });
     } catch (error) {
       this.logger.error('Failed to enqueue BOOKING_CANCELLED notification', error);
