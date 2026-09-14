@@ -74,13 +74,6 @@ model Location {
   @@map("locations")
 }
 
-enum ContactMethod {
-  CALL
-  SMS
-  WHATSAPP
-  EMAIL
-}
-
 model Business {
   id                          String                     @id @default(uuid())
   ownerUserId                 String                     @unique
