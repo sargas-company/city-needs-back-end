@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { BusinessServiceStatus } from '@prisma/client';
-import { IsEnum, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { IsEnum, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { MAX_PRICE_CENTS } from 'src/modules/business/business.constants';
 
 export class UpdateBusinessServiceDto {
   @ApiPropertyOptional({
@@ -16,10 +17,12 @@ export class UpdateBusinessServiceDto {
     example: 3500,
     description: 'Service price in smallest currency unit',
     minimum: 1,
+    maximum: MAX_PRICE_CENTS,
   })
   @IsOptional()
   @IsInt()
   @Min(1)
+  @Max(MAX_PRICE_CENTS)
   price?: number;
 
   @ApiPropertyOptional({

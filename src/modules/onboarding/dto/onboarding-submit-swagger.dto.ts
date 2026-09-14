@@ -1,5 +1,6 @@
 // src/modules/onboarding/dto/onboarding-sumit-swagger.dto.ts
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { MAX_BUSINESS_PRICE } from 'src/modules/business/business.constants';
 import { UpdateBusinessHoursDto } from 'src/modules/business-hours/dto/update-business-hours.dto';
 
 import { OnboardingAction } from '../types/onboarding.types';
@@ -55,7 +56,11 @@ export class BusinessProfilePayloadDto {
   @ApiProperty({ example: 'cat_id_1' })
   categoryId!: string;
 
-  @ApiPropertyOptional({ example: 50, description: 'Required for all categories except Realtors' })
+  @ApiPropertyOptional({
+    example: 50,
+    description: 'Required for all categories except Realtors',
+    maximum: MAX_BUSINESS_PRICE,
+  })
   price?: number;
 
   @ApiPropertyOptional({ type: [UpdateBusinessHoursDto] })

@@ -14,6 +14,7 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
+import { MAX_PRICE_CENTS } from 'src/modules/business/business.constants';
 
 export class CreateNeedDto {
   @ApiProperty({
@@ -38,10 +39,12 @@ export class CreateNeedDto {
     description: 'Expected price in cents (e.g. 15000 = $150.00)',
     example: 15000,
     minimum: 1,
+    maximum: MAX_PRICE_CENTS,
   })
   @IsOptional()
   @IsInt()
   @IsPositive()
+  @Max(MAX_PRICE_CENTS)
   price?: number;
 
   @ApiPropertyOptional({

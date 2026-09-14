@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsInt, IsOptional, IsString, MaxLength, Min, MinLength } from 'class-validator';
+import { IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { MAX_PRICE_CENTS } from 'src/modules/business/business.constants';
 
 export class CreateBusinessServiceDto {
   @ApiProperty({
@@ -16,9 +17,11 @@ export class CreateBusinessServiceDto {
     example: 3000,
     description: 'Service price in smallest currency unit (e.g. cents)',
     minimum: 1,
+    maximum: MAX_PRICE_CENTS,
   })
   @IsInt()
   @Min(1)
+  @Max(MAX_PRICE_CENTS)
   price!: number;
 
   @ApiProperty({

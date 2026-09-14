@@ -6,12 +6,15 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Max,
   Min,
   IsNumber,
   IsBoolean,
 } from 'class-validator';
 import { City, CITIES } from 'src/common/config/cities.config';
+import { ToWholeNumber } from 'src/common/decorators/whole-number.decorator';
 import { CursorPaginationQueryDto } from 'src/common/dto/cursor-pagination.dto';
+import { MAX_BUSINESS_PRICE } from 'src/modules/business/business.constants';
 
 import { BusinessSort } from './business-sort.enum';
 
@@ -62,18 +65,20 @@ export class GetBusinessesQueryDto extends CursorPaginationQueryDto {
   // ------------------------------------------------------------
   // PRICE FILTER (service-based with search, business-based without search)
   // ------------------------------------------------------------
-  @ApiPropertyOptional({ example: 50 })
+  @ApiPropertyOptional({ example: 50, maximum: MAX_BUSINESS_PRICE })
   @IsOptional()
-  @Type(() => Number)
+  @ToWholeNumber()
   @IsInt()
   @Min(0)
+  @Max(MAX_BUSINESS_PRICE)
   priceMin?: number;
 
-  @ApiPropertyOptional({ example: 200 })
+  @ApiPropertyOptional({ example: 200, maximum: MAX_BUSINESS_PRICE })
   @IsOptional()
-  @Type(() => Number)
+  @ToWholeNumber()
   @IsInt()
   @Min(0)
+  @Max(MAX_BUSINESS_PRICE)
   priceMax?: number;
 
   // ------------------------------------------------------------
