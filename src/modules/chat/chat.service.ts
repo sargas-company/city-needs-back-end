@@ -57,7 +57,7 @@ export class ChatService {
     @Inject(forwardRef(() => ChatGateway))
     private readonly chatGateway: ChatGateway,
     private readonly notificationsService: NotificationsService,
-  ) {}
+  ) { }
 
   async createChat(
     currentUser: User,
