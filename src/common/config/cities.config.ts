@@ -23,3 +23,4 @@ export const CITIES = {
 } as const;
 
 export type City = keyof typeof CITIES;
+export const SUPPORTED_CITIES = Object.keys(CITIES) as City[];

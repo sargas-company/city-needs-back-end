@@ -14,6 +14,7 @@ import {
   VideoProcessingStatus,
 } from '@prisma/client';
 import { withinNearbyRadiusSql } from 'src/common/sql/geo-distance.sql';
+import { SUPPORTED_CITIES } from 'src/common/config/cities.config';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 import { decodeAdminCursor } from './cursor/decode-admin-cursor';
@@ -350,6 +351,7 @@ export class AdminService {
     const searchPattern = query.search ? `%${query.search}%` : null;
     const city = query.city ?? null;
     const categoryId = query.categoryId ?? null;
+    const supportedCities = SUPPORTED_CITIES;
     const status = query.status ?? null;
     // `inactiveDays` is either a day count or the `never` literal; they map to
     // two different SQL predicates, so split them here.
@@ -388,7 +390,10 @@ export class AdminService {
         LEFT JOIN addresses a ON a."businessId" = b.id
         LEFT JOIN locations loc ON loc."businessId" = b.id
         WHERE (${searchPattern}::text IS NULL OR b.name ILIKE ${searchPattern}::text)
-          AND (${city}::text IS NULL OR a.city = ${city}::text)
+          AND (
+            (${city}::text IS NOT NULL AND a.city = ${city}::text)
+            OR (${city}::text IS NULL AND a.city = ANY(${supportedCities}::text[]))
+          )
           AND (${categoryId}::text IS NULL OR b."categoryId" = ${categoryId}::text)
           AND (${status}::text IS NULL OR b.status::text = ${status}::text)
           -- Owners who never logged in are NOT part of a day-count bucket: the
@@ -1082,6 +1087,7 @@ export class AdminService {
 
     const city = query.city?.trim() || null;
     const categoryId = query.categoryId?.trim() || null;
+    const supportedCities = SUPPORTED_CITIES;
 
     let categoryTitle: string | null = null;
     if (categoryId) {
@@ -1109,9 +1115,15 @@ export class AdminService {
     >`
       WITH
         users_base AS (
-          SELECT u.id, u."createdAt", a.city
+          SELECT 
+            u.id, 
+            u."createdAt", 
+            COALESCE(
+              ua.city, 
+              (SELECT ba.city FROM businesses b JOIN addresses ba ON ba."businessId" = b.id WHERE b."ownerUserId" = u.id LIMIT 1)
+            ) AS city
           FROM users u
-          LEFT JOIN addresses a ON a."userId" = u.id
+          LEFT JOIN addresses ua ON ua."userId" = u.id
           WHERE u.status != 'DELETED'
         ),
         businesses_base AS (
@@ -1150,15 +1162,15 @@ export class AdminService {
           LEFT JOIN addresses a ON a."userId" = u.id
         )
       SELECT 
-        (SELECT COUNT(*) FROM users_base WHERE (${city}::text IS NULL OR city = ${city}::text)) AS total_users,
-        (SELECT COUNT(*) FROM users_base WHERE (${city}::text IS NULL OR city = ${city}::text) AND "createdAt" >= ${startDate} AND "createdAt" <= ${endDate}) AS new_users,
-        (SELECT COUNT(*) FROM businesses_base WHERE (${city}::text IS NULL OR city = ${city}::text) AND (${categoryId}::text IS NULL OR "categoryId" = ${categoryId}::text)) AS total_businesses,
-        (SELECT COUNT(*) FROM businesses_base WHERE (${city}::text IS NULL OR city = ${city}::text) AND (${categoryId}::text IS NULL OR "categoryId" = ${categoryId}::text) AND "createdAt" >= ${startDate} AND "createdAt" <= ${endDate}) AS new_businesses,
-        (SELECT COUNT(*) FROM needs_base WHERE (${city}::text IS NULL OR city = ${city}::text) AND (${categoryId}::text IS NULL OR "categoryId" = ${categoryId}::text) AND "createdAt" >= ${startDate} AND "createdAt" <= ${endDate}) AS needs_posted,
-        (SELECT COUNT(*) FROM needs_base WHERE (${city}::text IS NULL OR city = ${city}::text) AND (${categoryId}::text IS NULL OR "categoryId" = ${categoryId}::text) AND "createdAt" >= ${startDate} AND "createdAt" <= ${endDate} AND is_matched) AS matched_needs,
-        (SELECT COUNT(*) FROM needs_base WHERE (${city}::text IS NULL OR city = ${city}::text) AND (${categoryId}::text IS NULL OR "categoryId" = ${categoryId}::text) AND "createdAt" >= ${startDate} AND "createdAt" <= ${endDate} AND is_zero_match) AS zero_match_needs,
-        (SELECT COUNT(*) FROM needs_base WHERE (${city}::text IS NULL OR city = ${city}::text) AND (${categoryId}::text IS NULL OR "categoryId" = ${categoryId}::text) AND "createdAt" >= ${startDate} AND "createdAt" <= ${endDate} AND status = 'COMPLETED') AS completed_needs,
-        (SELECT COUNT(*) FROM needs_base WHERE (${city}::text IS NULL OR city = ${city}::text) AND (${categoryId}::text IS NULL OR "categoryId" = ${categoryId}::text) AND "createdAt" >= ${startDate} AND "createdAt" <= ${endDate} AND status = 'CANCELLED') AS cancelled_needs,
+        (SELECT COUNT(*) FROM users_base WHERE (${city}::text IS NOT NULL AND city = ${city}::text) OR (${city}::text IS NULL AND city = ANY(${supportedCities}::text[]))) AS total_users,
+        (SELECT COUNT(*) FROM users_base WHERE ((${city}::text IS NOT NULL AND city = ${city}::text) OR (${city}::text IS NULL AND city = ANY(${supportedCities}::text[]))) AND "createdAt" >= ${startDate} AND "createdAt" <= ${endDate}) AS new_users,
+        (SELECT COUNT(*) FROM businesses_base WHERE ((${city}::text IS NOT NULL AND city = ${city}::text) OR (${city}::text IS NULL AND city = ANY(${supportedCities}::text[]))) AND (${categoryId}::text IS NULL OR "categoryId" = ${categoryId}::text)) AS total_businesses,
+        (SELECT COUNT(*) FROM businesses_base WHERE ((${city}::text IS NOT NULL AND city = ${city}::text) OR (${city}::text IS NULL AND city = ANY(${supportedCities}::text[]))) AND (${categoryId}::text IS NULL OR "categoryId" = ${categoryId}::text) AND "createdAt" >= ${startDate} AND "createdAt" <= ${endDate}) AS new_businesses,
+        (SELECT COUNT(*) FROM needs_base WHERE ((${city}::text IS NOT NULL AND city = ${city}::text) OR (${city}::text IS NULL AND city = ANY(${supportedCities}::text[]))) AND (${categoryId}::text IS NULL OR "categoryId" = ${categoryId}::text) AND "createdAt" >= ${startDate} AND "createdAt" <= ${endDate}) AS needs_posted,
+        (SELECT COUNT(*) FROM needs_base WHERE ((${city}::text IS NOT NULL AND city = ${city}::text) OR (${city}::text IS NULL AND city = ANY(${supportedCities}::text[]))) AND (${categoryId}::text IS NULL OR "categoryId" = ${categoryId}::text) AND "createdAt" >= ${startDate} AND "createdAt" <= ${endDate} AND is_matched) AS matched_needs,
+        (SELECT COUNT(*) FROM needs_base WHERE ((${city}::text IS NOT NULL AND city = ${city}::text) OR (${city}::text IS NULL AND city = ANY(${supportedCities}::text[]))) AND (${categoryId}::text IS NULL OR "categoryId" = ${categoryId}::text) AND "createdAt" >= ${startDate} AND "createdAt" <= ${endDate} AND is_zero_match) AS zero_match_needs,
+        (SELECT COUNT(*) FROM needs_base WHERE ((${city}::text IS NOT NULL AND city = ${city}::text) OR (${city}::text IS NULL AND city = ANY(${supportedCities}::text[]))) AND (${categoryId}::text IS NULL OR "categoryId" = ${categoryId}::text) AND "createdAt" >= ${startDate} AND "createdAt" <= ${endDate} AND status = 'COMPLETED') AS completed_needs,
+        (SELECT COUNT(*) FROM needs_base WHERE ((${city}::text IS NOT NULL AND city = ${city}::text) OR (${city}::text IS NULL AND city = ANY(${supportedCities}::text[]))) AND (${categoryId}::text IS NULL OR "categoryId" = ${categoryId}::text) AND "createdAt" >= ${startDate} AND "createdAt" <= ${endDate} AND status = 'CANCELLED') AS cancelled_needs,
         (SELECT COUNT(*) FROM reels WHERE status = 'ACTIVE') AS total_reels;
     `;
 
@@ -1224,7 +1236,10 @@ export class AdminService {
           FROM needs n
           JOIN users u ON n."userId" = u.id
           LEFT JOIN addresses a ON a."userId" = u.id
-          WHERE (${city}::text IS NULL OR a.city = ${city}::text)
+          WHERE (
+            (${city}::text IS NOT NULL AND a.city = ${city}::text)
+            OR (${city}::text IS NULL AND a.city = ANY(${supportedCities}::text[]))
+          )
             AND (${categoryId}::text IS NULL OR n."categoryId" = ${categoryId}::text)
             AND n."createdAt" >= ${startDate} AND n."createdAt" <= ${endDate}
           GROUP BY 1
@@ -1232,11 +1247,16 @@ export class AdminService {
         users_daily AS (
           SELECT
             date_trunc('day', u."createdAt")::date AS day,
-            COUNT(u.id) AS new_users
+            COUNT(DISTINCT u.id) AS new_users
           FROM users u
-          LEFT JOIN addresses a ON a."userId" = u.id
+          LEFT JOIN addresses ua ON ua."userId" = u.id
+          LEFT JOIN businesses b ON b."ownerUserId" = u.id
+          LEFT JOIN addresses ba ON ba."businessId" = b.id
           WHERE u.status != 'DELETED'
-            AND (${city}::text IS NULL OR a.city = ${city}::text)
+            AND (
+              (${city}::text IS NOT NULL AND COALESCE(ua.city, ba.city) = ${city}::text)
+              OR (${city}::text IS NULL AND COALESCE(ua.city, ba.city) = ANY(${supportedCities}::text[]))
+            )
             AND u."createdAt" >= ${startDate} AND u."createdAt" <= ${endDate}
           GROUP BY 1
         ),
@@ -1247,7 +1267,10 @@ export class AdminService {
           FROM businesses b
           LEFT JOIN addresses a ON a."businessId" = b.id
           WHERE b.status IN ('ACTIVE', 'PENDING')
-            AND (${city}::text IS NULL OR a.city = ${city}::text)
+            AND (
+              (${city}::text IS NOT NULL AND a.city = ${city}::text)
+              OR (${city}::text IS NULL AND a.city = ANY(${supportedCities}::text[]))
+            )
             AND (${categoryId}::text IS NULL OR b."categoryId" = ${categoryId}::text)
             AND b."createdAt" >= ${startDate} AND b."createdAt" <= ${endDate}
           GROUP BY 1
@@ -1295,14 +1318,39 @@ export class AdminService {
         }>
       >`
         WITH events AS (
-          SELECT date_trunc('day', "createdAt")::date AS day FROM needs
-          WHERE "createdAt" >= ${startDate} AND "createdAt" <= ${endDate}
+          SELECT date_trunc('day', n."createdAt")::date AS day 
+          FROM needs n
+          JOIN users u ON n."userId" = u.id
+          LEFT JOIN addresses a ON a."userId" = u.id
+          WHERE (
+            (${city}::text IS NOT NULL AND a.city = ${city}::text)
+            OR (${city}::text IS NULL AND a.city = ANY(${supportedCities}::text[]))
+          )
+            AND (${categoryId}::text IS NULL OR n."categoryId" = ${categoryId}::text)
+            AND n."createdAt" >= ${startDate} AND n."createdAt" <= ${endDate}
           UNION
-          SELECT date_trunc('day', "createdAt")::date AS day FROM users
-          WHERE "createdAt" >= ${startDate} AND "createdAt" <= ${endDate}
+          SELECT date_trunc('day', u."createdAt")::date AS day 
+          FROM users u
+          LEFT JOIN addresses ua ON ua."userId" = u.id
+          LEFT JOIN businesses b ON b."ownerUserId" = u.id
+          LEFT JOIN addresses ba ON ba."businessId" = b.id
+          WHERE u.status != 'DELETED'
+            AND (
+              (${city}::text IS NOT NULL AND COALESCE(ua.city, ba.city) = ${city}::text)
+              OR (${city}::text IS NULL AND COALESCE(ua.city, ba.city) = ANY(${supportedCities}::text[]))
+            )
+            AND u."createdAt" >= ${startDate} AND u."createdAt" <= ${endDate}
           UNION
-          SELECT date_trunc('day', "createdAt")::date AS day FROM businesses
-          WHERE "createdAt" >= ${startDate} AND "createdAt" <= ${endDate}
+          SELECT date_trunc('day', b."createdAt")::date AS day 
+          FROM businesses b
+          LEFT JOIN addresses a ON a."businessId" = b.id
+          WHERE b.status IN ('ACTIVE', 'PENDING')
+            AND (
+              (${city}::text IS NOT NULL AND a.city = ${city}::text)
+              OR (${city}::text IS NULL AND a.city = ANY(${supportedCities}::text[]))
+            )
+            AND (${categoryId}::text IS NULL OR b."categoryId" = ${categoryId}::text)
+            AND b."createdAt" >= ${startDate} AND b."createdAt" <= ${endDate}
         ),
         needs_daily AS (
           SELECT
@@ -1314,7 +1362,10 @@ export class AdminService {
           FROM needs n
           JOIN users u ON n."userId" = u.id
           LEFT JOIN addresses a ON a."userId" = u.id
-          WHERE (${city}::text IS NULL OR a.city = ${city}::text)
+          WHERE (
+            (${city}::text IS NOT NULL AND a.city = ${city}::text)
+            OR (${city}::text IS NULL AND a.city = ANY(${supportedCities}::text[]))
+          )
             AND (${categoryId}::text IS NULL OR n."categoryId" = ${categoryId}::text)
             AND n."createdAt" >= ${startDate} AND n."createdAt" <= ${endDate}
           GROUP BY 1
@@ -1322,11 +1373,16 @@ export class AdminService {
         users_daily AS (
           SELECT
             date_trunc('day', u."createdAt")::date AS day,
-            COUNT(u.id) AS new_users
+            COUNT(DISTINCT u.id) AS new_users
           FROM users u
-          LEFT JOIN addresses a ON a."userId" = u.id
+          LEFT JOIN addresses ua ON ua."userId" = u.id
+          LEFT JOIN businesses b ON b."ownerUserId" = u.id
+          LEFT JOIN addresses ba ON ba."businessId" = b.id
           WHERE u.status != 'DELETED'
-            AND (${city}::text IS NULL OR a.city = ${city}::text)
+            AND (
+              (${city}::text IS NOT NULL AND COALESCE(ua.city, ba.city) = ${city}::text)
+              OR (${city}::text IS NULL AND COALESCE(ua.city, ba.city) = ANY(${supportedCities}::text[]))
+            )
             AND u."createdAt" >= ${startDate} AND u."createdAt" <= ${endDate}
           GROUP BY 1
         ),
@@ -1337,7 +1393,10 @@ export class AdminService {
           FROM businesses b
           LEFT JOIN addresses a ON a."businessId" = b.id
           WHERE b.status IN ('ACTIVE', 'PENDING')
-            AND (${city}::text IS NULL OR a.city = ${city}::text)
+            AND (
+              (${city}::text IS NOT NULL AND a.city = ${city}::text)
+              OR (${city}::text IS NULL AND a.city = ANY(${supportedCities}::text[]))
+            )
             AND (${categoryId}::text IS NULL OR b."categoryId" = ${categoryId}::text)
             AND b."createdAt" >= ${startDate} AND b."createdAt" <= ${endDate}
           GROUP BY 1
@@ -1392,18 +1451,30 @@ export class AdminService {
       FROM categories c
       LEFT JOIN needs n 
         ON n."categoryId" = c.id
-        AND (${city}::text IS NULL OR EXISTS (
-          SELECT 1 FROM users nu
-          LEFT JOIN addresses na ON na."userId" = nu.id
-          WHERE nu.id = n."userId" AND na.city = ${city}::text
-        ))
+        AND (
+          (${city}::text IS NOT NULL AND EXISTS (
+            SELECT 1 FROM users nu
+            LEFT JOIN addresses na ON na."userId" = nu.id
+            WHERE nu.id = n."userId" AND na.city = ${city}::text
+          ))
+          OR (${city}::text IS NULL AND EXISTS (
+            SELECT 1 FROM users nu
+            LEFT JOIN addresses na ON na."userId" = nu.id
+            WHERE nu.id = n."userId" AND na.city = ANY(${supportedCities}::text[])
+          ))
+        )
         AND n."createdAt" >= ${startDate} AND n."createdAt" <= ${endDate}
       LEFT JOIN businesses b 
         ON b."categoryId" = c.id
         AND b.status IN ('ACTIVE', 'PENDING')
-        AND (${city}::text IS NULL OR EXISTS (
-          SELECT 1 FROM addresses ba WHERE ba."businessId" = b.id AND ba.city = ${city}::text
-        ))
+        AND (
+          (${city}::text IS NOT NULL AND EXISTS (
+            SELECT 1 FROM addresses ba WHERE ba."businessId" = b.id AND ba.city = ${city}::text
+          ))
+          OR (${city}::text IS NULL AND EXISTS (
+            SELECT 1 FROM addresses ba WHERE ba."businessId" = b.id AND ba.city = ANY(${supportedCities}::text[])
+          ))
+        )
       GROUP BY c.id, c.title
       ORDER BY needs_count DESC, businesses_count DESC, c.title ASC;
     `;
@@ -1436,7 +1507,10 @@ export class AdminService {
       FROM needs n
       JOIN users u ON n."userId" = u.id
       LEFT JOIN addresses a ON a."userId" = u.id
-      WHERE (${city}::text IS NULL OR a.city = ${city}::text)
+      WHERE (
+        (${city}::text IS NOT NULL AND a.city = ${city}::text)
+        OR (${city}::text IS NULL AND a.city = ANY(${supportedCities}::text[]))
+      )
         AND (${categoryId}::text IS NULL OR n."categoryId" = ${categoryId}::text)
         AND n."createdAt" >= ${startDate} AND n."createdAt" <= ${endDate}
       GROUP BY n.status
@@ -1468,9 +1542,9 @@ export class AdminService {
 
     const definitions = {
       totalUsers:
-        'Total registered platform users with active accounts (excluding deleted accounts), scoped to the selected city if filtered.',
+        'Total registered platform users with active accounts (excluding deleted accounts), scoped to existing supported cities.',
       newUsers:
-        'Number of new users who registered on the platform within the selected date range and city filter.',
+        'Number of new users who registered on the platform within the selected date range, scoped to existing supported cities.',
       totalBusinesses:
         'Total registered businesses currently in ACTIVE or PENDING status, scoped to the selected city and category filters.',
       newBusinesses:
