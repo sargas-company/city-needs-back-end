@@ -11,6 +11,10 @@ import { distanceBucketSql, distanceKmSql } from 'src/common/sql/geo-distance.sq
 import { decodeCursor, encodeCursor, PaginationCursor } from 'src/common/utils/cursor.util';
 import { BILLING_GRACE_PERIOD_DAYS } from 'src/modules/billing/config/billing-grace-period.config';
 import { buildIsPremiumSql } from 'src/modules/business/public/sql/fragments/is-premium.sql';
+import {
+  resolveNeedAvailability,
+  toBusinessServiceArea,
+} from 'src/modules/needs/need-availability';
 import { NEED_ACTIVE_STATUSES } from 'src/modules/needs/need-status.constants';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -215,6 +219,32 @@ export class OfferService {
 
         if (!NEED_ACTIVE_STATUSES.includes(need.status)) {
           throw new BadRequestException('Cannot submit offer: need is not open');
+        }
+
+        // The same verdict the need screen shows, enforced here too: the app disables the offer
+        // button on an unavailable need, but a screen opened before the business shrank its
+        // radius or dropped a service, an older app build, or a direct API call would otherwise
+        // still get the offer in. Read inside the transaction, after the lock on the need.
+        const business = await tx.business.findUniqueOrThrow({
+          where: { id: businessId },
+          select: {
+            id: true,
+            categoryId: true,
+            serviceAreaType: true,
+            serviceRadiusKm: true,
+            location: { select: { lat: true, lng: true } },
+          },
+        });
+        const verdict = (
+          await resolveNeedAvailability(tx, toBusinessServiceArea(business), [needId])
+        ).get(needId);
+
+        if (verdict && !verdict.availability.isAvailable) {
+          throw new ForbiddenException({
+            errorCode: 'NEED_UNAVAILABLE',
+            reason: verdict.availability.reason,
+            message: verdict.availability.message,
+          });
         }
 
         const created = await tx.offer.create({

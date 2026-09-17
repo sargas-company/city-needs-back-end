@@ -34,6 +34,12 @@ export function SwaggerCreateOffer() {
     ...BUSINESS_COMMON,
     ApiOperation({ summary: 'Submit an offer for a need' }),
     ApiCreatedResponse({ description: 'Offer submitted', type: OfferResponseDto }),
+    ApiForbiddenResponse({
+      description:
+        'Only BUSINESS_OWNER can manage offers; the need is the caller’s own; or the need is ' +
+        'unavailable to this business — errorCode NEED_UNAVAILABLE with `reason` ' +
+        '(EXPIRED, OUT_OF_SERVICE_AREA, SERVICE_MISMATCH) and a ready-to-render `message`',
+    }),
     ApiNotFoundResponse({ description: 'Need not found' }),
     ApiConflictResponse({ description: 'Already have an active offer for this need' }),
   );

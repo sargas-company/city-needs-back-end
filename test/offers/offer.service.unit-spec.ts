@@ -54,7 +54,7 @@ describe('OfferService', () => {
   let prisma: {
     $transaction: jest.Mock;
     $queryRaw: jest.Mock;
-    business: { findUnique: jest.Mock; update: jest.Mock };
+    business: { findUnique: jest.Mock; findUniqueOrThrow: jest.Mock; update: jest.Mock };
     need: { findUnique: jest.Mock; update: jest.Mock; updateMany: jest.Mock };
     offer: {
       create: jest.Mock;
@@ -77,7 +77,7 @@ describe('OfferService', () => {
     prisma = {
       $transaction: jest.fn(),
       $queryRaw: jest.fn(),
-      business: { findUnique: jest.fn(), update: jest.fn() },
+      business: { findUnique: jest.fn(), findUniqueOrThrow: jest.fn(), update: jest.fn() },
       need: { findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
       offer: {
         create: jest.fn(),
@@ -115,6 +115,103 @@ describe('OfferService', () => {
     // The need belongs to somebody else: answering your own need is rejected outright,
     // so `USER_ID` here would make every case below fail for the wrong reason.
     const needLock = { id: NEED_ID, userId: OTHER_USER_ID, status: NeedStatus.OPEN };
+
+    /** What `resolveNeedAvailability` reads for the need; available unless a case says otherwise. */
+    const availabilityRow = (overrides: Record<string, unknown> = {}) => ({
+      id: NEED_ID,
+      status: NeedStatus.OPEN,
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      withinServiceArea: true,
+      offersService: true,
+      hasOffer: false,
+      wasNotified: false,
+      wasViewed: false,
+      ...overrides,
+    });
+
+    beforeEach(() => {
+      prisma.business.findUniqueOrThrow.mockResolvedValue({
+        id: BUSINESS_ID,
+        categoryId: 'cat-1',
+        serviceAreaType: 'RADIUS',
+        serviceRadiusKm: 20,
+        location: { lat: 51.5, lng: -0.12 },
+      });
+      // The first raw query locks the need (each case queues it); every later one is the
+      // availability read.
+      prisma.$queryRaw.mockResolvedValue([availabilityRow()]);
+    });
+
+    const expectUnavailable = async (reason: string) => {
+      const error = await service.createOffer(USER_ID, dto).then(
+        () => {
+          throw new Error('expected the offer to be refused');
+        },
+        (e: unknown) => e,
+      );
+
+      expect(error).toBeInstanceOf(ForbiddenException);
+      expect((error as ForbiddenException).getResponse()).toEqual(
+        expect.objectContaining({ errorCode: 'NEED_UNAVAILABLE', reason }),
+      );
+      expect(prisma.offer.create).not.toHaveBeenCalled();
+      expect(notificationsService.sendToUser).not.toHaveBeenCalled();
+    };
+
+    it('should refuse an offer on a need outside the service area', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.$queryRaw
+        .mockResolvedValueOnce([needLock])
+        .mockResolvedValueOnce([availabilityRow({ withinServiceArea: false })]);
+
+      await expectUnavailable('OUT_OF_SERVICE_AREA');
+    });
+
+    it('should refuse an offer on a need the business no longer offers a service for', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.$queryRaw
+        .mockResolvedValueOnce([needLock])
+        .mockResolvedValueOnce([availabilityRow({ offersService: false })]);
+
+      await expectUnavailable('SERVICE_MISMATCH');
+    });
+
+    it('should refuse an offer on a need past its expiry the cron has not swept yet', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.$queryRaw
+        .mockResolvedValueOnce([needLock])
+        .mockResolvedValueOnce([availabilityRow({ expiresAt: new Date(Date.now() - 1000) })]);
+
+      await expectUnavailable('EXPIRED');
+    });
+
+    it('should let a business that already offered on the need offer again', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.$queryRaw
+        .mockResolvedValueOnce([needLock])
+        .mockResolvedValueOnce([
+          availabilityRow({ withinServiceArea: false, offersService: false, hasOffer: true }),
+        ]);
+      prisma.offer.create.mockResolvedValue(makeOfferRow());
+
+      await expect(service.createOffer(USER_ID, dto)).resolves.toEqual(
+        expect.objectContaining({ id: OFFER_ID }),
+      );
+    });
+
+    it("should check availability against the offering business's own area and category", async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.$queryRaw.mockResolvedValueOnce([needLock]);
+      prisma.offer.create.mockResolvedValue(makeOfferRow());
+
+      await service.createOffer(USER_ID, dto);
+
+      expect(prisma.business.findUniqueOrThrow).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: BUSINESS_ID } }),
+      );
+      const [, ...values] = prisma.$queryRaw.mock.calls[1] as [string[], ...unknown[]];
+      expect(values).toEqual(expect.arrayContaining(['cat-1', BUSINESS_ID]));
+    });
 
     it('should create offer for an OPEN need', async () => {
       prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
