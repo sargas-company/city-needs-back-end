@@ -6,6 +6,7 @@ import {
   DevicePlatform,
   NeedNoMatchReason,
   NeedNotificationFailure,
+  NeedNotificationSource,
   NeedNotificationStatus,
   NeedStatus,
   NotificationType,
@@ -20,11 +21,20 @@ import { FirebaseService } from 'src/firebase/firebase.service';
 import { NEED_ACTIVE_STATUSES } from 'src/modules/needs/need-status.constants';
 import { PrismaService } from 'src/prisma/prisma.service';
 
+import { buildNeedBusinessMatchSql } from './need-business-match.sql';
+import {
+  NEED_REFRESH_MATCH_COUNTERS_JOB,
+  NEED_REMATCH_ACTIVE_NEEDS_JOB,
+  NEED_REMATCH_BUSINESS_JOB,
+  NEED_SERVICE_MATCH_PUSH_JOB,
+  NeedRefreshMatchCountersJobPayload,
+  NeedRematchBusinessJobPayload,
+  NeedServiceMatchPushJobPayload,
+} from './need-matching.jobs';
+import { NeedMatchingService } from './need-matching.service';
 import { NOTIFICATION_TEMPLATES } from './notification.templates';
 import { NotificationsService } from './notifications.service';
 import { MailService } from '../mail/mail.service';
-
-import type { GeoPointSql } from 'src/common/sql/geo-distance.sql';
 
 const FCM_MAX_TOKENS = 500;
 
@@ -140,6 +150,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
     // Only for `emitCreated`: rows this processor writes itself have to reach the user's
     // open sockets exactly like the ones `sendToUser` writes.
     private readonly notificationsService: NotificationsService,
+    private readonly needMatching: NeedMatchingService,
 
     @InjectQueue('notifications')
     private readonly notificationQueue: Queue,
@@ -156,6 +167,9 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
       | NeedCreatedDispatchJobPayload
       | NeedCreatedBatchJobPayload
       | ServiceAreaExpandedDispatchJobPayload
+      | NeedRematchBusinessJobPayload
+      | NeedServiceMatchPushJobPayload
+      | NeedRefreshMatchCountersJobPayload
     >,
   ): Promise<void> {
     switch (job.name) {
@@ -178,6 +192,18 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
         await this.processServiceAreaExpandedDispatch(
           job as Job<ServiceAreaExpandedDispatchJobPayload>,
         );
+        return;
+      case NEED_REMATCH_BUSINESS_JOB:
+        await this.processBusinessRematch(job as Job<NeedRematchBusinessJobPayload>);
+        return;
+      case NEED_REMATCH_ACTIVE_NEEDS_JOB:
+        await this.needMatching.rematchActiveNeeds();
+        return;
+      case NEED_SERVICE_MATCH_PUSH_JOB:
+        await this.processServiceMatchPush(job as Job<NeedServiceMatchPushJobPayload>);
+        return;
+      case NEED_REFRESH_MATCH_COUNTERS_JOB:
+        await this.processMatchCountersRefresh(job as Job<NeedRefreshMatchCountersJobPayload>);
         return;
       default:
         break;
@@ -371,7 +397,9 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
     const { needId, lat, lng, categoryId, authorUserId } = job.data;
 
     // One row per business: `Business.ownerUserId` and `Location.businessId` are both unique,
-    // so the join cannot fan a business out into several rows.
+    // so the join cannot fan a business out into several rows. A business matching both by
+    // category and by a related term is still one row -- the match is a WHERE predicate, see
+    // `buildNeedBusinessMatchSql`.
     //
     // `maxRadiusKm` is the widest radius among the businesses this pass reached -- the same
     // value on every row, hence the window function rather than a second query. REMOTE
@@ -390,13 +418,25 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
       ? Prisma.sql`AND b."ownerUserId" <> ${authorUserId}`
       : Prisma.empty;
 
+    // Read here rather than carried in the payload: jobs already sitting in Redis have no
+    // description, and an admin re-dispatch re-queues the original payload. Not caught — nothing
+    // has been written yet, so a failed read is a clean BullMQ retry, while matching on the
+    // category alone would silently under-notify.
+    const need = await this.prisma.need.findUnique({
+      where: { id: needId },
+      select: { description: true },
+    });
+    const [related] = await this.needMatching.resolveRelatedTerms([need?.description ?? ''], {
+      strict: false,
+    });
+
     const rows = await this.prisma.$queryRaw<NearbyBusinessRow[]>`
       SELECT b.id AS "businessId", b."ownerUserId",
              MAX(b."serviceRadiusKm") FILTER (WHERE b."serviceAreaType" <> 'REMOTE') OVER ()
                AS "maxRadiusKm"
       FROM businesses b
       JOIN locations l ON l."businessId" = b.id
-      WHERE b."categoryId" = ${categoryId}
+      WHERE ${buildNeedBusinessMatchSql(Prisma.sql`${categoryId}`, related)}
         AND b.status = 'ACTIVE'
         ${excludeAuthorCondition}
         AND ${withinServiceAreaSql(
@@ -447,6 +487,17 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
       businessId: r.businessId,
     }));
 
+    // What the marketplace feed reads to show this need to a business outside its category. Same
+    // failure policy as the delivery rows below: logged, never allowed to stop the pushes.
+    try {
+      await this.needMatching.recordMatches(
+        this.prisma,
+        recipients.map((recipient) => ({ needId, businessId: recipient.businessId })),
+      );
+    } catch (error: unknown) {
+      this.logger.error(`Failed to record business matches for need ${needId}: ${String(error)}`);
+    }
+
     // Every matched business gets its row before any batch job can run, so the batch only ever
     // moves an existing row forward. `skipDuplicates` keeps a BullMQ retry from re-seeding rows
     // whose outcome is already recorded, and a failure here must not abort the dispatch: reaching
@@ -454,7 +505,11 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
     if (recipients.length > 0) {
       try {
         await this.prisma.needNotificationDelivery.createMany({
-          data: recipients.map((recipient) => ({ needId, businessId: recipient.businessId })),
+          data: recipients.map((recipient) => ({
+            needId,
+            businessId: recipient.businessId,
+            source: NeedNotificationSource.NEED_CREATED,
+          })),
           skipDuplicates: true,
         });
       } catch (error: unknown) {
@@ -507,6 +562,64 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
     this.logger.log(
       `Need ${needId}: dispatched ${batches.length} batch(es) for ${recipients.length} business owner(s)`,
     );
+  }
+
+  /**
+   * Rematches one business and pushes about the needs the rematch reserved for it.
+   *
+   * The matching and the reservation happen in `NeedMatchingService`, inside its locked
+   * transaction; only the sending happens here, after that transaction has committed — a push
+   * cannot be rolled back, so it must never go out for a reservation that might be.
+   */
+  private async processBusinessRematch(job: Job<NeedRematchBusinessJobPayload>): Promise<void> {
+    const { businessId, notifyNewMatches = false } = job.data;
+
+    const result = await this.needMatching.rematchBusiness(businessId, { notifyNewMatches });
+
+    if (!result) {
+      return;
+    }
+
+    await this.notifyOwnerAboutNeeds(result.needIdsToNotify, {
+      ownerUserId: result.ownerUserId,
+      businessId: result.businessId,
+    });
+  }
+
+  /**
+   * Pushes about the needs a request-time rematch reserved (`NotificationsService
+   * .rematchBusinessNow`). The reservation is committed, so this only sends.
+   */
+  private async processServiceMatchPush(job: Job<NeedServiceMatchPushJobPayload>): Promise<void> {
+    const { businessId, ownerUserId, needIds } = job.data;
+
+    await this.notifyOwnerAboutNeeds(needIds, { ownerUserId, businessId });
+  }
+
+  /**
+   * Retries a counter refresh that failed right after a request-time rematch. Throws when it
+   * fails again, so BullMQ retries it.
+   */
+  private async processMatchCountersRefresh(
+    job: Job<NeedRefreshMatchCountersJobPayload>,
+  ): Promise<void> {
+    const { needIds } = job.data;
+
+    const refreshed = await this.needMatching.refreshMatchCounters(needIds, { strict: true });
+
+    if (!refreshed) {
+      throw new Error(`Match counter refresh failed for ${needIds.length} need(s)`);
+    }
+  }
+
+  /** One push per reserved need, in the order given — newest first. */
+  private async notifyOwnerAboutNeeds(
+    needIds: string[],
+    recipient: NeedNotificationRecipient,
+  ): Promise<void> {
+    for (const needId of needIds) {
+      await this.notifyOwnerAboutNeed(needId, recipient);
+    }
   }
 
   /**
@@ -665,6 +778,9 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
    *
    * Scope is the ring between the two: a business hears about what its widening brought into
    * reach, never about the needs that were sitting in its area all along.
+   *
+   * Reaches needs of any category the business offers, its own or one of its related services,
+   * matched exactly like the need-created dispatch matches them (`NeedMatchingService`).
    */
   private async processServiceAreaExpandedDispatch(
     job: Job<ServiceAreaExpandedDispatchJobPayload>,
@@ -722,13 +838,23 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
     // The delivery check stays underneath as the duplicate guard it actually is: retries, two
     // expansions racing, or the need-created fan-out reaching the same pair first.
     //
-    // Ordered newest first so that the push cap below spends itself on the needs most likely
-    // to still be worth answering.
-    const needs = await this.prisma.$queryRaw<{ id: string }[]>`
-      SELECT n.id
+    // Every category, because a need from another category can match through a related service;
+    // whether it does is decided below, per need. The business's own category comes first so the
+    // ceiling can never push out a need it would have matched before related services existed.
+    //
+    // The author exclusion is the self-deal rule the need-created dispatch applies.
+    type CandidateNeedRow = {
+      id: string;
+      categoryId: string;
+      description: string;
+      createdAt: Date;
+    };
+
+    const candidates = await this.prisma.$queryRaw<CandidateNeedRow[]>`
+      SELECT n.id, n."categoryId", n.description, n."createdAt"
         FROM needs n
-       WHERE n."categoryId" = ${business.categoryId}
-         AND n.status::text IN (${Prisma.join(NEED_ACTIVE_STATUSES)})
+       WHERE n.status::text IN (${Prisma.join(NEED_ACTIVE_STATUSES)})
+         AND n."userId" <> ${business.ownerUserId}
          AND n."expiresAt" > now()
          AND ${withinServiceAreaSql(businessPoint, needPoint, {
            type: Prisma.sql`${business.serviceAreaType}`,
@@ -766,9 +892,38 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
             WHERE d."needId" = n.id
               AND d."businessId" = ${business.id}
          )
-       ORDER BY n."createdAt" DESC
+       ORDER BY (n."categoryId" = ${business.categoryId}) DESC, n."createdAt" DESC
        LIMIT ${SERVICE_AREA_MAX_NEEDS}
     `;
+
+    if (candidates.length === SERVICE_AREA_MAX_NEEDS) {
+      this.logger.warn(
+        `Business ${businessId}: service area backfill hit the ${SERVICE_AREA_MAX_NEEDS}-need ceiling — ` +
+          `needs beyond it keep their existing match counters`,
+      );
+    }
+
+    // Strict: a dictionary that cannot be read fails the job here, before anything is written,
+    // instead of quietly narrowing the backfill to the business's own category.
+    const related = await this.needMatching.resolveRelatedTerms(
+      candidates.map((need) => need.description),
+      { strict: true },
+    );
+    const offered = await this.needMatching.findNeedsOfferedBy(
+      this.prisma,
+      business,
+      candidates.map((need, i) => ({
+        id: need.id,
+        categoryId: need.categoryId,
+        related: related[i],
+      })),
+    );
+
+    // Newest first, so that the push cap below spends itself on the needs most likely to still
+    // be worth answering.
+    const needs = candidates
+      .filter((need) => offered.has(need.id))
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 
     if (needs.length === 0) {
       this.logger.log(
@@ -777,19 +932,24 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
       return;
     }
 
-    if (needs.length === SERVICE_AREA_MAX_NEEDS) {
-      this.logger.warn(
-        `Business ${businessId}: service area backfill hit the ${SERVICE_AREA_MAX_NEEDS}-need ceiling — ` +
-          `needs beyond it keep their existing match counters`,
+    const needIds = needs.map((need) => need.id);
+
+    // Every need this business now reaches, not just the ones a push fits in — both the match
+    // rows and the counters. The rows are what keeps a need past the cap in the business's feed
+    // when it comes from another category; the counters say how many businesses a need found,
+    // and the business is one of them whether or not its owner was pushed about it.
+    try {
+      await this.needMatching.recordMatches(
+        this.prisma,
+        needIds.map((needId) => ({ needId, businessId: business.id })),
+      );
+    } catch (error: unknown) {
+      this.logger.error(
+        `Failed to record business matches for business ${businessId}: ${String(error)}`,
       );
     }
 
-    const needIds = needs.map((need) => need.id);
-
-    // Every need this business now reaches, not just the ones a push fits in: the counters say
-    // how many businesses a need found, and the business is one of them whether or not its
-    // owner was pushed about it.
-    await this.refreshMatchCounters(needIds);
+    await this.needMatching.refreshMatchCounters(needIds, { strict: true });
 
     if (needs.length > SERVICE_AREA_PUSH_CAP) {
       this.logger.warn(
@@ -806,7 +966,11 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
       // partial run, into a rejected insert instead of a second push.
       try {
         await this.prisma.needNotificationDelivery.create({
-          data: { needId, businessId: business.id },
+          data: {
+            needId,
+            businessId: business.id,
+            source: NeedNotificationSource.SERVICE_AREA_EXPANDED,
+          },
         });
       } catch (error: unknown) {
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
@@ -830,73 +994,6 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
       `Service area backfill completed for business ${businessId}: ${notified} notification(s) sent, ` +
         `${needIds.length} need(s) rematched`,
     );
-  }
-
-  /**
-   * Recomputes the match counters of the given needs from the businesses table.
-   *
-   * Recomputed, never incremented: a need past the push cap gets no delivery row, so an
-   * increment would count the same business again the next time its owner widens the area.
-   * Counting from scratch is idempotent, and it counts the same way `processNeedCreatedDispatch`
-   * does at creation, so the two paths cannot end up disagreeing about one need.
-   *
-   * `noMatchReason` is cleared only where a business was actually found, and `status` only ever
-   * moves `OPEN` -> `MATCHED`: a need someone has already responded to or that has been taken
-   * must not be walked backwards by a counter refresh.
-   */
-  private async refreshMatchCounters(needIds: string[]): Promise<void> {
-    if (needIds.length === 0) {
-      return;
-    }
-
-    const businessPoint: GeoPointSql = { lat: Prisma.raw('l.lat'), lng: Prisma.raw('l.lng') };
-    const needPoint: GeoPointSql = { lat: Prisma.raw('n2.lat'), lng: Prisma.raw('n2.lng') };
-
-    try {
-      await this.prisma.$executeRaw`
-        UPDATE needs n
-           SET "matchedBusinessCount" = m.match_count,
-               "matchRadiusKm"        = m.max_radius,
-               "matchedAt"            = now(),
-               "noMatchReason"        = CASE
-                                          WHEN m.match_count > 0 THEN NULL
-                                          ELSE n."noMatchReason"
-                                        END,
-               status                 = CASE
-                                          WHEN n.status = 'OPEN' AND m.match_count > 0
-                                            THEN 'MATCHED'::"NeedStatus"
-                                          ELSE n.status
-                                        END
-          FROM (
-            SELECT n2.id,
-                   COUNT(b.id)::int AS match_count,
-                   -- REMOTE businesses are left out of the width for the same reason as in the
-                   -- need-created dispatch: their stored radius plays no part in matching.
-                   MAX(b."serviceRadiusKm") FILTER (WHERE b."serviceAreaType" <> 'REMOTE')
-                     AS max_radius
-              FROM needs n2
-              LEFT JOIN (
-                     businesses b
-                     JOIN locations l ON l."businessId" = b.id
-                   )
-                ON b."categoryId" = n2."categoryId"
-               AND b.status = 'ACTIVE'
-               AND ${withinServiceAreaSql(businessPoint, needPoint, {
-                 type: Prisma.raw('b."serviceAreaType"'),
-                 radiusKm: Prisma.raw('b."serviceRadiusKm"'),
-               })}
-             WHERE n2.id IN (${Prisma.join(needIds)})
-             GROUP BY n2.id
-          ) m
-         WHERE n.id = m.id
-      `;
-    } catch (error: unknown) {
-      // Telemetry is the lesser duty, exactly as in the need-created dispatch: the pushes below
-      // are what the business is waiting for, and a BullMQ retry recomputes the same numbers.
-      this.logger.error(
-        `Failed to refresh match counters for ${needIds.length} need(s): ${String(error)}`,
-      );
-    }
   }
 
   /**

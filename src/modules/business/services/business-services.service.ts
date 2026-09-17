@@ -3,6 +3,7 @@ import { BusinessServiceStatus, Prisma, User } from '@prisma/client';
 import { bookingConfig } from 'src/common/config/booking.config';
 
 import { PrismaService } from '../../../prisma/prisma.service';
+import { NotificationsService } from '../../notifications/notifications.service';
 import { BusinessService } from '../business.service';
 
 @Injectable()
@@ -10,6 +11,10 @@ export class BusinessServicesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly businessService: BusinessService,
+    // Services are what related-service terms match a business on: any change to their names or
+    // status re-evaluates which needs the business matches. Inside the request, so the owner's
+    // marketplace feed already reflects the change when they refetch it.
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   async createService(
@@ -54,7 +59,7 @@ export class BusinessServicesService {
       finalPosition = last ? last.position + 1 : 0;
     }
 
-    return this.prisma.businessService.create({
+    const created = await this.prisma.businessService.create({
       data: {
         businessId: business.id,
         name: name.trim(),
@@ -63,6 +68,10 @@ export class BusinessServicesService {
         position: finalPosition,
       },
     });
+
+    await this.notificationsService.rematchBusinessNow(business.id, { notifyNewMatches: true });
+
+    return created;
   }
 
   async updateService(
@@ -134,16 +143,23 @@ export class BusinessServicesService {
       updateData.status = data.status;
     }
 
-    return this.prisma.businessService.update({
+    const updated = await this.prisma.businessService.update({
       where: { id: service.id },
       data: updateData,
     });
+
+    // Price, duration and position play no part in matching.
+    if (updateData.name !== undefined || updateData.status !== undefined) {
+      await this.notificationsService.rematchBusinessNow(business.id, { notifyNewMatches: true });
+    }
+
+    return updated;
   }
 
   async deleteService(user: User, serviceId: string) {
     const business = await this.businessService.getBusinessOrThrow(user);
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const service = await tx.businessService.findFirst({
         where: { id: serviceId, businessId: business.id },
       });
@@ -175,6 +191,12 @@ export class BusinessServicesService {
         action: 'deleted',
       };
     });
+
+    // Disabled or deleted, the service no longer matches anything.
+    // Nothing new can match after a service goes away, so there is nothing to push about.
+    await this.notificationsService.rematchBusinessNow(business.id, { notifyNewMatches: false });
+
+    return result;
   }
 
   async listServices(

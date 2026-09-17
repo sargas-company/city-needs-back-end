@@ -219,6 +219,16 @@ describe('AdminService.getBusinessActivity', () => {
     expect(sqlOf(queryRaw)).toContain('make_interval');
   });
 
+  it("should not count a need towards its own author's business", async () => {
+    await service.getBusinessActivity({});
+
+    const sql = sqlOf(queryRaw).replace(/\s+/g, ' ');
+    // One guard over the whole needsReceived count, ahead of all three ways a need can count.
+    expect(sql).toContain(
+      'FROM needs n WHERE n."userId" <> p."ownerUserId" AND ( EXISTS ( SELECT 1 FROM need_business_exposures e',
+    );
+  });
+
   it('should aggregate over the selected page only', async () => {
     await service.getBusinessActivity({});
 

@@ -1,6 +1,6 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
-import { NeedStatus, OfferStatus } from '@prisma/client';
+import { NeedStatus, OfferStatus, Prisma } from '@prisma/client';
 import { Job } from 'bullmq';
 import { PrismaService } from 'src/prisma/prisma.service';
 
@@ -36,6 +36,14 @@ export class NeedExpirationProcessor extends WorkerHost {
       this.logger.error('Failed to auto-complete stale in-progress needs', error);
     }
 
+    // After the expiry above, so the needs it just closed are swept on the same tick.
+    try {
+      await this.deleteMatchesOfInactiveNeeds();
+    } catch (error) {
+      failures.push(error);
+      this.logger.error('Failed to delete business matches of inactive needs', error);
+    }
+
     if (failures.length > 0) throw failures[0];
   }
 
@@ -65,6 +73,30 @@ export class NeedExpirationProcessor extends WorkerHost {
     ]);
 
     this.logger.log(`Expired ${expiredNeeds.length} needs and their active offers`);
+  }
+
+  /**
+   * Business matches only exist for the marketplace feed, and the feed shows active, unexpired
+   * needs only. Once a need is neither its rows are dead weight, and deleting them is what keeps
+   * the table at about one day of needs instead of growing with the whole history.
+   *
+   * `expiresAt` is checked alongside the status because this very cron is what moves an overdue
+   * need to EXPIRED; a tick that failed to do so must not leave its rows behind.
+   */
+  private async deleteMatchesOfInactiveNeeds(): Promise<void> {
+    const deleted = await this.prisma.$executeRaw`
+      DELETE FROM need_business_matches m
+       USING needs n
+       WHERE n.id = m."needId"
+         AND (
+           n.status::text NOT IN (${Prisma.join(NEED_ACTIVE_STATUSES)})
+           OR n."expiresAt" <= NOW()
+         )
+    `;
+
+    if (deleted > 0) {
+      this.logger.log(`Deleted ${deleted} business match(es) of inactive needs`);
+    }
   }
 
   /**

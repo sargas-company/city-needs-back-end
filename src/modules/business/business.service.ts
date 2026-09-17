@@ -629,6 +629,13 @@ export class BusinessService {
       });
     }
 
+    // The business name is one of the fields related-service terms match on. Same after-commit
+    // rule as the backfill above; rematched inside the request, so the owner's marketplace feed
+    // already reflects the new name when they refetch it.
+    if (name !== undefined && name !== business.name) {
+      await this.notificationsService.rematchBusinessNow(business.id, { notifyNewMatches: true });
+    }
+
     return {
       id: updated.id,
       name: updated.name,

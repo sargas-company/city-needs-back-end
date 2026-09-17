@@ -6,10 +6,13 @@ import { FirebaseModule } from 'src/firebase/firebase.module';
 import { QueueModule } from 'src/modules/queue/queue.module';
 import { PrismaModule } from 'src/prisma/prisma.module';
 
+import { NeedMatchingService } from './need-matching.service';
 import { NotificationsController } from './notifications.controller';
 import { NotificationsProcessor } from './notifications.processor';
 import { NotificationsService } from './notifications.service';
 import { MailModule } from '../mail/mail.module';
+import { SearchTermsModule } from '../search-terms/search-terms.module';
+import { ServiceRelationsModule } from '../service-relations/service-relations.module';
 
 @Module({
   imports: [
@@ -18,13 +21,15 @@ import { MailModule } from '../mail/mail.module';
     FirebaseModule,
     QueueModule,
     MailModule,
+    SearchTermsModule,
+    ServiceRelationsModule,
     BullBoardModule.forFeature({
       name: 'notifications',
       adapter: BullMQAdapter,
     }),
   ],
   controllers: [NotificationsController],
-  providers: [NotificationsService, NotificationsProcessor],
+  providers: [NotificationsService, NotificationsProcessor, NeedMatchingService],
   exports: [NotificationsService],
 })
 export class NotificationsModule {}

@@ -16,6 +16,7 @@ const EARLIER = new Date('2026-09-11T11:00:00.000Z');
 
 const business = {
   id: 'business-1',
+  categoryId: 'category-1',
   serviceAreaType: ServiceAreaType.RADIUS,
   serviceRadiusKm: 20,
   lat: 51.5074,
@@ -27,6 +28,7 @@ const makeRow = (overrides: Record<string, unknown> = {}) => ({
   status: NeedStatus.OPEN,
   expiresAt: LATER,
   withinServiceArea: true,
+  offersService: true,
   hasOffer: false,
   wasNotified: false,
   wasViewed: false,
@@ -67,6 +69,53 @@ describe('resolveNeedAvailability', () => {
 
     expect(availability.isAvailable).toBe(false);
     expect(availability.reason).toBe(NeedUnavailableReason.OUT_OF_SERVICE_AREA);
+  });
+
+  // ── Service match ─────────────────────────────────────────────────────────
+
+  it('marks a need the business no longer offers a service for unavailable', async () => {
+    const { availability } = await resolveOne({ offersService: false });
+
+    expect(availability).toEqual({
+      isAvailable: false,
+      reason: NeedUnavailableReason.SERVICE_MISMATCH,
+      message: NEED_UNAVAILABLE_MESSAGES[NeedUnavailableReason.SERVICE_MISMATCH],
+    });
+    expect(availability.message).toMatch(/services/i);
+  });
+
+  it('keeps a need available without a service match when the business already offered on it', async () => {
+    const { availability } = await resolveOne({ offersService: false, hasOffer: true });
+
+    expect(availability.isAvailable).toBe(true);
+  });
+
+  it('reports the service area before the service match when both apply', async () => {
+    const { availability } = await resolveOne({ withinServiceArea: false, offersService: false });
+
+    expect(availability.reason).toBe(NeedUnavailableReason.OUT_OF_SERVICE_AREA);
+  });
+
+  it('reports expiry and closure before the service match', async () => {
+    expect(
+      (await resolveOne({ offersService: false, expiresAt: EARLIER })).availability.reason,
+    ).toBe(NeedUnavailableReason.EXPIRED);
+    expect(
+      (await resolveOne({ offersService: false, status: NeedStatus.COMPLETED })).availability
+        .reason,
+    ).toBe(NeedUnavailableReason.CLOSED);
+  });
+
+  it("matches a service by the business's category or by a match row, like the feed", async () => {
+    const { prisma, queryRaw } = makePrisma([makeRow()]);
+
+    await resolveNeedAvailability(prisma, business, [NEED_ID], NOW);
+
+    const [fragments, ...values] = queryRaw.mock.calls[0] as [string[], ...unknown[]];
+    const text = fragments.join('?').replace(/\s+/g, ' ');
+    expect(text).toContain('n."categoryId" = ? OR EXISTS');
+    expect(text).toContain('FROM need_business_matches m');
+    expect(values).toEqual(expect.arrayContaining(['category-1', 'business-1']));
   });
 
   // ── Expiry beats everything ───────────────────────────────────────────────
@@ -193,12 +242,14 @@ describe('toBusinessServiceArea', () => {
     expect(
       toBusinessServiceArea({
         id: 'business-1',
+        categoryId: 'category-1',
         serviceAreaType: ServiceAreaType.RADIUS,
         serviceRadiusKm: 50,
         location: { lat: 1, lng: 2 },
       }),
     ).toEqual({
       id: 'business-1',
+      categoryId: 'category-1',
       serviceAreaType: ServiceAreaType.RADIUS,
       serviceRadiusKm: 50,
       lat: 1,
@@ -210,6 +261,7 @@ describe('toBusinessServiceArea', () => {
     expect(
       toBusinessServiceArea({
         id: 'business-1',
+        categoryId: null,
         serviceAreaType: ServiceAreaType.REMOTE,
         serviceRadiusKm: 20,
         location: null,

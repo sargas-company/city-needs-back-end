@@ -89,15 +89,19 @@ const makeService = (
 ) => {
   const { prisma, update, snapshot } = makePrisma(business, location, history);
   const backfill = jest.fn().mockResolvedValue(undefined);
+  const rematch = jest.fn().mockResolvedValue(undefined);
   const service = new BusinessService(
     prisma as unknown as PrismaService,
     {} as BusinessHoursService,
     {} as StorageService,
     {} as VideoProcessingService,
-    { sendServiceAreaExpandedNotification: backfill } as unknown as NotificationsService,
+    {
+      sendServiceAreaExpandedNotification: backfill,
+      rematchBusinessNow: rematch,
+    } as unknown as NotificationsService,
   );
 
-  return { service, update, snapshot, backfill };
+  return { service, update, snapshot, backfill, rematch };
 };
 
 describe('BusinessService.updateProfile — service area', () => {
@@ -323,5 +327,25 @@ describe('BusinessService.updateProfile — the moment of the change', () => {
     const [{ data }] = snapshot.mock.calls[0] as [{ data: { validFrom: unknown } }];
 
     expect(data.validFrom).toBeInstanceOf(Date);
+  });
+});
+
+describe('BusinessService.updateProfile — need rematch', () => {
+  it('rematches when the name changes, since related services match on it', async () => {
+    const { service, rematch } = makeService(makeBusiness({ name: 'Old name' }));
+
+    await service.updateProfile(user, { name: 'New name' });
+
+    // A new name can bring new related-service matches, and those are worth a push.
+    expect(rematch).toHaveBeenCalledWith('business-1', { notifyNewMatches: true });
+  });
+
+  it('rematches nothing for a save that keeps the name or leaves it out', async () => {
+    const { service, rematch } = makeService(makeBusiness({ name: 'Same name' }));
+
+    await service.updateProfile(user, { name: 'Same name' });
+    await service.updateProfile(user, { phone: '+15550000000' });
+
+    expect(rematch).not.toHaveBeenCalled();
   });
 });

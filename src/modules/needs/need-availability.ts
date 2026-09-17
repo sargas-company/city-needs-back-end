@@ -20,6 +20,11 @@ export enum NeedUnavailableReason {
   EXPIRED = 'EXPIRED',
   /** Outside the business's service area — almost always because it shrank its radius. */
   OUT_OF_SERVICE_AREA = 'OUT_OF_SERVICE_AREA',
+  /**
+   * Not in the business's category, and no longer matched to it through a related service —
+   * almost always because the business removed or renamed the service it matched on.
+   */
+  SERVICE_MISMATCH = 'SERVICE_MISMATCH',
   /** Taken, finished or called off: alive, but not taking offers. */
   CLOSED = 'CLOSED',
   /** The row is gone entirely. */
@@ -41,6 +46,8 @@ export const NEED_OUT_OF_REACH_MESSAGE =
 export const NEED_UNAVAILABLE_MESSAGES: Record<NeedUnavailableReason, string> = {
   [NeedUnavailableReason.EXPIRED]: NEED_OUT_OF_REACH_MESSAGE,
   [NeedUnavailableReason.OUT_OF_SERVICE_AREA]: NEED_OUT_OF_REACH_MESSAGE,
+  [NeedUnavailableReason.SERVICE_MISMATCH]:
+    'This need no longer matches the services your business offers.',
   [NeedUnavailableReason.CLOSED]: 'This need is closed and is no longer taking offers.',
   [NeedUnavailableReason.GONE]: 'This need is no longer available.',
 };
@@ -67,6 +74,8 @@ export function needUnavailable(reason: NeedUnavailableReason): NeedAvailability
  */
 export interface BusinessServiceArea {
   id: string;
+  /** Needs of this category are always the business's to answer; others need a match row. */
+  categoryId: string | null;
   serviceAreaType: ServiceAreaType;
   serviceRadiusKm: number;
   lat: number | null;
@@ -84,6 +93,11 @@ export interface NeedAvailabilityForBusiness {
   hasClaim: boolean;
 }
 
+/** Anything that can run the raw query below: the client itself or a transaction. */
+type RawQueryClient =
+  | Pick<PrismaService, '$queryRaw'>
+  | Pick<Prisma.TransactionClient, '$queryRaw'>;
+
 /** The need row inside the query below, as a geo point. */
 const NEED_POINT: GeoPointSql = { lat: Prisma.raw('n.lat'), lng: Prisma.raw('n.lng') };
 
@@ -92,6 +106,7 @@ interface NeedAvailabilityRow {
   status: NeedStatus;
   expiresAt: Date | null;
   withinServiceArea: boolean;
+  offersService: boolean;
   hasOffer: boolean;
   wasNotified: boolean;
   wasViewed: boolean;
@@ -99,12 +114,14 @@ interface NeedAvailabilityRow {
 
 export function toBusinessServiceArea(business: {
   id: string;
+  categoryId: string | null;
   serviceAreaType: ServiceAreaType;
   serviceRadiusKm: number;
   location: { lat: number; lng: number } | null;
 }): BusinessServiceArea {
   return {
     id: business.id,
+    categoryId: business.categoryId,
     serviceAreaType: business.serviceAreaType,
     serviceRadiusKm: business.serviceRadiusKm,
     lat: business.location?.lat ?? null,
@@ -114,6 +131,9 @@ export function toBusinessServiceArea(business: {
 
 /**
  * Re-checks, right now, whether each need is still something this business can act on.
+ *
+ * The single gate for acting on a need: the notification list and the need screen show its
+ * verdict, and `createOffer` refuses an offer it would call unavailable.
  *
  * The point of doing this on read rather than on write: a business that changes its radius
  * touches one row, not the notification history of every need it was ever told about. Nothing
@@ -126,7 +146,7 @@ export function toBusinessServiceArea(business: {
  * Needs that no longer exist are simply absent from the map; callers decide what that means.
  */
 export async function resolveNeedAvailability(
-  prisma: PrismaService,
+  prisma: RawQueryClient,
   business: BusinessServiceArea,
   needIds: string[],
   now: Date = new Date(),
@@ -170,6 +190,17 @@ export async function resolveNeedAvailability(
       n.status::text AS status,
       n."expiresAt",
       COALESCE(${withinServiceAreaExpr}, FALSE) AS "withinServiceArea",
+      -- The same two ways the marketplace feed lets a need in: its category, or a match row
+      -- written by need matching (a related service). COALESCE covers a business with no
+      -- category, whose comparison is NULL.
+      COALESCE(
+        n."categoryId" = ${business.categoryId}
+        OR EXISTS (
+          SELECT 1 FROM need_business_matches m
+           WHERE m."needId" = n.id AND m."businessId" = ${business.id}
+        ),
+        FALSE
+      ) AS "offersService",
       EXISTS (
         SELECT 1 FROM offers o
          WHERE o."needId" = n.id AND o."businessId" = ${business.id}
@@ -201,9 +232,10 @@ export async function resolveNeedAvailability(
  * past `expiresAt` while still sitting in `OPEN`, and the business should be told it ran out of
  * time rather than handed a stale "open" row.
  *
- * An existing offer overrides the service area, never the clock: a business that already bid
- * keeps seeing the need it bid on even after shrinking its radius, because its offer is still
- * live and the customer may still pick it.
+ * An existing offer overrides the service area and the service match, never the clock: a
+ * business that already bid keeps seeing the need it bid on even after shrinking its radius or
+ * dropping the service it matched on, because its offer is still live and the customer may
+ * still pick it.
  */
 function classify(row: NeedAvailabilityRow, now: Date): NeedAvailability {
   if (row.status === NeedStatus.EXPIRED || (row.expiresAt !== null && row.expiresAt <= now)) {
@@ -216,6 +248,10 @@ function classify(row: NeedAvailabilityRow, now: Date): NeedAvailability {
 
   if (!row.withinServiceArea && !row.hasOffer) {
     return needUnavailable(NeedUnavailableReason.OUT_OF_SERVICE_AREA);
+  }
+
+  if (!row.offersService && !row.hasOffer) {
+    return needUnavailable(NeedUnavailableReason.SERVICE_MISMATCH);
   }
 
   return NEED_AVAILABLE;

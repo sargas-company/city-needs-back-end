@@ -7,6 +7,7 @@ import { OnboardingController } from './onboarding.controller';
 import { OnboardingService } from './onboarding.service';
 import { AuthModule } from '../auth/auth.module';
 import { LaunchProgramModule } from '../launch-program/launch-program.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 import { UploadSessionsModule } from '../upload-sessions/upload-sessions.module';
 
 @Module({
@@ -16,6 +17,7 @@ import { UploadSessionsModule } from '../upload-sessions/upload-sessions.module'
     UploadSessionsModule,
     BusinessHoursModule,
     LaunchProgramModule,
+    NotificationsModule,
   ],
   controllers: [OnboardingController],
   providers: [OnboardingService, PrismaService],

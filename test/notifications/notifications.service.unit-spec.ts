@@ -3,6 +3,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Test, TestingModule } from '@nestjs/testing';
 import { NeedNotificationStatus } from '@prisma/client';
 
+import { NeedMatchingService } from '../../src/modules/notifications/need-matching.service';
 import { NotificationsService } from '../../src/modules/notifications/notifications.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
 
@@ -25,6 +26,7 @@ describe('NotificationsService delivery confirmations', () => {
         { provide: PrismaService, useValue: prisma },
         { provide: getQueueToken('notifications'), useValue: { add: jest.fn() } },
         { provide: EventEmitter2, useValue: { emit: jest.fn() } },
+        { provide: NeedMatchingService, useValue: {} },
       ],
     }).compile();
 
@@ -118,6 +120,7 @@ describe('NotificationsService.sendServiceAreaExpandedNotification', () => {
         { provide: PrismaService, useValue: {} },
         { provide: getQueueToken('notifications'), useValue: queue },
         { provide: EventEmitter2, useValue: { emit: jest.fn() } },
+        { provide: NeedMatchingService, useValue: {} },
       ],
     }).compile();
 

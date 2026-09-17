@@ -84,6 +84,7 @@ const makeAvailabilityRow = (overrides = {}) => ({
   status: NeedStatus.OPEN,
   expiresAt: AVAILABLE_UNTIL,
   withinServiceArea: true,
+  offersService: true,
   hasOffer: false,
   wasNotified: false,
   wasViewed: false,
@@ -119,7 +120,7 @@ describe('NeedService', () => {
     offer: { updateMany: jest.Mock; findFirst: jest.Mock; count: jest.Mock };
     location: { findUnique: jest.Mock };
     business: { findUnique: jest.Mock };
-    category: { findUniqueOrThrow: jest.Mock };
+    category: { findUniqueOrThrow: jest.Mock; findMany: jest.Mock };
     needView: { upsert: jest.Mock };
   };
   let notificationsService: { sendNeedCreatedNotification: jest.Mock };
@@ -144,7 +145,7 @@ describe('NeedService', () => {
       offer: { updateMany: jest.fn(), findFirst: jest.fn(), count: jest.fn() },
       location: { findUnique: jest.fn() },
       business: { findUnique: jest.fn() },
-      category: { findUniqueOrThrow: jest.fn() },
+      category: { findUniqueOrThrow: jest.fn(), findMany: jest.fn() },
       needView: { upsert: jest.fn() },
     };
 
@@ -169,6 +170,7 @@ describe('NeedService', () => {
     prisma.need.count.mockResolvedValue(0);
     prisma.business.findUnique.mockResolvedValue(null);
     prisma.category.findUniqueOrThrow.mockResolvedValue(makeCategoryRow());
+    prisma.category.findMany.mockResolvedValue([makeCategoryRow()]);
   });
 
   // ── createNeed ────────────────────────────────────────────────────────────
@@ -590,6 +592,7 @@ describe('NeedService', () => {
   describe('getNearbyNeeds', () => {
     const nearbyRow = {
       id: NEED_ID,
+      categoryId: CATEGORY_ID,
       description: 'Need a plumber',
       price: 15000,
       lat: 51.51,
@@ -599,6 +602,7 @@ describe('NeedService', () => {
     };
 
     const businessWithLocation = {
+      id: BUSINESS_ID,
       categoryId: CATEGORY_ID,
       location: { lat: 51.5074, lng: -0.1278 },
     };
@@ -691,6 +695,36 @@ describe('NeedService', () => {
       const result = await service.getNearbyNeeds(USER_ID, {});
 
       expect(result.data[0].price).toBeNull();
+    });
+
+    it('should also list needs matched to this business through a related service', async () => {
+      prisma.business.findUnique.mockResolvedValue(businessWithLocation);
+      prisma.$queryRaw.mockResolvedValue([]);
+
+      await service.getNearbyNeeds(USER_ID, {});
+
+      const [fragments, ...values] = prisma.$queryRaw.mock.calls[0] as [string[], ...unknown[]];
+      const text = fragments.join('?').replace(/\s+/g, ' ');
+      expect(text).toContain('n."categoryId" = ? OR EXISTS');
+      expect(text).toContain('FROM need_business_matches m');
+      expect(values).toEqual(expect.arrayContaining([CATEGORY_ID, BUSINESS_ID]));
+    });
+
+    it("should give every need its own category, not the business's", async () => {
+      const otherCategory = { ...makeCategoryRow(), id: 'cat-other', title: 'Drywall' };
+      prisma.business.findUnique.mockResolvedValue(businessWithLocation);
+      prisma.$queryRaw.mockResolvedValue([
+        nearbyRow,
+        { ...nearbyRow, id: 'n-related', categoryId: 'cat-other' },
+      ]);
+      prisma.category.findMany.mockResolvedValue([makeCategoryRow(), otherCategory]);
+
+      const result = await service.getNearbyNeeds(USER_ID, {});
+
+      expect(prisma.category.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: { in: [CATEGORY_ID, 'cat-other'] } } }),
+      );
+      expect(result.data.map((need) => need.category.id)).toEqual([CATEGORY_ID, 'cat-other']);
     });
   });
 

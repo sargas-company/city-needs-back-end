@@ -461,9 +461,30 @@ export class AdminService {
         --
         -- No explicit lat/lng guard: without a location the distance is NULL and
         -- the predicate never holds, while a REMOTE business needs no location.
+        --
+        -- Plus every need from another category the business was ever matched to through a
+        -- related service -- pushed or not. need_business_exposures is the permanent record of
+        -- those matches, and it holds only cross-category pairs: the category part below already
+        -- counts the rest. The match rows themselves are removed when a business drops a service
+        -- and once a need closes, so counting off them would rewrite history. Delivery rows stay
+        -- in as well: a dispatch whose match write failed still pushed the need.
+        --
+        -- A need the owner posted themselves is never received by their own business, whichever
+        -- way it would otherwise count: the same self-deal rule matching, the feed and
+        -- createOffer apply. It guards the delivery rows too, which predate that rule in dispatch.
         (SELECT COUNT(*)
            FROM needs n
-          WHERE n."categoryId" = p."categoryId"
+          WHERE n."userId" <> p."ownerUserId"
+            AND (
+                 EXISTS (
+                  SELECT 1 FROM need_business_exposures e
+                   WHERE e."needId" = n.id AND e."businessId" = p.id
+                )
+             OR EXISTS (
+                  SELECT 1 FROM need_notification_deliveries d
+                   WHERE d."needId" = n.id AND d."businessId" = p.id
+                )
+             OR (n."categoryId" = p."categoryId"
             AND n."expiresAt" > p."createdAt"
             -- Counted if the need fell inside this business's area at any point while it was
             -- alive -- not only at the instant it was created. The two differ in one direction
@@ -512,7 +533,7 @@ export class AdminService {
                 )
                 AND ${withinServiceAreaSql(BUSINESS_PAGE_POINT, NEED_POINT, BUSINESS_PAGE_SERVICE_AREA)}
               )
-            ))                                                        AS "needsReceived",
+            ))))                                                      AS "needsReceived",
 
         (SELECT COUNT(*)
            FROM need_views nv
@@ -1969,6 +1990,12 @@ export class AdminService {
       data: { status: newStatus },
     });
 
+    // A reactivated business matches needs again, including the ones posted while it was
+    // suspended.
+    if (newStatus === BusinessStatus.ACTIVE) {
+      await this.notificationsService.queueBusinessRematch(businessId, { notifyNewMatches: false });
+    }
+
     return {
       businessId,
       status: newStatus,
@@ -1976,7 +2003,7 @@ export class AdminService {
   }
 
   async approveVerification(verificationId: string, adminUserId: string) {
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const verification = await tx.businessVerification.findUnique({
         where: { id: verificationId },
         include: {
@@ -2038,6 +2065,16 @@ export class AdminService {
         businessStatus: finalBusinessStatus,
       };
     });
+
+    // Approval can be what activates the business. After the commit, like every dispatch.
+    if (result.businessStatus === BusinessStatus.ACTIVE) {
+      // No pushes, like onboarding: approval is how most businesses finish it.
+      await this.notificationsService.queueBusinessRematch(result.businessId, {
+        notifyNewMatches: false,
+      });
+    }
+
+    return result;
   }
 
   async rejectVerification(verificationId: string, rejectionReason: string, adminUserId: string) {

@@ -12,13 +12,27 @@ import {
 } from 'src/modules/needs/need-availability';
 import { PrismaService } from 'src/prisma/prisma.service';
 
+import {
+  queueBusinessRematch,
+  queueMatchCountersRefresh,
+  queueServiceMatchPushes,
+} from './need-matching.jobs';
+import { NeedMatchingService } from './need-matching.service';
 import { NOTIFICATION_CREATED_EVENT, type NotificationCreatedPayload } from './notification.events';
 import { NOTIFICATION_TEMPLATES } from './notification.templates';
 
 // `import type` on purpose: the processor imports this service at runtime, so a value import
 // back would close the cycle.
+import type { BusinessMatchResult } from './need-matching.service';
 import type { NeedCreatedDispatchJobPayload } from './notifications.processor';
 import type { NeedAvailability } from 'src/modules/needs/need-availability';
+
+/**
+ * How long a request-time rematch waits for the rematch lock before handing the work to the
+ * queue. Short on purpose: the lock is only busy for long while every active need is being
+ * rematched, and the owner is waiting on the response.
+ */
+const SYNC_REMATCH_MAX_WAIT_MS = 2_000;
 
 interface SendToUserOptions {
   userId: string;
@@ -66,6 +80,7 @@ export class NotificationsService {
     private readonly eventEmitter: EventEmitter2,
     @InjectQueue('notifications')
     private readonly notificationQueue: Queue<Record<string, unknown>>,
+    private readonly needMatching: NeedMatchingService,
   ) {}
 
   /**
@@ -143,6 +158,7 @@ export class NotificationsService {
       where: { ownerUserId: userId },
       select: {
         id: true,
+        categoryId: true,
         serviceAreaType: true,
         serviceRadiusKm: true,
         location: { select: { lat: true, lng: true } },
@@ -455,6 +471,78 @@ export class NotificationsService {
       this.logger.error(
         `Failed to queue service area backfill for business ${businessId}: ${String(error)}`,
       );
+    }
+  }
+
+  /**
+   * Queues a rematch of the needs this business matches — for changes to what it offers or
+   * whether it can match at all: it became ACTIVE, its services or its name changed. Call after
+   * the change is committed. Swallows its own errors, like the dispatches above.
+   *
+   * `notifyNewMatches`: push about the needs it newly matches — for a change to its services or
+   * name. Not for activation, where they only appear in the feed.
+   */
+  async queueBusinessRematch(
+    businessId: string,
+    options: { notifyNewMatches: boolean },
+  ): Promise<void> {
+    await queueBusinessRematch(this.notificationQueue, businessId, options, this.logger);
+  }
+
+  /**
+   * Rematches the business inside the request, for a change its owner is looking at: the
+   * marketplace feed reads the match rows, so once this returns, a refetch of the feed shows
+   * what the change brought in or took away. Same `notifyNewMatches` as `queueBusinessRematch`.
+   *
+   * Each step leaves the queue whatever it could not finish itself:
+   * - the matching fails or the lock stays busy — nothing was committed, pushes included, so the
+   *   whole rematch is queued as before and the feed catches up when it runs;
+   * - the pushes it reserved are queued right after the commit, never sent from the request;
+   * - the counter refresh fails — only that is queued. Queueing the rematch would not help: the
+   *   matches are committed, so it would find nothing changed and refresh nothing.
+   *
+   * Never throws, like the queueing it replaces: the change itself is already saved.
+   */
+  async rematchBusinessNow(
+    businessId: string,
+    options: { notifyNewMatches: boolean },
+  ): Promise<void> {
+    let result: BusinessMatchResult | null;
+
+    try {
+      result = await this.needMatching.matchBusiness(businessId, options, {
+        maxWait: SYNC_REMATCH_MAX_WAIT_MS,
+      });
+    } catch (error: unknown) {
+      this.logger.warn(
+        `Rematch of business ${businessId} failed in the request, queueing it: ${String(error)}`,
+      );
+      await queueBusinessRematch(this.notificationQueue, businessId, options, this.logger);
+      return;
+    }
+
+    if (!result) {
+      return;
+    }
+
+    if (result.needIdsToNotify.length > 0) {
+      await queueServiceMatchPushes(
+        this.notificationQueue,
+        {
+          businessId: result.businessId,
+          ownerUserId: result.ownerUserId,
+          needIds: result.needIdsToNotify,
+        },
+        this.logger,
+      );
+    }
+
+    const refreshed = await this.needMatching.refreshMatchCounters(result.changedNeedIds, {
+      strict: true,
+    });
+
+    if (!refreshed) {
+      await queueMatchCountersRefresh(this.notificationQueue, result.changedNeedIds, this.logger);
     }
   }
 

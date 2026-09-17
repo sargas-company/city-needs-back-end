@@ -4,6 +4,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { NeedStatus, NotificationType, ServiceAreaType } from '@prisma/client';
 
 import { NeedUnavailableReason } from '../../src/modules/needs/need-availability';
+import { NeedMatchingService } from '../../src/modules/notifications/need-matching.service';
 import { NotificationsService } from '../../src/modules/notifications/notifications.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
 
@@ -35,6 +36,7 @@ const makeAvailabilityRow = (overrides: Record<string, unknown> = {}) => ({
   status: NeedStatus.OPEN,
   expiresAt: new Date('2099-01-01T00:00:00.000Z'),
   withinServiceArea: true,
+  offersService: true,
   hasOffer: false,
   wasNotified: true,
   wasViewed: false,
@@ -62,6 +64,7 @@ describe('NotificationsService.listByUser — need availability', () => {
         { provide: PrismaService, useValue: prisma },
         { provide: getQueueToken('notifications'), useValue: { add: jest.fn() } },
         { provide: EventEmitter2, useValue: { emit: jest.fn() } },
+        { provide: NeedMatchingService, useValue: {} },
       ],
     }).compile();
 

@@ -241,6 +241,7 @@ export class NeedService {
       where: { ownerUserId: userId },
       select: {
         id: true,
+        categoryId: true,
         serviceAreaType: true,
         serviceRadiusKm: true,
         location: { select: { lat: true, lng: true } },
@@ -365,6 +366,7 @@ export class NeedService {
     // Using Number() cast to guard against bigint in edge cases.
     type NearbyNeedRow = {
       id: string;
+      categoryId: string;
       description: string;
       price: number | bigint | null;
       urgency: string | null;
@@ -384,6 +386,7 @@ export class NeedService {
     const rows = await this.prisma.$queryRaw<NearbyNeedRow[]>`
       SELECT
         n.id,
+        n."categoryId",
         n.description,
         n.price,
         n.urgency,
@@ -409,7 +412,16 @@ export class NeedService {
       JOIN users u ON u.id = n."userId"
       LEFT JOIN files f ON f."userId" = n."userId"
       WHERE n.status IN (${Prisma.join(NEED_ACTIVE_STATUSES)})
-        AND n."categoryId" = ${categoryId}
+        -- Its own category, or a need matched to it through a related service. The match rows
+        -- only ever widen the feed: the status, expiry and service-area filters below still
+        -- apply to both, so a match cannot show a need the business could not act on.
+        AND (
+          n."categoryId" = ${categoryId}
+          OR EXISTS (
+            SELECT 1 FROM need_business_matches m
+             WHERE m."needId" = n.id AND m."businessId" = ${businessId}
+          )
+        )
         AND n."userId" <> ${userId}
         AND n.lat IS NOT NULL
         AND n.lng IS NOT NULL
@@ -426,10 +438,13 @@ export class NeedService {
     const nextCursor =
       hasNextPage && last !== undefined ? encodeCursor(last.id, last.createdAt) : null;
 
-    const category = await this.prisma.category.findUniqueOrThrow({
-      where: { id: categoryId },
+    // Each need's own category: a need matched through a related service is not in the
+    // business's.
+    const categories = await this.prisma.category.findMany({
+      where: { id: { in: [...new Set(data.map((row) => row.categoryId))] } },
       select: CATEGORY_SELECT,
     });
+    const categoryById = new Map(categories.map((category) => [category.id, category]));
 
     return {
       data: data.map((row) => ({
@@ -445,7 +460,8 @@ export class NeedService {
         offersCount: Number(row.offersCount),
         myOfferId: row.myOfferId,
         hasMyOffer: row.myOfferId !== null,
-        category,
+        // `needs.categoryId` is a restricting foreign key, so the category is always there.
+        category: categoryById.get(row.categoryId)!,
         user: {
           id: row.userId,
           username: row.username,

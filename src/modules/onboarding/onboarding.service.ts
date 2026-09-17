@@ -32,6 +32,7 @@ import {
 } from './dto/onboarding-submit.dto';
 import { OnboardingAction, OnboardingStatus } from './types/onboarding.types';
 import { LaunchProgramService } from '../launch-program/launch-program.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { UploadSessionsService } from '../upload-sessions/upload-sessions.service';
 
 type LoadedUser = Prisma.UserGetPayload<{
@@ -59,6 +60,7 @@ export class OnboardingService {
     private readonly uploadSessions: UploadSessionsService,
     private readonly businessHours: BusinessHoursService,
     private readonly launchProgramService: LaunchProgramService,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   async submit(dbUser: User, dto: OnboardingSubmitDto) {
@@ -134,6 +136,21 @@ export class OnboardingService {
 
     const reloaded = await this.loadUser(uid);
     const nextStatus = this.computeStatus(reloaded);
+
+    // The verification steps are where onboarding activates a business. From then on it matches
+    // needs, including the ones already sitting in the marketplace — which only a rematch finds.
+    // Queued after the transaction has committed; the job itself skips a business that is not
+    // ACTIVE, so a submit that left it PENDING costs nothing.
+    if (
+      (dto.action === OnboardingAction.BUSINESS_VERIFICATION_SUBMIT ||
+        dto.action === OnboardingAction.BUSINESS_VERIFICATION_SKIP) &&
+      reloaded.business?.status === BusinessStatus.ACTIVE
+    ) {
+      // No pushes: a business finishing onboarding sees the marketplace in its feed.
+      await this.notificationsService.queueBusinessRematch(reloaded.business.id, {
+        notifyNewMatches: false,
+      });
+    }
 
     return {
       user: {

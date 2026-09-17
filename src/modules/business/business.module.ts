@@ -17,6 +17,7 @@ import { BookingModule } from '../booking/booking.module';
 import { GooglePlacesModule } from '../google-places/google-places.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { SearchTermsModule } from '../search-terms/search-terms.module';
+import { ServiceRelationsModule } from '../service-relations/service-relations.module';
 import { SmsModule } from '../sms/sms.module';
 import { VerificationFilesModule } from '../verification-files/verification-files.module';
 import { VideoProcessingModule } from '../video-processing/video-processing.module';
@@ -32,6 +33,7 @@ import { VideoProcessingModule } from '../video-processing/video-processing.modu
     VerificationFilesModule,
     VideoProcessingModule,
     SearchTermsModule,
+    ServiceRelationsModule,
     NotificationsModule,
   ],
   controllers: [
