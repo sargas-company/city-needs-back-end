@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { NeedOutcomeStatus, NeedStatus, NeedUrgency } from '@prisma/client';
+import { BusinessNeedResponseType, NeedOutcomeStatus, NeedStatus, NeedUrgency } from '@prisma/client';
 
 import { NEED_OUT_OF_REACH_MESSAGE, NeedUnavailableReason } from '../need-availability';
 
@@ -60,6 +60,29 @@ export class NeedFeedbackResponseDto {
 
   @ApiProperty({ example: '2026-04-04T10:00:00.000Z' })
   createdAt!: string;
+}
+
+export class NeedBusinessResponseDto {
+  @ApiProperty({ example: 'b1c2d3e4-f5a6-7890-abcd-ef1234567890' })
+  id!: string;
+
+  @ApiProperty({ example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890' })
+  businessId!: string;
+
+  @ApiPropertyOptional({ example: 'Test business' })
+  businessName?: string;
+
+  @ApiProperty({ enum: BusinessNeedResponseType, example: BusinessNeedResponseType.CONTACTED_USER })
+  response!: BusinessNeedResponseType;
+
+  @ApiPropertyOptional({ nullable: true, example: 'Spoke on phone' })
+  note?: string | null;
+
+  @ApiProperty({ example: '2026-04-04T10:00:00.000Z' })
+  createdAt!: string;
+
+  @ApiProperty({ example: '2026-04-04T10:00:00.000Z' })
+  updatedAt!: string;
 }
 
 export class NeedCategoryDto {
@@ -151,6 +174,14 @@ export class NeedResponseDto {
   })
   availability!: NeedAvailabilityDto | null;
 
+  @ApiPropertyOptional({
+    enum: BusinessNeedResponseType,
+    nullable: true,
+    example: null,
+    description: 'The response recorded by this business for this need',
+  })
+  myResponse?: BusinessNeedResponseType | null;
+
   @ApiPropertyOptional({ type: NeedFeedbackResponseDto, nullable: true })
   feedback!: NeedFeedbackResponseDto | null;
 
@@ -171,6 +202,9 @@ export class NeedResponseDto {
 
   @ApiProperty({ example: '2026-04-02T10:00:00.000Z' })
   updatedAt!: string;
+
+  @ApiPropertyOptional({ type: [NeedBusinessResponseDto] })
+  businessResponses?: NeedBusinessResponseDto[];
 }
 
 /** Shared by every endpoint that only moves a need to a new status: cancel, complete. */
@@ -237,6 +271,14 @@ export class NearbyNeedDto {
 
   @ApiPropertyOptional({ nullable: true, example: null })
   myOfferId!: string | null;
+
+  @ApiPropertyOptional({
+    enum: BusinessNeedResponseType,
+    nullable: true,
+    example: null,
+    description: 'The response recorded by this business for this need',
+  })
+  myResponse?: BusinessNeedResponseType | null;
 
   @ApiProperty({ type: NeedCategoryDto })
   category!: NeedCategoryDto;

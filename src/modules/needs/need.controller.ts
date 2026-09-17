@@ -22,6 +22,7 @@ import { CreateNeedDto } from './dto/create-need.dto';
 import { GetMyNeedsQueryDto } from './dto/get-my-needs-query.dto';
 import { GetNearbyNeedsQueryDto } from './dto/get-nearby-needs-query.dto';
 import { SubmitNeedFeedbackDto } from './dto/submit-need-feedback.dto';
+import { RecordBusinessNeedResponseDto } from './dto/record-business-need-response.dto';
 import { NeedService } from './need.service';
 import {
   SwaggerCancelNeed,
@@ -84,6 +85,19 @@ export class NeedController {
     // need and must get the author's view, not the marketplace one.
     const need = await this.needService.getNeedById(user.id, effectiveRole, needId);
     return successResponse({ data: need });
+  }
+
+  @Post(':id/business-response')
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Roles(UserRole.BUSINESS_OWNER)
+  async recordBusinessResponse(
+    @CurrentUser() user: User,
+    @Param('id', new ParseUUIDPipe()) needId: string,
+    @Body() dto: RecordBusinessNeedResponseDto,
+  ) {
+    const result = await this.needService.recordBusinessResponse(user.id, needId, dto);
+    return successResponse({ data: result });
   }
 
   @Post(':id/cancel')

@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Post, Query, UseGuards, Body } from '@nestjs/common';
+import { Controller, Get, Param, Patch, Post, Query, UseGuards, Body } from '@nestjs/common';
 import { UserRole } from '@prisma/client';
 import { User } from '@prisma/client';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
@@ -33,6 +33,7 @@ import {
   SwaggerAdminRequestVideoResubmission,
   SwaggerAdminRerunMatching,
   SwaggerAdminResendNotifications,
+  SwaggerAdminUpdateContactDetails,
 } from './admin.swagger';
 import { AdminBusinessVideoActionResponseDto } from './dto/admin-business-video-action-response.dto';
 import { AdminNeedActionResponseDto } from './dto/admin-need-action-response.dto';
@@ -51,6 +52,7 @@ import { RejectBusinessVideoDto } from './dto/reject-business-video.dto';
 import { RejectVerificationDto } from './dto/reject-verification.dto';
 import { RequestResubmissionDto } from './dto/request-resubmission.dto';
 import { RequestVideoResubmissionDto } from './dto/request-video-resubmission.dto';
+import { UpdateBusinessContactDetailsDto } from './dto/update-business-contact-details.dto';
 
 @UseGuards(DbUserAuthGuard, RolesGuard)
 @Roles(UserRole.ADMIN)
@@ -109,6 +111,16 @@ export class AdminController {
   @SwaggerAdminGetBusiness()
   async getBusiness(@Param('id') id: string) {
     const result = await this.adminService.getBusiness(id);
+    return successResponse(result);
+  }
+
+  @Patch('businesses/:id/contact-details')
+  @SwaggerAdminUpdateContactDetails()
+  async updateBusinessContactDetails(
+    @Param('id') id: string,
+    @Body() dto: UpdateBusinessContactDetailsDto,
+  ) {
+    const result = await this.adminService.updateBusinessContactDetails(id, dto);
     return successResponse(result);
   }
 

@@ -122,6 +122,7 @@ describe('NeedService', () => {
     business: { findUnique: jest.Mock };
     category: { findUniqueOrThrow: jest.Mock; findMany: jest.Mock };
     needView: { upsert: jest.Mock };
+    businessNeedResponse: { findUnique: jest.Mock };
   };
   let notificationsService: { sendNeedCreatedNotification: jest.Mock };
 
@@ -147,6 +148,7 @@ describe('NeedService', () => {
       business: { findUnique: jest.fn() },
       category: { findUniqueOrThrow: jest.fn(), findMany: jest.fn() },
       needView: { upsert: jest.fn() },
+      businessNeedResponse: { findUnique: jest.fn().mockResolvedValue(null) },
     };
 
     notificationsService = {
