@@ -10,6 +10,7 @@ import {
 } from '@nestjs/swagger';
 
 import { RegisterDeviceDto } from './dto/register-device.dto';
+import { SetDevicePushEnabledDto } from './dto/set-device-push-enabled.dto';
 
 export function SwaggerRegisterDevice() {
   return applyDecorators(
@@ -21,7 +22,31 @@ export function SwaggerRegisterDevice() {
     }),
     ApiBody({ type: RegisterDeviceDto }),
     ApiOkResponse({
-      description: 'Device registered successfully',
+      description:
+        'Device registered successfully. `data.pushEnabled` is the stored switch of this device, carried over from its previous row.',
+    }),
+    ApiUnauthorizedResponse({
+      description: 'Unauthorized',
+    }),
+  );
+}
+
+export function SwaggerSetDevicePushEnabled() {
+  return applyDecorators(
+    ApiTags('Devices'),
+    ApiBearerAuth(),
+    ApiOperation({
+      summary: 'Turn push notifications on or off for a device',
+      description:
+        "Updates the authenticated user's row for this physical device without removing it, so the choice survives token rotation and re-registration. Disabled devices are skipped when sending pushes.",
+    }),
+    ApiParam({
+      name: 'deviceId',
+      description: 'Stable client-generated device identifier sent at registration',
+    }),
+    ApiBody({ type: SetDevicePushEnabledDto }),
+    ApiOkResponse({
+      description: 'Device updated (`data.pushEnabled`) or not found (`data: null`)',
     }),
     ApiUnauthorizedResponse({
       description: 'Unauthorized',

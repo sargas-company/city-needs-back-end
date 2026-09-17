@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { User } from '@prisma/client';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
@@ -12,8 +12,10 @@ import {
   SwaggerDeleteDevice,
   SwaggerDeleteDeviceByDeviceId,
   SwaggerRegisterDevice,
+  SwaggerSetDevicePushEnabled,
 } from './devices.swagger';
 import { RegisterDeviceDto } from './dto/register-device.dto';
+import { SetDevicePushEnabledDto } from './dto/set-device-push-enabled.dto';
 
 @ApiTags('Devices')
 @ApiBearerAuth()
@@ -26,10 +28,15 @@ export class DevicesController {
   @Post()
   @SwaggerRegisterDevice()
   async register(@CurrentUser() user: User, @Body() dto: RegisterDeviceDto) {
-    await this.devicesService.registerDevice(user.id, dto.token, dto.platform, dto.deviceId);
+    const { pushEnabled } = await this.devicesService.registerDevice(
+      user.id,
+      dto.token,
+      dto.platform,
+      dto.deviceId,
+    );
 
     return successResponse({
-      data: { success: true },
+      data: { success: true, pushEnabled },
       message: 'Device registered',
     });
   }
@@ -42,6 +49,21 @@ export class DevicesController {
     return successResponse({
       data: { removedCount: count },
       message: `Removed ${count} device(s)`,
+    });
+  }
+
+  @Patch('by-device/:deviceId')
+  @SwaggerSetDevicePushEnabled()
+  async setPushEnabled(
+    @CurrentUser() user: User,
+    @Param('deviceId') deviceId: string,
+    @Body() dto: SetDevicePushEnabledDto,
+  ) {
+    const updated = await this.devicesService.setPushEnabled(user.id, deviceId, dto.enabled);
+
+    return successResponse({
+      data: updated ? { pushEnabled: dto.enabled } : null,
+      message: updated ? 'Device updated' : 'Device not found',
     });
   }
 

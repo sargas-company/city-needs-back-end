@@ -1037,7 +1037,9 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
     },
   ): Promise<PushOutcome> {
     const [devices, unreadCount] = await Promise.all([
-      this.prisma.device.findMany({ where: { userId } }),
+      // A device switched off in the app keeps its row but gets nothing. When every device is
+      // off this reports NO_DEVICE, which is what the delivery telemetry should see anyway.
+      this.prisma.device.findMany({ where: { userId, pushEnabled: true } }),
       this.prisma.notification.count({ where: { userId, readAt: null } }),
     ]);
 

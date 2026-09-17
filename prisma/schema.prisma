@@ -693,6 +693,9 @@ model Device {
   token     String         @unique
   platform  DevicePlatform
   deviceId  String?
+  /// The notifications switch in the app. Off keeps the row, so the choice survives token
+  /// rotation and the re-registration the app runs on every launch; only logout removes it.
+  pushEnabled Boolean      @default(true)
   createdAt DateTime       @default(now())
   updatedAt DateTime       @updatedAt
 
