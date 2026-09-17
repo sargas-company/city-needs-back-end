@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 import { BusinessCardDto } from './dto/business-card.dto';
+import { BusinessSort } from './dto/business-sort.enum';
 import { GetBusinessesQueryDto } from './dto/get-businesses-query.dto';
 import { GetBusinessesResponseDto } from './dto/get-businesses-response.dto';
 import { mapBusinessCard } from './mappers/map-business-card';
@@ -15,7 +16,20 @@ import { GooglePlacesDto } from '../../google-places/dto/google-places.dto';
 import { GooglePlacesService } from '../../google-places/google-places.service';
 import { UrlReachabilityService } from '../../google-places/url-reachability.service';
 import { SearchTermsService } from '../../search-terms/search-terms.service';
+import { ServiceRelationsService } from '../../service-relations/service-relations.service';
 import { SmsService } from '../../sms/sms.service';
+
+/** The part of a list builder row the card mapper reads. */
+type BusinessCardRow = {
+  id: string;
+  distance?: number;
+  isSaved?: boolean;
+  isPremium?: boolean;
+  isVerified?: boolean;
+};
+
+/** Cards in the "more options" block — a handful under the results, not a second list. */
+const RELATED_BUSINESSES_LIMIT = 5;
 
 @Injectable()
 export class BusinessPublicService {
@@ -27,6 +41,7 @@ export class BusinessPublicService {
     private readonly smsService: SmsService,
     private readonly searchTerms: SearchTermsService,
     private readonly urlReachability: UrlReachabilityService,
+    private readonly serviceRelations: ServiceRelationsService,
   ) {}
 
   async getGoogleBusinessDetails(placeId: string): Promise<GooglePlacesDto | null> {
@@ -69,6 +84,13 @@ export class BusinessPublicService {
     // 3. Execute SQL (list query)
     // ---------------------------------------
     const { rows, nextCursor, hasNextPage } = await executeBusinessesQuery(this.prisma, query);
+
+    // Started before the Google fallback so both wait on the network together. Never rejects.
+    const relatedPromise = this.findRelatedBusinesses(
+      rawQuery,
+      query.onlyGoogleBusinesses ? [] : rows,
+      userId,
+    );
 
     let externalRows: ExternalBusinessDto[] = [];
 
@@ -143,23 +165,112 @@ export class BusinessPublicService {
     // 4. Empty result
     // ---------------------------------------
     if (rows.length === 0 || query.onlyGoogleBusinesses) {
+      const related = await relatedPromise;
+
       return {
         data: [...externalRows],
+        ...(related && { related }),
         meta: {
           nextCursor: null,
           hasNextPage: false,
-          totalCount: externalRows.length,
+          totalCount: externalRows.length + (related?.length ?? 0),
         },
       };
     }
 
     // ---------------------------------------
-    // 5. Load business entities
+    // 5. Load business entities + map DTO
     // ---------------------------------------
-    const ids = rows.map((r) => r.id);
+    const [cnData, related] = await Promise.all([this.loadBusinessCards(rows), relatedPromise]);
+
+    // ---------------------------------------
+    // 7. Final response
+    // ---------------------------------------
+    return {
+      data: [...cnData, ...externalRows],
+      ...(related && { related }),
+      meta: {
+        nextCursor,
+        hasNextPage,
+        totalCount: externalRows.length + rows.length + (related?.length ?? 0),
+        totalPages: Math.ceil(total / query.limit),
+      },
+    };
+  }
+
+  /**
+   * "More options for your need": businesses found by terms related to `relatedSearch`, for the
+   * block under the results. `undefined` when the block was not asked for.
+   *
+   * `relatedSearch` is separate from `search` because the screens differ: search results ask
+   * for related to the same text, while the need success screen lists its best matches by
+   * category and asks for related to the need description.
+   *
+   * Runs the same pipeline as the list — normalize, validate, builder, card mapper — with the
+   * exact search condition replaced by the related one, the same coordinates and none of the
+   * other filters. The cards already on this page are excluded. Only for the first page: the
+   * block belongs under it, and repeating it for every next page would inflate `totalCount`.
+   *
+   * Best-effort: a failure leaves the block empty instead of failing the whole response.
+   */
+  private async findRelatedBusinesses(
+    rawQuery: GetBusinessesQueryDto,
+    shownRows: BusinessCardRow[],
+    userId?: string,
+  ): Promise<BusinessCardDto[] | undefined> {
+    const relatedSearch = rawQuery.relatedSearch?.trim();
+
+    if (!relatedSearch || rawQuery.cursor) {
+      return undefined;
+    }
+
+    try {
+      const terms = await this.serviceRelations.getRelatedTerms(relatedSearch);
+
+      // The dictionary does not cover this search — a normal outcome, not an error.
+      if (terms.length === 0) {
+        return [];
+      }
+
+      const { lat, lng, withinKm } = rawQuery;
+      const hasCoordinates = lat !== undefined && lng !== undefined;
+      const genericSearchTerms = await this.searchTerms.getActiveTerms();
+
+      const query = normalizeBusinessesQuery(
+        {
+          sort: hasCoordinates ? BusinessSort.NEARBY : BusinessSort.POPULAR,
+          ...(hasCoordinates && { lat, lng, withinKm }),
+          limit: RELATED_BUSINESSES_LIMIT,
+        },
+        userId,
+        genericSearchTerms,
+      );
+      validateBusinessesQuery(query);
+
+      const { rows } = await executeBusinessesQuery(this.prisma, {
+        ...query,
+        relatedSearch: {
+          terms,
+          excludeIds: shownRows.map((row) => row.id),
+          genericSearchTerms,
+        },
+      });
+
+      return await this.loadBusinessCards(rows);
+    } catch (e) {
+      this.logger.warn(`related businesses degraded: ${String(e)}`);
+      return [];
+    }
+  }
+
+  /** Loads the rows a list builder returned and maps them to cards, keeping the builder's order. */
+  private async loadBusinessCards(rows: BusinessCardRow[]): Promise<BusinessCardDto[]> {
+    if (rows.length === 0) {
+      return [];
+    }
 
     const businesses = await this.prisma.business.findMany({
-      where: { id: { in: ids } },
+      where: { id: { in: rows.map((r) => r.id) } },
       include: {
         logo: { select: { url: true } },
         category: { select: { id: true, title: true, slug: true } },
@@ -170,10 +281,7 @@ export class BusinessPublicService {
 
     const businessMap = new Map(businesses.map((b) => [b.id, b]));
 
-    // ---------------------------------------
-    // 6. Map DTO
-    // ---------------------------------------
-    const cnData: BusinessCardDto[] = rows
+    return rows
       .map((row) => {
         const business = businessMap.get(row.id);
         if (!business) return null;
@@ -187,18 +295,5 @@ export class BusinessPublicService {
         });
       })
       .filter((item): item is BusinessCardDto => item !== null);
-
-    // ---------------------------------------
-    // 7. Final response
-    // ---------------------------------------
-    return {
-      data: [...cnData, ...externalRows],
-      meta: {
-        nextCursor,
-        hasNextPage,
-        totalCount: externalRows.length + rows.length,
-        totalPages: Math.ceil(total / query.limit),
-      },
-    };
   }
 }

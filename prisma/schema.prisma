@@ -128,6 +128,8 @@ model Business {
   needViews                   NeedView[]
   needFeedbacks               NeedFeedback[]               @relation("HiredBusinessFeedbacks")
   needNotificationDeliveries  NeedNotificationDelivery[]
+  needMatches                 NeedBusinessMatch[]
+  needExposures               NeedBusinessExposure[]
   serviceAreaHistory          BusinessServiceAreaHistory[]
 
   @@index([categoryId])
@@ -918,6 +920,7 @@ enum AnalyticsActionType {
 
 enum AnalyticsSource {
   SEARCH
+  SEARCH_RELATED
   CATEGORIES
   REELS
 }
@@ -1330,6 +1333,8 @@ model Need {
   views                  NeedView[]
   feedback               NeedFeedback?
   notificationDeliveries NeedNotificationDelivery[]
+  businessMatches        NeedBusinessMatch[]
+  businessExposures      NeedBusinessExposure[]
   auditLogs              NeedAuditLog[]
 
   matchedBusinessCount Int?
@@ -1456,6 +1461,16 @@ model NeedFeedback {
 
 /// Ladder of statuses for one (need, business) notification attempt.
 /// Moves forward only: ATTEMPTED -> SENT -> DELIVERED -> OPENED, with FAILED to the side.
+/// Why a business was pushed about a need.
+enum NeedNotificationSource {
+  /// The need was just published and the business matched it.
+  NEED_CREATED
+  /// The business widened its service area and the need came into reach.
+  SERVICE_AREA_EXPANDED
+  /// The business changed its services or name and now matches the need through them.
+  SERVICE_MATCH
+}
+
 enum NeedNotificationStatus {
   ATTEMPTED
   SENT
@@ -1472,12 +1487,60 @@ enum NeedNotificationFailure {
   INTERNAL_ERROR
 }
 
+/// A business an active need matched: by category or by related-service terms, inside the
+/// business's service area. Lets the marketplace feed show a need from another category to the
+/// business it matched through a related service.
+///
+/// Written by the need-created dispatch, the service-area backfill and the rematch jobs, which
+/// re-evaluate it when a business or the dictionary changes. Only meaningful while the need is
+/// active: the need-expiration cron deletes rows of needs that are not.
+model NeedBusinessMatch {
+  needId     String
+  businessId String
+  createdAt  DateTime @default(now())
+
+  need     Need     @relation(fields: [needId], references: [id], onDelete: Cascade)
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@id([needId, businessId])
+  @@index([businessId])
+  @@map("need_business_matches")
+}
+
+/// Every business a need from another category was ever matched to, through a related service —
+/// the history `need_business_matches` does not keep.
+///
+/// Written alongside each such match row and never updated or deleted: a match can be removed
+/// when the business drops a service, and all matches of a need are deleted once it closes, but
+/// the business did receive the need. Read by the admin activity report (`needsReceived`), which
+/// must not change after the fact. One row per pair, so a need matched, removed and matched
+/// again still counts once.
+///
+/// Matches within the business's own category are deliberately not stored: the report counts
+/// them from the category and the service-area history, and keeping copies would grow this
+/// never-trimmed table by a row for nearly every match.
+model NeedBusinessExposure {
+  needId     String
+  businessId String
+  /// When the pair first matched; later matches of the same pair leave it untouched.
+  createdAt  DateTime @default(now())
+
+  need     Need     @relation(fields: [needId], references: [id], onDelete: Cascade)
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@id([needId, businessId])
+  @@index([businessId])
+  @@map("need_business_exposures")
+}
+
 /// One row per (need, business) pair the need-created dispatch tried to notify.
 /// Written by the notifications processor, read by the admin need detail screen.
 model NeedNotificationDelivery {
   id             String                   @id @default(uuid())
   needId         String
   businessId     String
+  /// What sent the push. Null on rows written before the column existed.
+  source         NeedNotificationSource?
   notificationId String?
   status         NeedNotificationStatus   @default(ATTEMPTED)
   failureReason  NeedNotificationFailure?
@@ -1572,4 +1635,28 @@ model GenericSearchTerm {
   updatedAt DateTime @updatedAt
 
   @@map("generic_search_terms")
+}
+
+enum ServiceRelationKind {
+  /// Another contractor able to complete the same need. Shown in search as "More options".
+  RELATED
+  /// Work done alongside or after the job (cross-selling). Never shown in search results.
+  SUPPORTING
+}
+
+/// Related-services dictionary. There is no services catalog -- a service is free text in
+/// business_services.name or a word in a business/category name -- so relations link search
+/// terms, not entities. Terms are stored lowercase so lookups need no LOWER().
+/// Managed from the admin panel.
+model ServiceRelation {
+  id          String              @id @default(uuid())
+  sourceTerm  String
+  relatedTerm String
+  kind        ServiceRelationKind @default(RELATED)
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  // Leading column also serves lookups by sourceTerm alone.
+  @@unique([sourceTerm, relatedTerm])
+  @@map("service_relations")
 }

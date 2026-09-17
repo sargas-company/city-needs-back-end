@@ -2,12 +2,11 @@ import { Prisma } from '@prisma/client';
 
 import { BusinessSort } from '../../dto/business-sort.enum';
 import { NormalizedBusinessesQuery } from '../../query/normalize-businesses-query';
-import { buildAvailabilitySql } from '../fragments/availability.sql';
 import { buildBaseBusinessFiltersSql } from '../fragments/base-business-filters.sql';
 import { buildBusinessPriceFilterSql } from '../fragments/business-price-filter.sql';
 import { buildDistanceSql } from '../fragments/distance.sql';
 import { buildOpenNowSql } from '../fragments/open-now.sql';
-import { buildServiceSearchSql } from '../fragments/service-search.sql';
+import { buildSearchFilterSql } from '../fragments/search-filter.sql';
 
 /**
  * Counts total number of businesses matching filters.
@@ -48,7 +47,7 @@ export function buildBusinessesCountSql(query: NormalizedBusinessesQuery): Prism
         WHERE b.status = 'ACTIVE'
           ${buildBaseBusinessFiltersSql(query)}
           ${openNow ? buildOpenNowSql('b') : Prisma.empty}
-          ${buildServiceFilterSql(query, 'b')}
+          ${buildSearchFilterSql(query, 'b')}
           ${buildBusinessPriceFilterSql(query, 'b')}
           AND ${distanceSql} <= ${radiusMeters}
       ) sub
@@ -79,13 +78,7 @@ export function buildBusinessesCountSql(query: NormalizedBusinessesQuery): Prism
     WHERE b.status = 'ACTIVE'
       ${buildBaseBusinessFiltersSql(query)}
       ${openNow ? buildOpenNowSql('b') : Prisma.empty}
-      ${buildServiceFilterSql(query, 'b')}
+      ${buildSearchFilterSql(query, 'b')}
       ${buildBusinessPriceFilterSql(query, 'b')}
   `;
-}
-
-function buildServiceFilterSql(query: NormalizedBusinessesQuery, alias = 'b'): Prisma.Sql {
-  return query.availabilityDate
-    ? buildAvailabilitySql(query, alias)
-    : buildServiceSearchSql(query, alias);
 }

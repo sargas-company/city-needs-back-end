@@ -2,6 +2,7 @@ import { tokenizeSearch } from './tokenize-search';
 import { CITIES } from '../../../../common/config/cities.config';
 import { BusinessSort } from '../dto/business-sort.enum';
 import { GetBusinessesQueryDto } from '../dto/get-businesses-query.dto';
+import { RelatedSearchInput } from '../sql/fragments/related-search.sql';
 
 export type NormalizedBusinessesQuery = {
   sort: BusinessSort;
@@ -17,6 +18,12 @@ export type NormalizedBusinessesQuery = {
    * so the SQL layer can stay synchronous. See SearchTermsService.getActiveTerms.
    */
   genericSearchTerms: string[];
+  /**
+   * Set only by the "more options" block (`relatedSearch` of `GET /businesses`): businesses
+   * are matched by related terms instead of `search`. Never set together with
+   * `search` or `availabilityDate`.
+   */
+  relatedSearch?: RelatedSearchInput;
   categoryId?: string;
   city?: string;
   onlyGoogleBusinesses?: boolean;

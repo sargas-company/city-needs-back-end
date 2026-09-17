@@ -10,6 +10,7 @@ import {
   Min,
   IsNumber,
   IsBoolean,
+  MaxLength,
 } from 'class-validator';
 import { City, CITIES } from 'src/common/config/cities.config';
 import { ToWholeNumber } from 'src/common/decorators/whole-number.decorator';
@@ -29,6 +30,16 @@ export class GetBusinessesQueryDto extends CursorPaginationQueryDto {
   @IsOptional()
   @IsString()
   search?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Also return the "More options for your need" block: businesses offering services related to this text, excluding the cards of this page. First page only. Usually the same as `search`; on the need success screen, the need description.',
+    example: 'basement renovation',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  relatedSearch?: string;
 
   // ------------------------------------------------------------
   // CATEGORY

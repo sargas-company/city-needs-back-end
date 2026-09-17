@@ -4,7 +4,6 @@ import { BILLING_GRACE_PERIOD_DAYS } from 'src/modules/billing/config/billing-gr
 import { SqlBuilderResult } from './types';
 import { BusinessSort } from '../../dto/business-sort.enum';
 import { NormalizedBusinessesQuery } from '../../query/normalize-businesses-query';
-import { buildAvailabilitySql } from '../fragments/availability.sql';
 import { buildBaseBusinessFiltersSql } from '../fragments/base-business-filters.sql';
 import { buildBusinessPriceFilterSql } from '../fragments/business-price-filter.sql';
 import { buildDistanceSql } from '../fragments/distance.sql';
@@ -12,7 +11,7 @@ import { buildIsPremiumSql } from '../fragments/is-premium.sql';
 import { buildIsSavedSql } from '../fragments/is-saved.sql';
 import { buildIsVerifiedSql } from '../fragments/is-verified.sql';
 import { buildOpenNowSql } from '../fragments/open-now.sql';
-import { buildServiceSearchSql } from '../fragments/service-search.sql';
+import { buildSearchFilterSql } from '../fragments/search-filter.sql';
 
 /**
  * PRICE_ASC / PRICE_DESC sorting
@@ -88,11 +87,7 @@ export function buildPriceBusinessesSql(
         WHERE b.status = 'ACTIVE'
           ${buildBaseBusinessFiltersSql(query)}
           ${openNow ? buildOpenNowSql('b') : Prisma.empty}
-          ${
-            query.availabilityDate
-              ? buildAvailabilitySql(query, 'b')
-              : buildServiceSearchSql(query, 'b')
-          }
+          ${buildSearchFilterSql(query, 'b')}
 
         -- b.id is the primary key, so Postgres's functional-dependency rule already
         -- allows the SELECT list to use any businesses column (b.price) and any
@@ -117,6 +112,7 @@ export function buildPriceBusinessesSql(
         WHERE b.status = 'ACTIVE'
           ${buildBaseBusinessFiltersSql(query)}
           ${openNow ? buildOpenNowSql('b') : Prisma.empty}
+          ${buildSearchFilterSql(query, 'b')}
           ${buildBusinessPriceFilterSql(query)}
       `;
 

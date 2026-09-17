@@ -49,6 +49,23 @@ Rules:
     }),
 
     ApiQuery({
+      name: 'relatedSearch',
+      required: false,
+      type: String,
+      description: `
+Also return \`related\` — the "More options for your need" block.
+
+Rules:
+- Expanded through the admin-managed service relations dictionary (RELATED terms only)
+- A business matches when it would be found by searching for ANY related term
+- Uses only lat, lng and withinKm from this request; other filters do not apply
+- Never repeats a CN card from \`data\`; up to 5 cards, by distance with coordinates, else popular
+- First page only (ignored with \`cursor\`); counted in \`meta.totalCount\`
+- Usually the same text as \`search\`; the need success screen sends the need description
+      `,
+    }),
+
+    ApiQuery({
       name: 'categoryId',
       required: false,
       type: String,
