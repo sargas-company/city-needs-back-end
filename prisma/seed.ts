@@ -17,6 +17,7 @@ const categories = [
     bgColor: null,
     requiresVerification: true,
     gracePeriodHours: null,
+    placeholderLabel: 'a Contractor',
   },
   {
     title: 'Realtors',
@@ -26,6 +27,7 @@ const categories = [
     bgColor: null,
     requiresVerification: true,
     gracePeriodHours: null,
+    placeholderLabel: 'a Realtor',
   },
   {
     title: 'Mortgage Brokers',
@@ -35,6 +37,7 @@ const categories = [
     bgColor: null,
     requiresVerification: true,
     gracePeriodHours: null,
+    placeholderLabel: 'a Mortgage Broker',
   },
   {
     title: 'Cleaning',
@@ -44,6 +47,7 @@ const categories = [
     bgColor: null,
     requiresVerification: false,
     gracePeriodHours: null,
+    placeholderLabel: 'Cleaning',
   },
   {
     title: 'Catering Services',
@@ -53,6 +57,7 @@ const categories = [
     bgColor: null,
     requiresVerification: true,
     gracePeriodHours: null,
+    placeholderLabel: 'Catering',
   },
   {
     title: 'Tiffin Services',
@@ -62,6 +67,7 @@ const categories = [
     bgColor: null,
     requiresVerification: false,
     gracePeriodHours: null,
+    placeholderLabel: 'a Tiffin Service',
   },
   {
     title: 'Photographers',
@@ -71,6 +77,7 @@ const categories = [
     bgColor: null,
     requiresVerification: false,
     gracePeriodHours: null,
+    placeholderLabel: 'a Photographer',
   },
   {
     title: 'Event Planners',
@@ -80,6 +87,7 @@ const categories = [
     bgColor: null,
     requiresVerification: false,
     gracePeriodHours: null,
+    placeholderLabel: 'an Event Planner',
   },
   {
     title: 'Community',
@@ -89,6 +97,7 @@ const categories = [
     bgColor: null,
     requiresVerification: false,
     gracePeriodHours: null,
+    placeholderLabel: null,
   },
 ];
 

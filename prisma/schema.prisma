@@ -339,6 +339,9 @@ model Category {
   bgColor              String?
   requiresVerification Boolean        @default(false)
   gracePeriodHours     Int?
+  /// Noun phrase shown after "need" in the Home search placeholder, article included
+  /// ("a Realtor", "Cleaning"). NULL keeps the category out of the rotation.
+  placeholderLabel     String?
   businesses           Business[]     @relation("BusinessCategory")
   userCategories       UserCategory[]
   needs                Need[]         @relation("NeedCategory")

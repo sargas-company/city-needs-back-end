@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CategoryDto {
   @ApiProperty()
@@ -24,4 +24,12 @@ export class CategoryDto {
 
   @ApiProperty({ nullable: true })
   gracePeriodHours!: number | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description:
+      'Noun phrase for the rotating search placeholder, article included ("a Realtor", "Cleaning"). ' +
+      'Rendered as "need <placeholderLabel>". null means the category is not shown in the rotation.',
+  })
+  placeholderLabel?: string | null;
 }

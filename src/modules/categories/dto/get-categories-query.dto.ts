@@ -33,4 +33,13 @@ export class GetCategoriesQueryDto {
   @Transform(({ value }) => toBoolean(value))
   @IsBoolean()
   hasGracePeriod?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'When true, only categories that have at least one ACTIVE business. false or omitted — no filtering.',
+  })
+  @IsOptional()
+  @Transform(({ value }) => toBoolean(value))
+  @IsBoolean()
+  hasActiveBusinesses?: boolean;
 }
