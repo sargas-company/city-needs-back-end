@@ -255,14 +255,21 @@ model Booking {
 
 model Review {
   id         String   @id @default(uuid())
-  bookingId  String   @unique
+  /// Exactly one of bookingId / needId is set — enforced by the `reviews_single_source`
+  /// CHECK constraint in the migration, which Prisma cannot express.
+  bookingId  String?  @unique
+  needId     String?  @unique
+  /// The accepted offer of the reviewed need, kept for traceability. Null for booking reviews.
+  offerId    String?
   businessId String
   userId     String
   rating     Int
   comment    String?
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
-  booking    Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  booking    Booking? @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  need       Need?    @relation(fields: [needId], references: [id], onDelete: Cascade)
+  offer      Offer?   @relation(fields: [offerId], references: [id], onDelete: SetNull)
   business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -954,6 +961,7 @@ enum NotificationType {
   GAMIFICATION_LEVEL_UP
   NEED_CREATED_NEARBY
   NEED_FEEDBACK_REQUEST
+  NEED_REVIEW_REQUEST
   OFFER_CREATED
   OFFER_ACCEPTED
   CHAT_MESSAGE
@@ -1349,6 +1357,7 @@ model Need {
   businessExposures      NeedBusinessExposure[]
   auditLogs              NeedAuditLog[]
   businessResponses      BusinessNeedResponse[]
+  review                 Review?
 
   matchedBusinessCount Int?
   noMatchReason        NeedNoMatchReason?
@@ -1366,6 +1375,12 @@ model Need {
   /// restores a non-active status, so a need never becomes reachable again.
   closedAt             DateTime?
 
+  /// Review prompts sent for this need (push on completion + cron reminders), capped by the
+  /// reminder job. Dismissal is permanent for prompts only — the user can still review later.
+  reviewPromptCount      Int       @default(0)
+  reviewPromptLastSentAt DateTime?
+  reviewDismissedAt      DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -1373,6 +1388,7 @@ model Need {
   @@index([status, createdAt])
   @@index([status, expiresAt])
   @@index([status, inProgressAt])
+  @@index([status, reviewPromptLastSentAt])
   @@index([userId])
   @@index([userId, createdAt])
   @@index([categoryId, status])
@@ -1423,6 +1439,7 @@ model Offer {
   need        Need     @relation("NeedOffers", fields: [needId], references: [id], onDelete: Cascade)
   business    Business @relation("BusinessOffers", fields: [businessId], references: [id], onDelete: Cascade)
   selectedFor Need?    @relation("SelectedOffer")
+  reviews     Review[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

@@ -10,6 +10,7 @@ import {
   NeedOutcomeStatus,
   NeedStatus,
   NeedUrgency,
+  NotificationType,
   OfferStatus,
   Prisma,
   ServiceAreaType,
@@ -28,6 +29,7 @@ import {
   NeedFeedbackResponseDto,
   NeedListResponseDto,
   NeedResponseDto,
+  NeedReviewDismissResponseDto,
   NeedStatusChangeResponseDto,
 } from './dto/need-response.dto';
 import { RecordBusinessNeedResponseDto } from './dto/record-business-need-response.dto';
@@ -38,6 +40,7 @@ import {
   resolveNeedAvailability,
   toBusinessServiceArea,
 } from './need-availability';
+import { reviewRequestBody } from './need-review-prompt';
 import { NEED_ACTIVE_STATUSES, NEED_CANCELLABLE_STATUSES } from './need-status.constants';
 
 import type { NeedAvailability } from './need-availability';
@@ -103,6 +106,14 @@ const NEED_SELECT = {
     },
     orderBy: { updatedAt: 'desc' },
   },
+  // The business behind the accepted offer — who the author gets to review once it is done.
+  selectedOffer: {
+    select: {
+      businessId: true,
+      business: { select: { name: true, logo: { select: { url: true } } } },
+    },
+  },
+  review: { select: { id: true } },
 } satisfies Prisma.NeedSelect;
 
 type NeedRow = Prisma.NeedGetPayload<{ select: typeof NEED_SELECT }>;
@@ -304,7 +315,60 @@ export class NeedService {
       myOfferId: offer?.id ?? null,
       myResponse: response?.response ?? null,
       availability,
+      viewerIsAuthor: false,
     });
+  }
+
+  /**
+   * The need the "how did it go?" popup asks about on the next app launch: the author's earliest-closed
+   * completed need with an accepted offer that has neither a review nor a dismissal. One at a
+   * time on purpose — the app shows at most one popup per session.
+   */
+  async getPendingReviewNeed(userId: string): Promise<NeedResponseDto | null> {
+    const need = await this.prisma.need.findFirst({
+      where: {
+        userId,
+        status: NeedStatus.COMPLETED,
+        selectedOfferId: { not: null },
+        review: { is: null },
+        reviewDismissedAt: null,
+      },
+      select: NEED_SELECT,
+      orderBy: [{ closedAt: 'asc' }, { id: 'asc' }],
+    });
+
+    return need ? NeedService.toDto(need) : null;
+  }
+
+  /**
+   * Stops the review popup and reminders for this need for good. Reviewing stays possible from
+   * the need details — only the prompting ends. Repeating the call keeps the first moment.
+   */
+  async dismissReviewPrompt(userId: string, needId: string): Promise<NeedReviewDismissResponseDto> {
+    const need = await this.prisma.need.findUnique({
+      where: { id: needId },
+      select: { userId: true, status: true, reviewDismissedAt: true },
+    });
+
+    if (!need || need.userId !== userId) {
+      throw new NotFoundException('Need not found');
+    }
+
+    if (need.status !== NeedStatus.COMPLETED) {
+      throw new BadRequestException(`Review prompt cannot be dismissed: status is ${need.status}`);
+    }
+
+    if (need.reviewDismissedAt) {
+      return { id: needId, reviewDismissedAt: need.reviewDismissedAt.toISOString() }; // idempotent
+    }
+
+    const { reviewDismissedAt } = await this.prisma.need.update({
+      where: { id: needId },
+      data: { reviewDismissedAt: new Date() },
+      select: { reviewDismissedAt: true },
+    });
+
+    return { id: needId, reviewDismissedAt: reviewDismissedAt!.toISOString() };
   }
 
   /**
@@ -656,7 +720,42 @@ export class NeedService {
       throw new BadRequestException(`Need cannot be completed: status is ${need.status}`);
     }
 
+    await this.sendReviewRequestOnCompletion(userId, needId);
+
     return { id: needId, status: NeedStatus.COMPLETED, updatedAt: updatedAt.toISOString() };
+  }
+
+  /**
+   * First review prompt, sent right after the user completes the need. Later reminders come
+   * from NeedFeedbackProcessor. A failed push must never fail the completion itself.
+   */
+  private async sendReviewRequestOnCompletion(userId: string, needId: string): Promise<void> {
+    try {
+      const need = await this.prisma.need.findUnique({
+        where: { id: needId },
+        select: {
+          selectedOffer: { select: { businessId: true, business: { select: { name: true } } } },
+        },
+      });
+      if (!need?.selectedOffer) return;
+
+      // Claim the prompt before sending: if the reminder cron got to this need first, it has
+      // already stamped reviewPromptLastSentAt and the user must not get a second push.
+      const claimed = await this.prisma.need.updateMany({
+        where: { id: needId, reviewPromptLastSentAt: null },
+        data: { reviewPromptCount: { increment: 1 }, reviewPromptLastSentAt: new Date() },
+      });
+      if (claimed.count === 0) return;
+
+      await this.notificationsService.sendToUser({
+        userId,
+        type: NotificationType.NEED_REVIEW_REQUEST,
+        body: reviewRequestBody(need.selectedOffer.business.name),
+        data: { needId, businessId: need.selectedOffer.businessId },
+      });
+    } catch (error: unknown) {
+      this.logger.warn(`Failed to send review request for need ${needId}: ${String(error)}`);
+    }
   }
 
   async recordBusinessResponse(
@@ -724,6 +823,8 @@ export class NeedService {
        * business — "not applicable", which is not the same answer as "unavailable".
        */
       availability?: NeedAvailability | null;
+      /** Only the need's author can review it; a business looking at the need never can. */
+      viewerIsAuthor?: boolean;
     } = {
       hasMyOffer: false,
       myOfferId: null,
@@ -732,6 +833,21 @@ export class NeedService {
   ): NeedResponseDto {
     const isFeedbackPending =
       !need.feedback && Date.now() - need.createdAt.getTime() >= 24 * 60 * 60 * 1000;
+
+    const selectedOffer = need.selectedOffer ?? null;
+    const acceptedBusiness = selectedOffer
+      ? {
+          id: selectedOffer.businessId,
+          name: selectedOffer.business.name,
+          logoUrl: selectedOffer.business.logo?.url ?? null,
+        }
+      : null;
+    const hasReview = need.review != null;
+    const canReview =
+      (extras.viewerIsAuthor ?? true) &&
+      need.status === NeedStatus.COMPLETED &&
+      acceptedBusiness !== null &&
+      !hasReview;
 
     let outcomeStatus: NeedOutcomeStatus = NeedOutcomeStatus.PENDING;
     if (need.feedback) {
@@ -771,6 +887,9 @@ export class NeedService {
         : null,
       outcomeStatus,
       isFeedbackPending,
+      acceptedBusiness,
+      hasReview,
+      canReview,
       expiresAt: need.expiresAt.toISOString(),
       createdAt: need.createdAt.toISOString(),
       updatedAt: need.updatedAt.toISOString(),

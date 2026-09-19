@@ -1,6 +1,7 @@
 // src/modules/review/review.swagger.ts
 import { applyDecorators } from '@nestjs/common';
 import {
+  ApiBadRequestResponse,
   ApiBearerAuth,
   ApiCreatedResponse,
   ApiForbiddenResponse,
@@ -21,7 +22,12 @@ export function SwaggerCreateReview() {
   return applyDecorators(
     ApiTags('Reviews'),
     ApiBearerAuth(),
-    ApiOperation({ summary: 'Create review for completed booking' }),
+    ApiOperation({
+      summary: 'Create review for a completed booking or a completed need',
+      description:
+        'Send exactly one of bookingId / needId. For a need the reviewed business is the one ' +
+        'whose offer was accepted.',
+    }),
     ApiCreatedResponse({
       description: 'Review created successfully',
       type: ReviewResponseDto,
@@ -29,11 +35,16 @@ export function SwaggerCreateReview() {
     ApiUnauthorizedResponse({
       description: 'User is not authenticated',
     }),
+    ApiBadRequestResponse({
+      description:
+        'Not exactly one of bookingId / needId, source not completed, need has no accepted ' +
+        'offer, or a review already exists',
+    }),
     ApiForbiddenResponse({
-      description: 'User cannot review this booking',
+      description: 'User cannot review this booking / need',
     }),
     ApiNotFoundResponse({
-      description: 'Booking not found',
+      description: 'Booking or need not found',
     }),
   );
 }

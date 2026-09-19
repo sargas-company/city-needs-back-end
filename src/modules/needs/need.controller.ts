@@ -28,9 +28,11 @@ import {
   SwaggerCancelNeed,
   SwaggerCompleteNeed,
   SwaggerCreateNeed,
+  SwaggerDismissReviewPrompt,
   SwaggerGetMyNeeds,
   SwaggerGetNearbyNeeds,
   SwaggerGetNeedById,
+  SwaggerGetPendingReviewNeed,
   SwaggerSubmitNeedFeedback,
 } from './need.swagger';
 import { GetOffersByNeedQueryDto } from '../offers/dto/get-offers-by-need-query.dto';
@@ -71,6 +73,14 @@ export class NeedController {
   async getNearby(@CurrentUser() user: User, @Query() query: GetNearbyNeedsQueryDto) {
     const result = await this.needService.getNearbyNeeds(user.id, query);
     return successResponse(result);
+  }
+
+  // Declared before `:id` so the literal segment is not parsed as a need id.
+  @Get('pending-review')
+  @SwaggerGetPendingReviewNeed()
+  async getPendingReview(@CurrentUser() user: User) {
+    const need = await this.needService.getPendingReviewNeed(user.id);
+    return successResponse({ data: need });
   }
 
   @Get(':id')
@@ -128,6 +138,18 @@ export class NeedController {
   @SwaggerCompleteNeed()
   async complete(@CurrentUser() user: User, @Param('id', new ParseUUIDPipe()) needId: string) {
     const result = await this.needService.completeNeed(user.id, needId);
+    return successResponse({ data: result });
+  }
+
+  @Post(':id/review-dismiss')
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @SwaggerDismissReviewPrompt()
+  async dismissReviewPrompt(
+    @CurrentUser() user: User,
+    @Param('id', new ParseUUIDPipe()) needId: string,
+  ) {
+    const result = await this.needService.dismissReviewPrompt(user.id, needId);
     return successResponse({ data: result });
   }
 

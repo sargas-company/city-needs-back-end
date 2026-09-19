@@ -18,6 +18,7 @@ import {
   NeedFeedbackResponseDto,
   NeedListResponseDto,
   NeedResponseDto,
+  NeedReviewDismissResponseDto,
   NeedStatusChangeResponseDto,
 } from './dto/need-response.dto';
 
@@ -159,5 +160,38 @@ export function SwaggerCompleteNeed() {
     ApiOkResponse({ description: 'Need completed', type: NeedStatusChangeResponseDto }),
     ApiNotFoundResponse({ description: 'Need not found' }),
     ApiBadRequestResponse({ description: 'Need is not in progress' }),
+  );
+}
+
+export function SwaggerGetPendingReviewNeed() {
+  return applyDecorators(
+    ...COMMON,
+    ApiOperation({
+      summary: 'Get the need to prompt a review for',
+      description:
+        'The earliest COMPLETED need with an accepted offer that has no review and whose review ' +
+        'prompt was not dismissed. `data` is null when there is nothing to prompt for.',
+    }),
+    ApiOkResponse({ description: 'Need awaiting a review, or null', type: NeedResponseDto }),
+  );
+}
+
+export function SwaggerDismissReviewPrompt() {
+  return applyDecorators(
+    ...COMMON,
+    ApiOperation({
+      summary: 'Stop prompting for a review of a need',
+      description:
+        'Permanently stops the review popup and reminders for this need. The need can still be ' +
+        'reviewed from its details. Repeating the call keeps the first dismissal time.',
+    }),
+    ApiParam({
+      name: 'id',
+      description: 'Need ID',
+      example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890',
+    }),
+    ApiOkResponse({ description: 'Review prompt dismissed', type: NeedReviewDismissResponseDto }),
+    ApiNotFoundResponse({ description: 'Need not found' }),
+    ApiBadRequestResponse({ description: 'Need is not completed' }),
   );
 }

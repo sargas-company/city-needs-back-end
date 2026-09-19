@@ -1,5 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { BusinessNeedResponseType, NeedOutcomeStatus, NeedStatus, NeedUrgency } from '@prisma/client';
+import {
+  BusinessNeedResponseType,
+  NeedOutcomeStatus,
+  NeedStatus,
+  NeedUrgency,
+} from '@prisma/client';
 
 import { NEED_OUT_OF_REACH_MESSAGE, NeedUnavailableReason } from '../need-availability';
 
@@ -111,6 +116,18 @@ export class NeedCategoryDto {
   gracePeriodHours!: number | null;
 }
 
+/** The business whose offer the author accepted — the one a review of this need goes to. */
+export class NeedAcceptedBusinessDto {
+  @ApiProperty({ example: 'd1e2f3a4-b5c6-7890-abcd-ef1234567890' })
+  id!: string;
+
+  @ApiProperty({ example: 'Quick Fix Plumbing' })
+  name!: string;
+
+  @ApiPropertyOptional({ nullable: true, example: 'https://example.com/logo.png' })
+  logoUrl!: string | null;
+}
+
 export class NeedCursorMetaDto {
   @ApiProperty({
     nullable: true,
@@ -194,6 +211,25 @@ export class NeedResponseDto {
   })
   isFeedbackPending!: boolean;
 
+  @ApiPropertyOptional({
+    type: NeedAcceptedBusinessDto,
+    nullable: true,
+    description: 'The business whose offer was accepted. Null while no offer is accepted.',
+  })
+  acceptedBusiness!: NeedAcceptedBusinessDto | null;
+
+  @ApiProperty({ example: false, description: 'True once the author has reviewed this need' })
+  hasReview!: boolean;
+
+  @ApiProperty({
+    example: true,
+    description:
+      'True when the viewer may review this need now: they are its author, it is COMPLETED, ' +
+      'an offer was accepted and no review exists yet. Drives the review CTA and the ' +
+      '"Review pending" badge.',
+  })
+  canReview!: boolean;
+
   @ApiProperty({ example: '2026-04-03T10:00:00.000Z' })
   expiresAt!: string;
 
@@ -217,6 +253,14 @@ export class NeedStatusChangeResponseDto {
 
   @ApiProperty({ example: '2026-04-06T10:00:00.000Z' })
   updatedAt!: string;
+}
+
+export class NeedReviewDismissResponseDto {
+  @ApiProperty({ example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890' })
+  id!: string;
+
+  @ApiProperty({ example: '2026-04-06T10:00:00.000Z' })
+  reviewDismissedAt!: string;
 }
 
 export class NearbyNeedUserAvatarDto {

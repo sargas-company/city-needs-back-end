@@ -4,6 +4,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import {
   NeedStatus,
   NeedUrgency,
+  NotificationType,
   OfferStatus,
   Prisma,
   ServiceAreaType,
@@ -67,6 +68,19 @@ const makeNeedRow = (overrides = {}) => ({
  * `getNeedById` re-reads the need's availability for the looking business, so the business row
  * now carries a service area and the raw availability query has to answer.
  */
+/** A completed need whose accepted offer came from BUSINESS_ID — the reviewable case. */
+const makeReviewableNeedRow = (overrides = {}) =>
+  makeNeedRow({
+    status: NeedStatus.COMPLETED,
+    selectedOfferId: 'offer-uuid-1',
+    selectedOffer: {
+      businessId: BUSINESS_ID,
+      business: { name: 'Quick Fix Plumbing', logo: { url: 'https://cdn.test/logo.png' } },
+    },
+    review: null,
+    ...overrides,
+  });
+
 const makeBusinessRow = (overrides = {}) => ({
   id: BUSINESS_ID,
   serviceAreaType: ServiceAreaType.RADIUS,
@@ -113,7 +127,9 @@ describe('NeedService', () => {
     need: {
       create: jest.Mock;
       findMany: jest.Mock;
+      findFirst: jest.Mock;
       findUnique: jest.Mock;
+      update: jest.Mock;
       updateMany: jest.Mock;
       count: jest.Mock;
     };
@@ -124,7 +140,7 @@ describe('NeedService', () => {
     needView: { upsert: jest.Mock };
     businessNeedResponse: { findUnique: jest.Mock };
   };
-  let notificationsService: { sendNeedCreatedNotification: jest.Mock };
+  let notificationsService: { sendNeedCreatedNotification: jest.Mock; sendToUser: jest.Mock };
 
   const setupTransaction = () => {
     prisma.$transaction.mockImplementation((cb: (tx: typeof prisma) => Promise<unknown>) =>
@@ -139,7 +155,9 @@ describe('NeedService', () => {
       need: {
         create: jest.fn(),
         findMany: jest.fn(),
+        findFirst: jest.fn(),
         findUnique: jest.fn(),
+        update: jest.fn(),
         updateMany: jest.fn(),
         count: jest.fn(),
       },
@@ -153,6 +171,7 @@ describe('NeedService', () => {
 
     notificationsService = {
       sendNeedCreatedNotification: jest.fn().mockResolvedValue(undefined),
+      sendToUser: jest.fn().mockResolvedValue(undefined),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -903,6 +922,265 @@ describe('NeedService', () => {
       await expect(service.completeNeed(USER_ID, NEED_ID)).rejects.toThrow(
         'Need cannot be completed: status is OPEN',
       );
+    });
+
+    describe('review request push', () => {
+      const withAcceptedOffer = {
+        selectedOffer: { businessId: BUSINESS_ID, business: { name: 'Acme Plumbing' } },
+      };
+
+      it('should send NEED_REVIEW_REQUEST naming the accepted business and stamp the prompt', async () => {
+        prisma.need.updateMany
+          .mockResolvedValueOnce({ count: 1 }) // completion
+          .mockResolvedValueOnce({ count: 1 }); // prompt claim
+        prisma.need.findUnique.mockResolvedValue(withAcceptedOffer);
+
+        await service.completeNeed(USER_ID, NEED_ID);
+
+        expect(prisma.need.updateMany).toHaveBeenLastCalledWith({
+          where: { id: NEED_ID, reviewPromptLastSentAt: null },
+          data: { reviewPromptCount: { increment: 1 }, reviewPromptLastSentAt: expect.any(Date) },
+        });
+        expect(notificationsService.sendToUser).toHaveBeenCalledWith({
+          userId: USER_ID,
+          type: NotificationType.NEED_REVIEW_REQUEST,
+          body: expect.stringContaining('Acme Plumbing'),
+          data: { needId: NEED_ID, businessId: BUSINESS_ID },
+        });
+      });
+
+      it('should not send when the need has no accepted offer', async () => {
+        prisma.need.updateMany.mockResolvedValue({ count: 1 });
+        prisma.need.findUnique.mockResolvedValue({ selectedOffer: null });
+
+        await service.completeNeed(USER_ID, NEED_ID);
+
+        expect(prisma.need.updateMany).toHaveBeenCalledTimes(1);
+        expect(notificationsService.sendToUser).not.toHaveBeenCalled();
+      });
+
+      it('should not send when the reminder cron already claimed the prompt', async () => {
+        prisma.need.updateMany
+          .mockResolvedValueOnce({ count: 1 })
+          .mockResolvedValueOnce({ count: 0 });
+        prisma.need.findUnique.mockResolvedValue(withAcceptedOffer);
+
+        await service.completeNeed(USER_ID, NEED_ID);
+
+        expect(notificationsService.sendToUser).not.toHaveBeenCalled();
+      });
+
+      it('should still complete the need when sending fails', async () => {
+        prisma.need.updateMany
+          .mockResolvedValueOnce({ count: 1 })
+          .mockResolvedValueOnce({ count: 1 });
+        prisma.need.findUnique.mockResolvedValue(withAcceptedOffer);
+        notificationsService.sendToUser.mockRejectedValue(new Error('queue down'));
+        jest.spyOn(service['logger'], 'warn').mockImplementation();
+
+        const result = await service.completeNeed(USER_ID, NEED_ID);
+
+        expect(result.status).toBe(NeedStatus.COMPLETED);
+      });
+
+      it('should not resend on an idempotent repeat', async () => {
+        prisma.need.updateMany.mockResolvedValue({ count: 0 });
+        prisma.need.findUnique.mockResolvedValue({
+          userId: USER_ID,
+          status: NeedStatus.COMPLETED,
+          updatedAt: new Date(),
+        });
+
+        await service.completeNeed(USER_ID, NEED_ID);
+
+        expect(notificationsService.sendToUser).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  // ── review fields ─────────────────────────────────────────────────────────
+
+  describe('review fields', () => {
+    it('should expose the accepted business and allow a review of a completed need', async () => {
+      prisma.need.findUnique.mockResolvedValue(makeReviewableNeedRow());
+
+      const result = await service.getNeedById(USER_ID, UserRole.END_USER, NEED_ID);
+
+      expect(result.acceptedBusiness).toEqual({
+        id: BUSINESS_ID,
+        name: 'Quick Fix Plumbing',
+        logoUrl: 'https://cdn.test/logo.png',
+      });
+      expect(result.hasReview).toBe(false);
+      expect(result.canReview).toBe(true);
+    });
+
+    it('should return a null logoUrl for a business without a logo', async () => {
+      prisma.need.findUnique.mockResolvedValue(
+        makeReviewableNeedRow({
+          selectedOffer: { businessId: BUSINESS_ID, business: { name: 'No Logo', logo: null } },
+        }),
+      );
+
+      const result = await service.getNeedById(USER_ID, UserRole.END_USER, NEED_ID);
+
+      expect(result.acceptedBusiness?.logoUrl).toBeNull();
+    });
+
+    it('should not allow a second review once one exists', async () => {
+      prisma.need.findUnique.mockResolvedValue(makeReviewableNeedRow({ review: { id: 'rev-1' } }));
+
+      const result = await service.getNeedById(USER_ID, UserRole.END_USER, NEED_ID);
+
+      expect(result.hasReview).toBe(true);
+      expect(result.canReview).toBe(false);
+    });
+
+    it('should not allow a review of a need that is not completed', async () => {
+      prisma.need.findUnique.mockResolvedValue(
+        makeReviewableNeedRow({ status: NeedStatus.IN_PROGRESS }),
+      );
+
+      const result = await service.getNeedById(USER_ID, UserRole.END_USER, NEED_ID);
+
+      expect(result.acceptedBusiness).not.toBeNull();
+      expect(result.canReview).toBe(false);
+    });
+
+    it('should not allow a review of a completed need without an accepted offer', async () => {
+      prisma.need.findUnique.mockResolvedValue(
+        makeReviewableNeedRow({ selectedOfferId: null, selectedOffer: null }),
+      );
+
+      const result = await service.getNeedById(USER_ID, UserRole.END_USER, NEED_ID);
+
+      expect(result.acceptedBusiness).toBeNull();
+      expect(result.canReview).toBe(false);
+    });
+
+    it('should never let a business looking at the need review it', async () => {
+      // The business once offered on it, so the completed need stays readable for it.
+      prisma.need.findUnique.mockResolvedValue(makeReviewableNeedRow());
+      prisma.business.findUnique.mockResolvedValue(makeBusinessRow());
+      prisma.$queryRaw.mockResolvedValue([
+        makeAvailabilityRow({ status: NeedStatus.COMPLETED, hasOffer: true }),
+      ]);
+      prisma.offer.findFirst.mockResolvedValue(null);
+      prisma.needView.upsert.mockResolvedValue({});
+
+      const result = await service.getNeedById(USER_ID, UserRole.BUSINESS_OWNER, NEED_ID);
+
+      expect(result.canReview).toBe(false);
+    });
+
+    it('should carry the review fields in the needs list', async () => {
+      prisma.need.findMany.mockResolvedValue([makeReviewableNeedRow()]);
+
+      const result = await service.getMyNeeds(USER_ID, {});
+
+      expect(result.data[0].canReview).toBe(true);
+      expect(result.data[0].acceptedBusiness?.id).toBe(BUSINESS_ID);
+    });
+  });
+
+  // ── getPendingReviewNeed ──────────────────────────────────────────────────
+
+  describe('getPendingReviewNeed', () => {
+    it('should look up the earliest completed, accepted, unreviewed, undismissed need', async () => {
+      prisma.need.findFirst.mockResolvedValue(makeReviewableNeedRow());
+
+      const result = await service.getPendingReviewNeed(USER_ID);
+
+      expect(result?.id).toBe(NEED_ID);
+      expect(result?.canReview).toBe(true);
+      expect(prisma.need.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            userId: USER_ID,
+            status: NeedStatus.COMPLETED,
+            selectedOfferId: { not: null },
+            review: { is: null },
+            reviewDismissedAt: null,
+          },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        }),
+      );
+    });
+
+    it('should return null when nothing awaits a review', async () => {
+      prisma.need.findFirst.mockResolvedValue(null);
+
+      await expect(service.getPendingReviewNeed(USER_ID)).resolves.toBeNull();
+    });
+  });
+
+  // ── dismissReviewPrompt ───────────────────────────────────────────────────
+
+  describe('dismissReviewPrompt', () => {
+    it('should stamp reviewDismissedAt on a completed need', async () => {
+      const dismissedAt = new Date('2026-09-18T12:00:00.000Z');
+      prisma.need.findUnique.mockResolvedValue({
+        userId: USER_ID,
+        status: NeedStatus.COMPLETED,
+        reviewDismissedAt: null,
+      });
+      prisma.need.update.mockResolvedValue({ reviewDismissedAt: dismissedAt });
+
+      const result = await service.dismissReviewPrompt(USER_ID, NEED_ID);
+
+      expect(result).toEqual({ id: NEED_ID, reviewDismissedAt: dismissedAt.toISOString() });
+      expect(prisma.need.update).toHaveBeenCalledWith({
+        where: { id: NEED_ID },
+        data: { reviewDismissedAt: expect.any(Date) },
+        select: { reviewDismissedAt: true },
+      });
+    });
+
+    it('should keep the first dismissal on a repeated call', async () => {
+      const firstDismissal = new Date('2026-09-17T08:00:00.000Z');
+      prisma.need.findUnique.mockResolvedValue({
+        userId: USER_ID,
+        status: NeedStatus.COMPLETED,
+        reviewDismissedAt: firstDismissal,
+      });
+
+      const result = await service.dismissReviewPrompt(USER_ID, NEED_ID);
+
+      expect(result.reviewDismissedAt).toBe(firstDismissal.toISOString());
+      expect(prisma.need.update).not.toHaveBeenCalled();
+    });
+
+    it('should throw NotFoundException when need not found', async () => {
+      prisma.need.findUnique.mockResolvedValue(null);
+
+      await expect(service.dismissReviewPrompt(USER_ID, NEED_ID)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('should throw NotFoundException when need belongs to another user', async () => {
+      prisma.need.findUnique.mockResolvedValue({
+        userId: OTHER_USER_ID,
+        status: NeedStatus.COMPLETED,
+        reviewDismissedAt: null,
+      });
+
+      await expect(service.dismissReviewPrompt(USER_ID, NEED_ID)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('should throw BadRequestException for a need that is not completed', async () => {
+      prisma.need.findUnique.mockResolvedValue({
+        userId: USER_ID,
+        status: NeedStatus.IN_PROGRESS,
+        reviewDismissedAt: null,
+      });
+
+      await expect(service.dismissReviewPrompt(USER_ID, NEED_ID)).rejects.toThrow(
+        'Review prompt cannot be dismissed: status is IN_PROGRESS',
+      );
+      expect(prisma.need.update).not.toHaveBeenCalled();
     });
   });
 });

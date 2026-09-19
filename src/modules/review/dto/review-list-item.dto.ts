@@ -1,5 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
+export const REVIEW_SOURCES = ['BOOKING', 'NEED'] as const;
+export type ReviewSource = (typeof REVIEW_SOURCES)[number];
+
 export class ReviewListItemDto {
   @ApiProperty({ example: 'review-uuid' })
   id!: string;
@@ -15,4 +18,10 @@ export class ReviewListItemDto {
 
   @ApiPropertyOptional({ example: 'John D.' })
   authorName?: string | null;
+
+  @ApiPropertyOptional({ example: 'https://cdn.example.com/avatar.jpg' })
+  authorAvatar?: string | null;
+
+  @ApiProperty({ enum: REVIEW_SOURCES, example: 'BOOKING' })
+  source!: ReviewSource;
 }

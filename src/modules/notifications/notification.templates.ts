@@ -45,6 +45,10 @@ export const NOTIFICATION_TEMPLATES: Record<NotificationType, { title: string; b
     title: 'How did it go with your request?',
     body: 'Tell us if you were contacted or found help for your need.',
   },
+  NEED_REVIEW_REQUEST: {
+    title: '⭐ How did it go?',
+    body: 'Your Need was completed. Share your experience to help other CITY NEEDS users.',
+  },
   OFFER_CREATED: {
     title: 'New offer',
     body: 'You received a new offer for your need',
