@@ -10,6 +10,7 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import { buildNeedBusinessMatchSql } from './need-business-match.sql';
 
 import type { NeedRelatedTerms } from './need-business-match.sql';
+import type { BusinessRematchOptions } from './need-matching.jobs';
 import type { GeoPointSql } from 'src/common/sql/geo-distance.sql';
 
 type DbClient = PrismaService | Prisma.TransactionClient;
@@ -150,22 +151,43 @@ export class NeedMatchingService {
   }
 
   /**
-   * Ids of the `needs` this business offers — by category, or by a related term. Status, author
-   * and service area are the caller's to check.
+   * Categories whose needs this business offers by category alone: every category it sits in,
+   * primary or additional, plus the parent of each -- a need posted on a whole section reaches
+   * its subcategories. The in-memory twin of `buildCategoryMatchSql`, for callers that decide
+   * need by need.
+   */
+  async loadCategoryReach(client: DbClient, businessId: string): Promise<Set<string>> {
+    const rows = await client.businessCategory.findMany({
+      where: { businessId },
+      select: { categoryId: true, category: { select: { parentId: true } } },
+    });
+
+    const reach = new Set<string>();
+    for (const row of rows) {
+      reach.add(row.categoryId);
+      if (row.category.parentId) reach.add(row.category.parentId);
+    }
+    return reach;
+  }
+
+  /**
+   * Ids of the `needs` this business offers — by category (`categoryReach`, see
+   * `loadCategoryReach`), or by a related term. Status, author and service area are the
+   * caller's to check.
    *
    * One query however many needs: needs sharing a term list share a condition, and every
    * distinct condition is evaluated against this one business row at once.
    */
   async findNeedsOfferedBy(
     client: DbClient,
-    business: { id: string; categoryId: string },
+    business: { id: string; categoryReach: ReadonlySet<string> },
     needs: NeedToMatch[],
   ): Promise<Set<string>> {
     const offered = new Set<string>();
     const groups = new Map<string, { match: Prisma.Sql; needIds: string[] }>();
 
     for (const need of needs) {
-      if (need.categoryId === business.categoryId) {
+      if (business.categoryReach.has(need.categoryId)) {
         offered.add(need.id);
         continue;
       }
@@ -251,16 +273,18 @@ export class NeedMatchingService {
    * are, so that a match it no longer qualifies for is found too. Adds the matches it now has
    * and removes the ones it lost — see `removeMatchesWithoutOffer` for which of those survive.
    *
-   * With `notifyNewMatches` — a change to the business's services or name — the needs it newly
-   * matches are also reserved for a push, within the shared `SERVICE_MATCH_PUSH_CAP`; the caller
-   * sends them. Without it — the business just became ACTIVE — they only appear in its feed: a
-   * fresh business is not greeted with a push for every need already in the marketplace.
+   * With `notifyNewMatches` — a change to the business's services, name or categories — the
+   * needs it newly matches are also reserved for a push, within the shared
+   * `SERVICE_MATCH_PUSH_CAP`; the caller sends them. Without it — the business just became
+   * ACTIVE — they only appear in its feed: a fresh business is not greeted with a push for every
+   * need already in the marketplace. Needs its own categories cover are pushed only with
+   * `notifyCategoryMatches`, see `BusinessRematchOptions`.
    *
    * Returns `null` for a business that cannot match anything.
    */
   async rematchBusiness(
     businessId: string,
-    options: { notifyNewMatches: boolean },
+    options: BusinessRematchOptions,
   ): Promise<BusinessRematchResult | null> {
     const result = await this.matchBusiness(businessId, options);
 
@@ -288,7 +312,7 @@ export class NeedMatchingService {
    */
   async matchBusiness(
     businessId: string,
-    { notifyNewMatches }: { notifyNewMatches: boolean },
+    { notifyNewMatches, notifyCategoryMatches = false }: BusinessRematchOptions,
     { maxWait = REMATCH_TRANSACTION_OPTIONS.maxWait }: { maxWait?: number } = {},
   ): Promise<BusinessMatchResult | null> {
     const result = await this.prisma.$transaction(
@@ -300,7 +324,6 @@ export class NeedMatchingService {
           select: {
             id: true,
             ownerUserId: true,
-            categoryId: true,
             status: true,
             serviceAreaType: true,
             serviceRadiusKm: true,
@@ -353,9 +376,10 @@ export class NeedMatchingService {
           candidates.map((need) => need.description),
           { strict: true },
         );
+        const categoryReach = await this.loadCategoryReach(tx, business.id);
         const offered = await this.findNeedsOfferedBy(
           tx,
-          business,
+          { id: business.id, categoryReach },
           candidates.map((need, i) => ({
             id: need.id,
             categoryId: need.categoryId,
@@ -380,10 +404,11 @@ export class NeedMatchingService {
         await this.recordMatches(tx, toAdd);
         const removed = await this.removeMatchesWithoutOffer(tx, toRemove);
 
-        // Only needs from another category: a change to services or name moves related-service
-        // matches alone, so a need of the business's own category that turns up here was not
-        // brought by that change and is not news worth a push. `toAdd` follows the candidates,
-        // newest first — the order the budget is spent in.
+        // A change to services or name moves related-service matches alone, so a need the
+        // business's categories already cover that turns up here was not brought by that change
+        // and is not news worth a push. A category change is exactly what brings such needs in,
+        // so it pushes them too. `toAdd` follows the candidates, newest first — the order the
+        // budget is spent in.
         const categoryById = new Map(candidates.map((need) => [need.id, need.categoryId]));
         const needIdsToNotify = notifyNewMatches
           ? await this.reserveServiceMatchPushes(
@@ -391,7 +416,10 @@ export class NeedMatchingService {
               business.id,
               toAdd
                 .map((pair) => pair.needId)
-                .filter((needId) => categoryById.get(needId) !== business.categoryId),
+                .filter(
+                  (needId) =>
+                    notifyCategoryMatches || !categoryReach.has(categoryById.get(needId) ?? ''),
+                ),
             )
           : [];
 

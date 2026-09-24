@@ -18,6 +18,15 @@ export class BusinessProfileDto {
   @ApiProperty()
   description!: string;
 
+  @ApiProperty({ description: 'Main category' })
+  categoryId!: string;
+
+  @ApiProperty({
+    type: [String],
+    description: 'Other subcategories of the same category the business also offers',
+  })
+  additionalCategoryIds!: string[];
+
   @ApiProperty()
   serviceOnSite!: boolean;
 

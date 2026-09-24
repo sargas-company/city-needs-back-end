@@ -103,6 +103,30 @@ export class UpdateBusinessProfileDto {
   @IsBoolean()
   acceptsLongDistance?: boolean;
 
+  @ApiPropertyOptional({
+    description:
+      'New main category. Must have no subcategories: a subcategory, or a top-level category without any. ' +
+      'Omitted while additionalCategoryIds is sent — the current main category is kept. ' +
+      'An approved verification survives the change; moving into a category that requires verification ' +
+      'without one starts that category’s grace period.',
+  })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  categoryId?: string;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Full replacement of the other subcategories of the same category the business also offers. ' +
+      'Omitted while categoryId is sent — the business keeps no additional categories. ' +
+      'Duplicates and the main category are ignored.',
+  })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  additionalCategoryIds?: string[];
+
   @ApiPropertyOptional({ type: [UpdateBusinessHoursDto] })
   @IsOptional()
   @IsArray()

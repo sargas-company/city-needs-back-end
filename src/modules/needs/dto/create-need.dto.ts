@@ -18,7 +18,9 @@ import { MAX_PRICE_CENTS } from 'src/modules/business/business.constants';
 
 export class CreateNeedDto {
   @ApiProperty({
-    description: 'Category ID the need belongs to',
+    description:
+      'Category the need belongs to: a top-level category (reaches its whole section) or one of ' +
+      'its subcategories (reaches only that specialty). Must be available for selection.',
     example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890',
   })
   @IsUUID()

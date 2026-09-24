@@ -36,6 +36,7 @@ import { StorageService } from 'src/storage/storage.service';
 const execFileAsync = promisify(execFile);
 
 import { LONG_DISTANCE_THRESHOLD_KM } from './business.constants';
+import { BusinessCategoryChange, changeBusinessCategories } from './change-business-categories';
 import { BusinessProfileDto } from './dto/business-profile.dto';
 import { BusinessPublicResponseDto } from './dto/business-public-response.dto';
 import { UpdateBusinessProfileDto } from './dto/update-business-profile.dto';
@@ -522,9 +523,15 @@ export class BusinessService {
       serviceRadiusKm,
       acceptsLongDistance,
       businessHours,
+      categoryId,
+      additionalCategoryIds,
     } = dto;
 
-    if (price === null) {
+    const categoryChangeRequested = categoryId !== undefined || additionalCategoryIds !== undefined;
+
+    // With a category change the rule is checked against the new category, inside the
+    // transaction below.
+    if (price === null && !categoryChangeRequested) {
       const category = await this.prisma.category.findUnique({
         where: { id: business.categoryId },
         select: { slug: true },
@@ -586,7 +593,28 @@ export class BusinessService {
     // it as the cut-off between "history that predates this change" and the change itself.
     const changedAt = new Date();
 
-    const updated = await this.prisma.$transaction(async (tx) => {
+    const { updated, categoryChange } = await this.prisma.$transaction(async (tx) => {
+      let categoryChange: BusinessCategoryChange | null = null;
+      if (categoryChangeRequested) {
+        categoryChange = await changeBusinessCategories(
+          tx,
+          business,
+          categoryId ?? business.categoryId,
+          additionalCategoryIds,
+        );
+
+        // Leaving Realtors without sending a price would leave a priced category unpriced.
+        // Throwing here rolls the category change back with everything else.
+        const effectivePrice = price !== undefined ? price : business.price;
+        if (
+          effectivePrice === null &&
+          (price === null || categoryChange.changed) &&
+          categoryChange.primary.slug !== REALTORS_CATEGORY_SLUG
+        ) {
+          throw new BadRequestException('Price is required');
+        }
+      }
+
       const updatedBusiness = await tx.business.update({
         where: { id: business.id },
         data: updateData,
@@ -615,7 +643,7 @@ export class BusinessService {
         await this.businessHoursService.setBusinessHoursTx(tx, business.id, businessHours);
       }
 
-      return updatedBusiness;
+      return { updated: updatedBusiness, categoryChange };
     });
 
     // After the transaction, never inside it: the queue has no part in the database
@@ -632,9 +660,25 @@ export class BusinessService {
     // The business name is one of the fields related-service terms match on. Same after-commit
     // rule as the backfill above; rematched inside the request, so the owner's marketplace feed
     // already reflects the new name when they refetch it.
-    if (name !== undefined && name !== business.name) {
-      await this.notificationsService.rematchBusinessNow(business.id, { notifyNewMatches: true });
+    // A category change moves the business into other needs' reach just like a rename does,
+    // and unlike a rename it brings in needs of its own categories -- those are news too.
+    const nameChanged = name !== undefined && name !== business.name;
+    const categoriesChanged = categoryChange?.changed === true;
+    if (nameChanged || categoriesChanged) {
+      await this.notificationsService.rematchBusinessNow(business.id, {
+        notifyNewMatches: true,
+        notifyCategoryMatches: categoriesChanged,
+      });
     }
+
+    const linkedCategoryIds = categoryChange
+      ? categoryChange.categoryIds
+      : (
+          await this.prisma.businessCategory.findMany({
+            where: { businessId: business.id },
+            select: { categoryId: true },
+          })
+        ).map((row) => row.categoryId);
 
     return {
       id: updated.id,
@@ -642,6 +686,8 @@ export class BusinessService {
       phone: updated.phone,
       price: updated.price,
       description: updated.description,
+      categoryId: updated.categoryId,
+      additionalCategoryIds: linkedCategoryIds.filter((id) => id !== updated.categoryId),
       serviceOnSite: updated.serviceOnSite,
       serviceInStudio: updated.serviceInStudio,
       bookingMode: updated.bookingMode,

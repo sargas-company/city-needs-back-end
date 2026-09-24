@@ -2,6 +2,7 @@
 
 import { NeedStatus, Prisma, ServiceAreaType } from '@prisma/client';
 import { withinServiceAreaSql } from 'src/common/sql/geo-distance.sql';
+import { buildCategoryMatchSql } from 'src/modules/notifications/need-business-match.sql';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 import { NEED_ACTIVE_STATUSES } from './need-status.constants';
@@ -21,10 +22,15 @@ export enum NeedUnavailableReason {
   /** Outside the business's service area — almost always because it shrank its radius. */
   OUT_OF_SERVICE_AREA = 'OUT_OF_SERVICE_AREA',
   /**
-   * Not in the business's category, and no longer matched to it through a related service —
+   * Not in the business's categories, and no longer matched to it through a related service —
    * almost always because the business removed or renamed the service it matched on.
    */
   SERVICE_MISMATCH = 'SERVICE_MISMATCH',
+  /**
+   * The same mismatch, but the business changed its categories after the need was posted — so
+   * the category change is what took the need away, not a service.
+   */
+  CATEGORY_MISMATCH = 'CATEGORY_MISMATCH',
   /** Taken, finished or called off: alive, but not taking offers. */
   CLOSED = 'CLOSED',
   /** The row is gone entirely. */
@@ -48,6 +54,7 @@ export const NEED_UNAVAILABLE_MESSAGES: Record<NeedUnavailableReason, string> = 
   [NeedUnavailableReason.OUT_OF_SERVICE_AREA]: NEED_OUT_OF_REACH_MESSAGE,
   [NeedUnavailableReason.SERVICE_MISMATCH]:
     'This need no longer matches the services your business offers.',
+  [NeedUnavailableReason.CATEGORY_MISMATCH]: 'This need no longer matches your business category.',
   [NeedUnavailableReason.CLOSED]: 'This need is closed and is no longer taking offers.',
   [NeedUnavailableReason.GONE]: 'This need is no longer available.',
 };
@@ -73,9 +80,10 @@ export function needUnavailable(reason: NeedUnavailableReason): NeedAvailability
  * business row for their own reasons, so this is passed in rather than re-fetched.
  */
 export interface BusinessServiceArea {
+  /** Needs of its categories are always the business's to answer; others need a match row. */
   id: string;
-  /** Needs of this category are always the business's to answer; others need a match row. */
-  categoryId: string | null;
+  /** Needs posted before this moment that no longer match it read as CATEGORY_MISMATCH. */
+  categoriesChangedAt: Date | null;
   serviceAreaType: ServiceAreaType;
   serviceRadiusKm: number;
   lat: number | null;
@@ -105,6 +113,7 @@ interface NeedAvailabilityRow {
   id: string;
   status: NeedStatus;
   expiresAt: Date | null;
+  createdAt: Date;
   withinServiceArea: boolean;
   offersService: boolean;
   hasOffer: boolean;
@@ -114,14 +123,14 @@ interface NeedAvailabilityRow {
 
 export function toBusinessServiceArea(business: {
   id: string;
-  categoryId: string | null;
+  categoriesChangedAt: Date | null;
   serviceAreaType: ServiceAreaType;
   serviceRadiusKm: number;
   location: { lat: number; lng: number } | null;
 }): BusinessServiceArea {
   return {
     id: business.id,
-    categoryId: business.categoryId,
+    categoriesChangedAt: business.categoriesChangedAt,
     serviceAreaType: business.serviceAreaType,
     serviceRadiusKm: business.serviceRadiusKm,
     lat: business.location?.lat ?? null,
@@ -189,17 +198,17 @@ export async function resolveNeedAvailability(
       n.id,
       n.status::text AS status,
       n."expiresAt",
+      n."createdAt",
       COALESCE(${withinServiceAreaExpr}, FALSE) AS "withinServiceArea",
-      -- The same two ways the marketplace feed lets a need in: its category, or a match row
-      -- written by need matching (a related service). COALESCE covers a business with no
-      -- category, whose comparison is NULL.
-      COALESCE(
-        n."categoryId" = ${business.categoryId}
+      -- The same two ways the marketplace feed lets a need in: one of the business's categories
+      -- (the need's own, or a subcategory of a section-level need), or a match row written by
+      -- need matching (a related service).
+      (
+        ${buildCategoryMatchSql(Prisma.raw('n."categoryId"'), Prisma.sql`${business.id}`)}
         OR EXISTS (
           SELECT 1 FROM need_business_matches m
            WHERE m."needId" = n.id AND m."businessId" = ${business.id}
-        ),
-        FALSE
+        )
       ) AS "offersService",
       EXISTS (
         SELECT 1 FROM offers o
@@ -219,7 +228,7 @@ export async function resolveNeedAvailability(
 
   for (const row of rows) {
     result.set(row.id, {
-      availability: classify(row, now),
+      availability: classify(row, business, now),
       hasClaim: row.hasOffer || row.wasNotified || row.wasViewed,
     });
   }
@@ -237,7 +246,11 @@ export async function resolveNeedAvailability(
  * dropping the service it matched on, because its offer is still live and the customer may
  * still pick it.
  */
-function classify(row: NeedAvailabilityRow, now: Date): NeedAvailability {
+function classify(
+  row: NeedAvailabilityRow,
+  business: BusinessServiceArea,
+  now: Date,
+): NeedAvailability {
   if (row.status === NeedStatus.EXPIRED || (row.expiresAt !== null && row.expiresAt <= now)) {
     return needUnavailable(NeedUnavailableReason.EXPIRED);
   }
@@ -251,7 +264,17 @@ function classify(row: NeedAvailabilityRow, now: Date): NeedAvailability {
   }
 
   if (!row.offersService && !row.hasOffer) {
-    return needUnavailable(NeedUnavailableReason.SERVICE_MISMATCH);
+    // A category change after the need was posted is what took it away. Otherwise it was
+    // outside the business's categories all along and reached it only through a related
+    // service, which has since gone.
+    const categoriesChangedSince =
+      business.categoriesChangedAt !== null && business.categoriesChangedAt > row.createdAt;
+
+    return needUnavailable(
+      categoriesChangedSince
+        ? NeedUnavailableReason.CATEGORY_MISMATCH
+        : NeedUnavailableReason.SERVICE_MISMATCH,
+    );
   }
 
   return NEED_AVAILABLE;

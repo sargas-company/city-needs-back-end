@@ -21,7 +21,11 @@ import { FirebaseService } from 'src/firebase/firebase.service';
 import { NEED_ACTIVE_STATUSES } from 'src/modules/needs/need-status.constants';
 import { PrismaService } from 'src/prisma/prisma.service';
 
-import { buildNeedBusinessMatchSql } from './need-business-match.sql';
+import {
+  buildCategoryMatchSql,
+  buildNeedBusinessMatchSql,
+  businessOffersCategoryWhere,
+} from './need-business-match.sql';
 import {
   NEED_REFRESH_MATCH_COUNTERS_JOB,
   NEED_REMATCH_ACTIVE_NEEDS_JOB,
@@ -572,9 +576,12 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
    * cannot be rolled back, so it must never go out for a reservation that might be.
    */
   private async processBusinessRematch(job: Job<NeedRematchBusinessJobPayload>): Promise<void> {
-    const { businessId, notifyNewMatches = false } = job.data;
+    const { businessId, notifyNewMatches = false, notifyCategoryMatches = false } = job.data;
 
-    const result = await this.needMatching.rematchBusiness(businessId, { notifyNewMatches });
+    const result = await this.needMatching.rematchBusiness(businessId, {
+      notifyNewMatches,
+      notifyCategoryMatches,
+    });
 
     if (!result) {
       return;
@@ -626,22 +633,27 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
    * Narrows down why the radius query came back empty, from the broadest cause to the narrowest:
    * every counter is only reached when the previous one did find businesses, so the first zero
    * is the reason. Runs once per unmatched need, on existing indexes.
+   *
+   * "In the category" is the category half of matching: a need on a whole section counts the
+   * businesses of its subcategories, and additional categories count as much as the primary --
+   * on `Business.categoryId` alone a section-level need would always read as having nobody.
    */
   private async resolveNoMatchReason(categoryId: string): Promise<NeedNoMatchReason> {
-    const inCategory = await this.prisma.business.count({ where: { categoryId } });
+    const offersCategory = businessOffersCategoryWhere(categoryId);
+    const inCategory = await this.prisma.business.count({ where: offersCategory });
     if (inCategory === 0) {
       return NeedNoMatchReason.NO_BUSINESS_IN_CATEGORY;
     }
 
     const active = await this.prisma.business.count({
-      where: { categoryId, status: BusinessStatus.ACTIVE },
+      where: { ...offersCategory, status: BusinessStatus.ACTIVE },
     });
     if (active === 0) {
       return NeedNoMatchReason.NO_ACTIVE_BUSINESS;
     }
 
     const located = await this.prisma.business.count({
-      where: { categoryId, status: BusinessStatus.ACTIVE, location: { isNot: null } },
+      where: { ...offersCategory, status: BusinessStatus.ACTIVE, location: { isNot: null } },
     });
     if (located === 0) {
       return NeedNoMatchReason.NO_LOCATION;
@@ -660,7 +672,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
     // REMOTE excluded for the same reason as in the window aggregate above.
     const { _max } = await this.prisma.business.aggregate({
       where: {
-        categoryId,
+        ...businessOffersCategoryWhere(categoryId),
         status: BusinessStatus.ACTIVE,
         serviceAreaType: { not: ServiceAreaType.REMOTE },
       },
@@ -792,7 +804,6 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
       select: {
         id: true,
         ownerUserId: true,
-        categoryId: true,
         status: true,
         serviceAreaType: true,
         serviceRadiusKm: true,
@@ -839,8 +850,9 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
     // expansions racing, or the need-created fan-out reaching the same pair first.
     //
     // Every category, because a need from another category can match through a related service;
-    // whether it does is decided below, per need. The business's own category comes first so the
-    // ceiling can never push out a need it would have matched before related services existed.
+    // whether it does is decided below, per need. Needs of the business's own categories come
+    // first so the ceiling can never push out a need it would have matched before related
+    // services existed.
     //
     // The author exclusion is the self-deal rule the need-created dispatch applies.
     type CandidateNeedRow = {
@@ -892,7 +904,8 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
             WHERE d."needId" = n.id
               AND d."businessId" = ${business.id}
          )
-       ORDER BY (n."categoryId" = ${business.categoryId}) DESC, n."createdAt" DESC
+       ORDER BY ${buildCategoryMatchSql(Prisma.raw('n."categoryId"'), Prisma.sql`${business.id}`)} DESC,
+                n."createdAt" DESC
        LIMIT ${SERVICE_AREA_MAX_NEEDS}
     `;
 
@@ -909,9 +922,10 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
       candidates.map((need) => need.description),
       { strict: true },
     );
+    const categoryReach = await this.needMatching.loadCategoryReach(this.prisma, business.id);
     const offered = await this.needMatching.findNeedsOfferedBy(
       this.prisma,
-      business,
+      { id: business.id, categoryReach },
       candidates.map((need, i) => ({
         id: need.id,
         categoryId: need.categoryId,

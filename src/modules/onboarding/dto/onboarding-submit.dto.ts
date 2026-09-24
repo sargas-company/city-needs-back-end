@@ -101,9 +101,22 @@ export class BusinessProfilePayloadDto {
   @Max(MAX_BUSINESS_PRICE)
   price?: number;
 
-  @ApiProperty()
+  @ApiProperty({
+    description:
+      'Main category. Must have no subcategories: pick a subcategory, or a top-level category without any',
+  })
   @IsString()
   categoryId!: string;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Other subcategories of the same category the business also offers. Duplicates and the main category are ignored',
+  })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  additionalCategoryIds?: string[];
 
   @ApiPropertyOptional({ type: [UpdateBusinessHoursDto] })
   @IsOptional()

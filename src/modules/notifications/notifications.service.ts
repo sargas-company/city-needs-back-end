@@ -23,6 +23,7 @@ import { NOTIFICATION_TEMPLATES } from './notification.templates';
 
 // `import type` on purpose: the processor imports this service at runtime, so a value import
 // back would close the cycle.
+import type { BusinessRematchOptions } from './need-matching.jobs';
 import type { BusinessMatchResult } from './need-matching.service';
 import type { NeedCreatedDispatchJobPayload } from './notifications.processor';
 import type { NeedAvailability } from 'src/modules/needs/need-availability';
@@ -158,7 +159,7 @@ export class NotificationsService {
       where: { ownerUserId: userId },
       select: {
         id: true,
-        categoryId: true,
+        categoriesChangedAt: true,
         serviceAreaType: true,
         serviceRadiusKm: true,
         location: { select: { lat: true, lng: true } },
@@ -479,13 +480,11 @@ export class NotificationsService {
    * whether it can match at all: it became ACTIVE, its services or its name changed. Call after
    * the change is committed. Swallows its own errors, like the dispatches above.
    *
-   * `notifyNewMatches`: push about the needs it newly matches — for a change to its services or
-   * name. Not for activation, where they only appear in the feed.
+   * `notifyNewMatches`: push about the needs it newly matches — for a change to its services,
+   * name or categories. Not for activation, where they only appear in the feed. See
+   * `BusinessRematchOptions`.
    */
-  async queueBusinessRematch(
-    businessId: string,
-    options: { notifyNewMatches: boolean },
-  ): Promise<void> {
+  async queueBusinessRematch(businessId: string, options: BusinessRematchOptions): Promise<void> {
     await queueBusinessRematch(this.notificationQueue, businessId, options, this.logger);
   }
 
@@ -503,10 +502,7 @@ export class NotificationsService {
    *
    * Never throws, like the queueing it replaces: the change itself is already saved.
    */
-  async rematchBusinessNow(
-    businessId: string,
-    options: { notifyNewMatches: boolean },
-  ): Promise<void> {
+  async rematchBusinessNow(businessId: string, options: BusinessRematchOptions): Promise<void> {
     let result: BusinessMatchResult | null;
 
     try {

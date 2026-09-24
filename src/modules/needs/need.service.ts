@@ -18,6 +18,7 @@ import {
 } from '@prisma/client';
 import { distanceKmSql, withinServiceAreaSql } from 'src/common/sql/geo-distance.sql';
 import { decodeCursor, encodeCursor } from 'src/common/utils/cursor.util';
+import { buildCategoryMatchSql } from 'src/modules/notifications/need-business-match.sql';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 
@@ -144,6 +145,17 @@ export class NeedService {
       throw new BadRequestException('lat and lng must be provided together');
     }
 
+    // Any level is fine: a subcategory narrows the need to its specialists, a top-level category
+    // reaches its whole section. Only categories withdrawn from selection are refused.
+    const category = await this.prisma.category.findUnique({
+      where: { id: categoryId },
+      select: { isSelectable: true },
+    });
+    if (!category) throw new BadRequestException('Invalid categoryId');
+    if (!category.isSelectable) {
+      throw new BadRequestException('Category is not available for selection');
+    }
+
     let resolvedLat: number;
     let resolvedLng: number;
 
@@ -266,7 +278,7 @@ export class NeedService {
       where: { ownerUserId: userId },
       select: {
         id: true,
-        categoryId: true,
+        categoriesChangedAt: true,
         serviceAreaType: true,
         serviceRadiusKm: true,
         location: { select: { lat: true, lng: true } },
@@ -503,11 +515,12 @@ export class NeedService {
       JOIN users u ON u.id = n."userId"
       LEFT JOIN files f ON f."userId" = n."userId"
       WHERE n.status IN (${Prisma.join(NEED_ACTIVE_STATUSES)})
-        -- Its own category, or a need matched to it through a related service. The match rows
-        -- only ever widen the feed: the status, expiry and service-area filters below still
-        -- apply to both, so a match cannot show a need the business could not act on.
+        -- One of its categories (the need's own, or a subcategory of a section-level need), or a
+        -- need matched to it through a related service. The match rows only ever widen the feed:
+        -- the status, expiry and service-area filters below still apply to both, so a match
+        -- cannot show a need the business could not act on.
         AND (
-          n."categoryId" = ${categoryId}
+          ${buildCategoryMatchSql(Prisma.raw('n."categoryId"'), Prisma.sql`${businessId}`)}
           OR EXISTS (
             SELECT 1 FROM need_business_matches m
              WHERE m."needId" = n.id AND m."businessId" = ${businessId}

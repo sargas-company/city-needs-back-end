@@ -229,7 +229,7 @@ export class OfferService {
           where: { id: businessId },
           select: {
             id: true,
-            categoryId: true,
+            categoriesChangedAt: true,
             serviceAreaType: true,
             serviceRadiusKm: true,
             location: { select: { lat: true, lng: true } },

@@ -96,6 +96,9 @@ model Business {
   acceptedOffersCount         Int                          @default(0)
   categoryId                  String
   verificationGraceDeadlineAt DateTime?
+  /// When the business last changed its categories after onboarding; null if it never has.
+  /// Need availability reads it to tell a category change from a dropped service.
+  categoriesChangedAt         DateTime?
   timeZone                    String                       @default("America/Regina")
   bookingMode                 BookingMode                  @default(APPROVAL_REQUIRED)
   serviceAreaType             ServiceAreaType              @default(RADIUS)
@@ -1555,7 +1558,7 @@ enum NeedNotificationSource {
   NEED_CREATED
   /// The business widened its service area and the need came into reach.
   SERVICE_AREA_EXPANDED
-  /// The business changed its services or name and now matches the need through them.
+  /// The business changed its services, name or categories and now matches the need through them.
   SERVICE_MATCH
 }
 

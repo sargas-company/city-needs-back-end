@@ -53,8 +53,20 @@ export class BusinessProfilePayloadDto {
   @ApiProperty({ example: 'hello@bestcoffee.com' })
   email!: string;
 
-  @ApiProperty({ example: 'cat_id_1' })
+  @ApiProperty({
+    example: 'cat_id_1',
+    description:
+      'Main category. Must have no subcategories: pick a subcategory, or a top-level category without any',
+  })
   categoryId!: string;
+
+  @ApiPropertyOptional({
+    type: [String],
+    example: ['cat_id_2'],
+    description:
+      'Other subcategories of the same category the business also offers. Duplicates and the main category are ignored',
+  })
+  additionalCategoryIds?: string[];
 
   @ApiPropertyOptional({
     example: 50,

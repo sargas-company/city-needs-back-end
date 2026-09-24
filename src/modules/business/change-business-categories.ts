@@ -1,0 +1,108 @@
+import { BusinessVerificationStatus, Prisma } from '@prisma/client';
+import {
+  PrimaryBusinessCategory,
+  resolveBusinessCategorySelection,
+} from 'src/modules/categories/business-category-selection';
+
+/**
+ * When a business in a category that requires verification loses the right to use the app
+ * without it. A category without a grace period gives no grace at all -- the deadline is now.
+ */
+export function verificationGraceDeadlineFor(
+  category: Pick<PrimaryBusinessCategory, 'requiresVerification' | 'gracePeriodHours'>,
+  now: Date = new Date(),
+): Date | null {
+  if (!category.requiresVerification) return null;
+  if (category.gracePeriodHours === null) return now;
+  return new Date(now.getTime() + category.gracePeriodHours * 60 * 60 * 1000);
+}
+
+export interface BusinessCategoryChange {
+  /** The primary category after the call; its slug decides the realtor price rule. */
+  primary: PrimaryBusinessCategory;
+  /** Every category the business now sits in, the primary first. */
+  categoryIds: string[];
+  /** False when the request repeated the current selection and nothing was written. */
+  changed: boolean;
+}
+
+/**
+ * Moves an existing business to another set of categories. Shared by the owner's profile edit
+ * and the admin, so both end in the same state.
+ *
+ * Verification is never reset: an approved one stays approved whatever the new category, and
+ * `BusinessVerification` rows are not touched. Only the grace deadline follows the primary
+ * category:
+ * - into a category that requires verification from one that did not: a deadline from the new
+ *   category's grace period, unless the business already holds an approved verification;
+ * - into a category that does not require it: no deadline;
+ * - between two categories that both require it: the running deadline is kept.
+ *
+ * `business_categories` is rewritten whole, so no row of the previous selection survives, and
+ * `categoriesChangedAt` is stamped: needs the business was told about under its old categories
+ * then read as CATEGORY_MISMATCH rather than SERVICE_MISMATCH (see `resolveNeedAvailability`).
+ */
+export async function changeBusinessCategories(
+  tx: Prisma.TransactionClient,
+  business: { id: string; categoryId: string; verificationGraceDeadlineAt: Date | null },
+  primaryCategoryId: string,
+  additionalCategoryIds: readonly string[] = [],
+): Promise<BusinessCategoryChange> {
+  const { primary, categoryIds } = await resolveBusinessCategorySelection(
+    tx,
+    primaryCategoryId,
+    additionalCategoryIds,
+  );
+
+  const current = await tx.businessCategory.findMany({
+    where: { businessId: business.id },
+    select: { categoryId: true },
+  });
+  const currentIds = new Set(current.map((row) => row.categoryId));
+  const primaryChanged = primary.id !== business.categoryId;
+  const changed =
+    primaryChanged ||
+    currentIds.size !== categoryIds.length ||
+    categoryIds.some((id) => !currentIds.has(id));
+
+  if (!changed) return { primary, categoryIds, changed };
+
+  const data: Prisma.BusinessUncheckedUpdateInput = { categoriesChangedAt: new Date() };
+
+  if (primaryChanged) {
+    data.categoryId = primary.id;
+    data.verificationGraceDeadlineAt = await resolveGraceDeadlineAfterMove(tx, business, primary);
+  }
+
+  await tx.business.update({ where: { id: business.id }, data });
+
+  await tx.businessCategory.deleteMany({ where: { businessId: business.id } });
+  await tx.businessCategory.createMany({
+    data: categoryIds.map((categoryId) => ({ businessId: business.id, categoryId })),
+  });
+
+  return { primary, categoryIds, changed };
+}
+
+async function resolveGraceDeadlineAfterMove(
+  tx: Prisma.TransactionClient,
+  business: { id: string; categoryId: string; verificationGraceDeadlineAt: Date | null },
+  next: PrimaryBusinessCategory,
+): Promise<Date | null> {
+  if (!next.requiresVerification) return null;
+
+  const previous = await tx.category.findUnique({
+    where: { id: business.categoryId },
+    select: { requiresVerification: true },
+  });
+  if (previous?.requiresVerification) return business.verificationGraceDeadlineAt;
+
+  // Documents already approved elsewhere count here too: moving sections must not cost the
+  // business its verified standing.
+  const approved = await tx.businessVerification.count({
+    where: { businessId: business.id, status: BusinessVerificationStatus.APPROVED },
+  });
+  if (approved > 0) return business.verificationGraceDeadlineAt;
+
+  return verificationGraceDeadlineFor(next);
+}

@@ -24,6 +24,12 @@ import { SearchTermsService } from '../../src/modules/search-terms/search-terms.
 import { ServiceRelationsService } from '../../src/modules/service-relations/service-relations.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
 
+/** A nested `Prisma.Sql` fragment's text with `?` placeholders, or `?` for a bound value. */
+const sqlText = (value: unknown): string =>
+  typeof value === 'object' && value !== null && 'strings' in value
+    ? (value as { strings: string[] }).strings.join('?')
+    : '?';
+
 interface BusinessRow {
   id: string;
   ownerUserId: string;
@@ -93,6 +99,8 @@ const makeHarness = (
      * asks — the result of the `ARRAY[...]` query. Defaults to "matches none".
      */
     offered?: boolean[];
+    /** The business's `business_categories` rows. Defaults to its primary category alone. */
+    businessCategories?: { categoryId: string; parentId: string | null }[];
   } = {},
 ) => {
   const deliveryCreate = overrides.deliveryCreate ?? jest.fn().mockResolvedValue({});
@@ -101,6 +109,16 @@ const makeHarness = (
 
   const prisma = {
     business: { findUnique: jest.fn().mockResolvedValue(business) },
+    businessCategory: {
+      findMany: jest
+        .fn()
+        .mockResolvedValue(
+          (
+            overrides.businessCategories ??
+            (business ? [{ categoryId: business.categoryId, parentId: null }] : [])
+          ).map(({ categoryId, parentId }) => ({ categoryId, category: { parentId } })),
+        ),
+    },
     // The backfill's candidate SELECT, and the "does this business offer these terms" query.
     $queryRaw: jest
       .fn()
@@ -328,16 +346,21 @@ describe('NotificationsProcessor — service area backfill', () => {
 });
 
 describe('NotificationsProcessor — service area backfill, related services', () => {
-  it("asks for needs of every category, own category first, never the owner's own", async () => {
+  it("asks for needs of every category, own categories first, never the owner's own", async () => {
     const { processor, prisma } = makeHarness(BUSINESS, makeNeeds(1));
 
     await run(processor);
 
     const [sql, ...args] = prisma.$queryRaw.mock.calls[0] as [string[], ...unknown[]];
-    const text = sql.join('?').replace(/\s+/g, ' ');
+    const text = sql
+      .reduce((acc, part, i) => acc + sqlText(args[i - 1]) + part)
+      .replace(/\s+/g, ' ');
 
     expect(text).not.toMatch(/WHERE n\."categoryId" =/);
-    expect(text).toContain('ORDER BY (n."categoryId" = ?) DESC, n."createdAt" DESC');
+    // Every category the business sits in, and the sections above them -- not the primary alone.
+    expect(text).toMatch(
+      /ORDER BY EXISTS \( SELECT 1 FROM business_categories bc .+ \) DESC, n\."createdAt" DESC/,
+    );
     expect(text).toContain('n."userId" <>');
     expect(boundValues(args)).toEqual(expect.arrayContaining([BUSINESS.ownerUserId]));
   });
@@ -369,6 +392,29 @@ describe('NotificationsProcessor — service area backfill, related services', (
         data: expect.objectContaining({ data: { needId: 'need-related' } }),
       }),
     );
+  });
+
+  it('reaches a need on the parent section and one on an additional subcategory, by category alone', async () => {
+    const section = { ...otherCategoryNeed('need-section'), categoryId: 'category-parent' };
+    const extra = { ...otherCategoryNeed('need-extra', 1), categoryId: 'category-extra' };
+    const { processor, prisma } = makeHarness(BUSINESS, [section, extra], {
+      businessCategories: [
+        { categoryId: BUSINESS.categoryId, parentId: 'category-parent' },
+        { categoryId: 'category-extra', parentId: 'category-parent' },
+      ],
+    });
+
+    await run(processor);
+
+    // No related terms at all: both come in through the category half of matching.
+    expect(prisma.$queryRaw.mock.calls.some(([strings]) => isOfferedQuery(strings))).toBe(false);
+    expect(prisma.needBusinessMatch.createMany).toHaveBeenCalledWith({
+      data: [
+        { needId: 'need-section', businessId: BUSINESS.id },
+        { needId: 'need-extra', businessId: BUSINESS.id },
+      ],
+      skipDuplicates: true,
+    });
   });
 
   it('leaves out a need from another category the business does not offer', async () => {
@@ -467,6 +513,7 @@ describe('NotificationsProcessor — business rematch', () => {
 
     expect(needMatching.rematchBusiness).toHaveBeenCalledWith('business-1', {
       notifyNewMatches: true,
+      notifyCategoryMatches: false,
     });
     const pushed = (
       prisma.notification.create.mock.calls as [
@@ -478,13 +525,25 @@ describe('NotificationsProcessor — business rematch', () => {
     expect(pushed.every((row) => row.type === NotificationType.NEED_CREATED_NEARBY)).toBe(true);
   });
 
-  it('reads a job queued before the flag existed as "no pushes"', async () => {
+  it('reads a job queued before the flags existed as "no pushes"', async () => {
     const { needMatching, run } = makeRematchHarness(null);
 
     await run({ businessId: 'business-1' });
 
     expect(needMatching.rematchBusiness).toHaveBeenCalledWith('business-1', {
       notifyNewMatches: false,
+      notifyCategoryMatches: false,
+    });
+  });
+
+  it('carries the category-change flag from the job to the rematch', async () => {
+    const { needMatching, run } = makeRematchHarness(null);
+
+    await run({ businessId: 'business-1', notifyNewMatches: true, notifyCategoryMatches: true });
+
+    expect(needMatching.rematchBusiness).toHaveBeenCalledWith('business-1', {
+      notifyNewMatches: true,
+      notifyCategoryMatches: true,
     });
   });
 

@@ -16,17 +16,38 @@ const EARLIER = new Date('2026-09-11T11:00:00.000Z');
 
 const business = {
   id: 'business-1',
-  categoryId: 'category-1',
+  categoriesChangedAt: null as Date | null,
   serviceAreaType: ServiceAreaType.RADIUS,
   serviceRadiusKm: 20,
   lat: 51.5074,
   lng: -0.1278,
 };
 
+/** Inlines nested `Prisma.Sql` fragments so assertions read the whole statement. */
+const flattenSql = (
+  fragments: readonly string[],
+  values: unknown[],
+): { text: string; values: unknown[] } => {
+  const flat: unknown[] = [];
+  const text = fragments.reduce((acc, part, i) => {
+    if (i === 0) return part;
+    const value = values[i - 1];
+    if (typeof value === 'object' && value !== null && 'strings' in value && 'values' in value) {
+      const nested = value as { strings: string[]; values: unknown[] };
+      flat.push(...nested.values);
+      return acc + nested.strings.join('?') + part;
+    }
+    flat.push(value);
+    return acc + '?' + part;
+  }, '');
+  return { text: text.replace(/\s+/g, ' '), values: flat };
+};
+
 const makeRow = (overrides: Record<string, unknown> = {}) => ({
   id: NEED_ID,
   status: NeedStatus.OPEN,
   expiresAt: LATER,
+  createdAt: EARLIER,
   withinServiceArea: true,
   offersService: true,
   hasOffer: false,
@@ -41,10 +62,13 @@ const makePrisma = (rows: unknown[]) => {
   return { prisma: { $queryRaw: queryRaw } as unknown as PrismaService, queryRaw };
 };
 
-const resolveOne = async (overrides: Record<string, unknown> = {}) => {
+const resolveOne = async (
+  overrides: Record<string, unknown> = {},
+  looking: typeof business = business,
+) => {
   const map = await resolveNeedAvailability(
     makePrisma([makeRow(overrides)]).prisma,
-    business,
+    looking,
     [NEED_ID],
     NOW,
   );
@@ -84,6 +108,49 @@ describe('resolveNeedAvailability', () => {
     expect(availability.message).toMatch(/services/i);
   });
 
+  describe('after a category change', () => {
+    // The need (createdAt: EARLIER) was posted before the business changed its categories.
+    const moved = { ...business, categoriesChangedAt: NOW };
+
+    it('names the category, not a service, as what took the need away', async () => {
+      const { availability } = await resolveOne({ offersService: false }, moved);
+
+      expect(availability).toEqual({
+        isAvailable: false,
+        reason: NeedUnavailableReason.CATEGORY_MISMATCH,
+        message: NEED_UNAVAILABLE_MESSAGES[NeedUnavailableReason.CATEGORY_MISMATCH],
+      });
+      expect(availability.message).toMatch(/category/i);
+    });
+
+    it('keeps SERVICE_MISMATCH for a need posted after the change', async () => {
+      const { availability } = await resolveOne({ offersService: false, createdAt: LATER }, moved);
+
+      expect(availability.reason).toBe(NeedUnavailableReason.SERVICE_MISMATCH);
+    });
+
+    it('leaves a need that still matches available', async () => {
+      const { availability } = await resolveOne({}, moved);
+
+      expect(availability.isAvailable).toBe(true);
+    });
+
+    it('keeps a need available when the business already offered on it', async () => {
+      const { availability } = await resolveOne({ offersService: false, hasOffer: true }, moved);
+
+      expect(availability.isAvailable).toBe(true);
+    });
+
+    it('still reports the service area first when the need fell out of both', async () => {
+      const { availability } = await resolveOne(
+        { offersService: false, withinServiceArea: false },
+        moved,
+      );
+
+      expect(availability.reason).toBe(NeedUnavailableReason.OUT_OF_SERVICE_AREA);
+    });
+  });
+
   it('keeps a need available without a service match when the business already offered on it', async () => {
     const { availability } = await resolveOne({ offersService: false, hasOffer: true });
 
@@ -106,16 +173,18 @@ describe('resolveNeedAvailability', () => {
     ).toBe(NeedUnavailableReason.CLOSED);
   });
 
-  it("matches a service by the business's category or by a match row, like the feed", async () => {
+  it("matches a service by the business's categories or by a match row, like the feed", async () => {
     const { prisma, queryRaw } = makePrisma([makeRow()]);
 
     await resolveNeedAvailability(prisma, business, [NEED_ID], NOW);
 
     const [fragments, ...values] = queryRaw.mock.calls[0] as [string[], ...unknown[]];
-    const text = fragments.join('?').replace(/\s+/g, ' ');
-    expect(text).toContain('n."categoryId" = ? OR EXISTS');
-    expect(text).toContain('FROM need_business_matches m');
-    expect(values).toEqual(expect.arrayContaining(['category-1', 'business-1']));
+    const { text, values: flat } = flattenSql(fragments, values);
+    // Any of its categories, and a section-level need reaches its subcategories.
+    expect(text).toContain('FROM business_categories bc');
+    expect(text).toContain('c.id = n."categoryId" OR c."parentId" = n."categoryId"');
+    expect(text).toMatch(/\) OR EXISTS \( SELECT 1 FROM need_business_matches m/);
+    expect(flat).toEqual(expect.arrayContaining(['business-1']));
   });
 
   // ── Expiry beats everything ───────────────────────────────────────────────
@@ -242,14 +311,14 @@ describe('toBusinessServiceArea', () => {
     expect(
       toBusinessServiceArea({
         id: 'business-1',
-        categoryId: 'category-1',
+        categoriesChangedAt: NOW,
         serviceAreaType: ServiceAreaType.RADIUS,
         serviceRadiusKm: 50,
         location: { lat: 1, lng: 2 },
       }),
     ).toEqual({
       id: 'business-1',
-      categoryId: 'category-1',
+      categoriesChangedAt: NOW,
       serviceAreaType: ServiceAreaType.RADIUS,
       serviceRadiusKm: 50,
       lat: 1,
@@ -261,7 +330,7 @@ describe('toBusinessServiceArea', () => {
     expect(
       toBusinessServiceArea({
         id: 'business-1',
-        categoryId: null,
+        categoriesChangedAt: null,
         serviceAreaType: ServiceAreaType.REMOTE,
         serviceRadiusKm: 20,
         location: null,

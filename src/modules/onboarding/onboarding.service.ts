@@ -18,8 +18,10 @@ import {
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { CITIES, City } from 'src/common/config/cities.config';
+import { verificationGraceDeadlineFor } from 'src/modules/business/change-business-categories';
 import { appendServiceAreaSnapshot } from 'src/modules/business/service-area-history';
 import { BusinessHoursService } from 'src/modules/business-hours/business-hours.service';
+import { resolveBusinessCategorySelection } from 'src/modules/categories/business-category-selection';
 import { REALTORS_CATEGORY_SLUG } from 'src/modules/categories/categories.constants';
 import { PrismaService } from 'src/prisma/prisma.service';
 
@@ -397,23 +399,17 @@ export class OnboardingService {
   ) {
     const dto = await this.validatePayload(BusinessProfilePayloadDto, payload);
 
-    const category = await tx.category.findUnique({
-      where: { id: dto.categoryId },
-      select: { id: true, slug: true, requiresVerification: true, gracePeriodHours: true },
-    });
-    if (!category) throw new BadRequestException('Category does not exist');
+    const { primary: category, categoryIds } = await resolveBusinessCategorySelection(
+      tx,
+      dto.categoryId,
+      dto.additionalCategoryIds,
+    );
 
     if (category.slug !== REALTORS_CATEGORY_SLUG && dto.price == null) {
       throw new BadRequestException('Price is required');
     }
 
-    let verificationGraceDeadlineAt: Date | null = null;
-    if (category.requiresVerification) {
-      verificationGraceDeadlineAt =
-        category.gracePeriodHours === null
-          ? new Date()
-          : new Date(Date.now() + category.gracePeriodHours * 60 * 60 * 1000);
-    }
+    const verificationGraceDeadlineAt = verificationGraceDeadlineFor(category);
 
     if (user.business?.id) {
       await tx.user.update({ where: { id: user.id }, data: { onboardingStep: 2 } });
@@ -431,6 +427,12 @@ export class OnboardingService {
         categoryId: category.id,
         verificationGraceDeadlineAt,
       },
+    });
+
+    // Search, need matching and reels look only at this table, so the primary category is
+    // duplicated here too -- without it the new business would be found nowhere.
+    await tx.businessCategory.createMany({
+      data: categoryIds.map((categoryId) => ({ businessId: business.id, categoryId })),
     });
 
     // The row that covers the business from its very first day. It carries no point yet -- the

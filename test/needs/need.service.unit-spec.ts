@@ -17,6 +17,12 @@ import { NeedService } from '../../src/modules/needs/need.service';
 import { NotificationsService } from '../../src/modules/notifications/notifications.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
 
+/** A nested `Prisma.Sql` fragment's text with `?` placeholders, or `?` for a bound value. */
+const sqlText = (value: unknown): string =>
+  typeof value === 'object' && value !== null && 'strings' in value
+    ? (value as { strings: string[] }).strings.join('?')
+    : '?';
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -136,7 +142,7 @@ describe('NeedService', () => {
     offer: { updateMany: jest.Mock; findFirst: jest.Mock; count: jest.Mock };
     location: { findUnique: jest.Mock };
     business: { findUnique: jest.Mock };
-    category: { findUniqueOrThrow: jest.Mock; findMany: jest.Mock };
+    category: { findUnique: jest.Mock; findUniqueOrThrow: jest.Mock; findMany: jest.Mock };
     needView: { upsert: jest.Mock };
     businessNeedResponse: { findUnique: jest.Mock };
   };
@@ -164,7 +170,7 @@ describe('NeedService', () => {
       offer: { updateMany: jest.fn(), findFirst: jest.fn(), count: jest.fn() },
       location: { findUnique: jest.fn() },
       business: { findUnique: jest.fn() },
-      category: { findUniqueOrThrow: jest.fn(), findMany: jest.fn() },
+      category: { findUnique: jest.fn(), findUniqueOrThrow: jest.fn(), findMany: jest.fn() },
       needView: { upsert: jest.fn() },
       businessNeedResponse: { findUnique: jest.fn().mockResolvedValue(null) },
     };
@@ -190,6 +196,7 @@ describe('NeedService', () => {
     setupTransaction();
     prisma.need.count.mockResolvedValue(0);
     prisma.business.findUnique.mockResolvedValue(null);
+    prisma.category.findUnique.mockResolvedValue({ isSelectable: true });
     prisma.category.findUniqueOrThrow.mockResolvedValue(makeCategoryRow());
     prisma.category.findMany.mockResolvedValue([makeCategoryRow()]);
   });
@@ -272,6 +279,36 @@ describe('NeedService', () => {
       prisma.need.create.mockRejectedValue(makePrismaError('P2003'));
 
       await expect(service.createNeed(USER_ID, makeNeedDto())).rejects.toThrow(BadRequestException);
+    });
+
+    it('should check only that the category is selectable, not that it has no children', async () => {
+      prisma.need.create.mockResolvedValue(makeNeedRow());
+
+      await service.createNeed(USER_ID, makeNeedDto());
+
+      expect(prisma.category.findUnique).toHaveBeenCalledWith({
+        where: { id: CATEGORY_ID },
+        select: { isSelectable: true },
+      });
+      expect(prisma.need.create).toHaveBeenCalled();
+    });
+
+    it('should reject a category that does not exist before creating anything', async () => {
+      prisma.category.findUnique.mockResolvedValue(null);
+
+      await expect(service.createNeed(USER_ID, makeNeedDto())).rejects.toThrow(
+        'Invalid categoryId',
+      );
+      expect(prisma.need.create).not.toHaveBeenCalled();
+    });
+
+    it('should reject a category withdrawn from selection', async () => {
+      prisma.category.findUnique.mockResolvedValue({ isSelectable: false });
+
+      await expect(service.createNeed(USER_ID, makeNeedDto())).rejects.toThrow(
+        'Category is not available for selection',
+      );
+      expect(prisma.need.create).not.toHaveBeenCalled();
     });
 
     it('should rethrow unknown errors', async () => {
@@ -725,10 +762,15 @@ describe('NeedService', () => {
       await service.getNearbyNeeds(USER_ID, {});
 
       const [fragments, ...values] = prisma.$queryRaw.mock.calls[0] as [string[], ...unknown[]];
-      const text = fragments.join('?').replace(/\s+/g, ' ');
-      expect(text).toContain('n."categoryId" = ? OR EXISTS');
-      expect(text).toContain('FROM need_business_matches m');
-      expect(values).toEqual(expect.arrayContaining([CATEGORY_ID, BUSINESS_ID]));
+      const text = fragments
+        .reduce((acc, part, i) => acc + sqlText(values[i - 1]) + part)
+        .replace(/\s+/g, ' ');
+      // Any of the business's categories, and a section-level need reaches its subcategories --
+      // not `Business.categoryId` alone.
+      expect(text).toContain('FROM business_categories bc');
+      expect(text).toContain('c.id = n."categoryId" OR c."parentId" = n."categoryId"');
+      expect(text).toMatch(/\) OR EXISTS \( SELECT 1 FROM need_business_matches m/);
+      expect(text).not.toContain('n."categoryId" = ?');
     });
 
     it("should give every need its own category, not the business's", async () => {

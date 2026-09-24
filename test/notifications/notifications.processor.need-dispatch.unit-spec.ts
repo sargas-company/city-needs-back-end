@@ -139,6 +139,25 @@ describe('NotificationsProcessor need-created dispatch', () => {
     );
   });
 
+  it('narrows the no-match reason over every business that offers the category, subcategories included', async () => {
+    await processor.process(makeJob(basePayload));
+
+    // A section-level need sits on a category no business is attached to directly, so counting
+    // on `Business.categoryId` would always answer NO_BUSINESS_IN_CATEGORY.
+    const offersCategory = {
+      businessCategories: {
+        some: { category: { OR: [{ id: CATEGORY_ID }, { parentId: CATEGORY_ID }] } },
+      },
+    };
+    expect(prisma.business.count).toHaveBeenCalledWith({ where: offersCategory });
+    expect(prisma.business.aggregate).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining(offersCategory) }),
+    );
+    expect(prisma.business.count).not.toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ categoryId: CATEGORY_ID }) }),
+    );
+  });
+
   describe('related services', () => {
     it('matches on the category alone while the dictionary does not cover the description', async () => {
       await processor.process(makeJob(basePayload));

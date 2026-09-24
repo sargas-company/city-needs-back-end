@@ -65,6 +65,9 @@ const makePrisma = (
     prisma: {
       business: { findUnique: jest.fn().mockResolvedValue(business), update },
       category: { findUnique: jest.fn().mockResolvedValue({ slug: 'plumbers' }) },
+      businessCategory: {
+        findMany: jest.fn().mockResolvedValue([{ categoryId: business.categoryId }]),
+      },
       location: { findUnique: jest.fn().mockResolvedValue(location) },
       businessServiceAreaHistory: {
         findMany: jest.fn().mockImplementation(() => Promise.resolve([...history])),
@@ -337,7 +340,11 @@ describe('BusinessService.updateProfile — need rematch', () => {
     await service.updateProfile(user, { name: 'New name' });
 
     // A new name can bring new related-service matches, and those are worth a push.
-    expect(rematch).toHaveBeenCalledWith('business-1', { notifyNewMatches: true });
+    // Needs of its own category are not news after a rename.
+    expect(rematch).toHaveBeenCalledWith('business-1', {
+      notifyNewMatches: true,
+      notifyCategoryMatches: false,
+    });
   });
 
   it('rematches nothing for a save that keeps the name or leaves it out', async () => {

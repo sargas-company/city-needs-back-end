@@ -210,7 +210,16 @@ describe('OfferService', () => {
         expect.objectContaining({ where: { id: BUSINESS_ID } }),
       );
       const [, ...values] = prisma.$queryRaw.mock.calls[1] as [string[], ...unknown[]];
-      expect(values).toEqual(expect.arrayContaining(['cat-1', BUSINESS_ID]));
+      expect(values).toEqual(expect.arrayContaining([BUSINESS_ID]));
+      // The category half reads the business's categories, not a copied `categoryId`.
+      const categoryMatch = values.find(
+        (v) =>
+          typeof v === 'object' &&
+          v !== null &&
+          'strings' in v &&
+          (v as { strings: string[] }).strings.join('?').includes('FROM business_categories bc'),
+      ) as { values: unknown[] } | undefined;
+      expect(categoryMatch?.values).toEqual([BUSINESS_ID]);
     });
 
     it('should create offer for an OPEN need', async () => {

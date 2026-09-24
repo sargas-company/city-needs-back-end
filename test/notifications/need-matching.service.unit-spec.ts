@@ -51,6 +51,7 @@ interface Harness {
     $queryRaw: jest.Mock;
     $executeRaw: jest.Mock;
     business: { findUnique: jest.Mock };
+    businessCategory: { findMany: jest.Mock };
     need: { findMany: jest.Mock };
     needBusinessMatch: { createMany: jest.Mock; findMany: jest.Mock };
     needNotificationDelivery: {
@@ -82,6 +83,8 @@ const makeHarness = (
     removed?: { needId: string }[];
     /** Pairs the need-centric match query returns. */
     pairs?: { needId: string; businessId: string }[];
+    /** The business's `business_categories` rows. Defaults to `cat-own` alone, top-level. */
+    businessCategories?: { categoryId: string; parentId: string | null }[];
   } = {},
 ): Harness => {
   const resolve = (description: string) => options.relatedTerms?.[description] ?? [];
@@ -106,6 +109,15 @@ const makeHarness = (
       findUnique: jest
         .fn()
         .mockResolvedValue(options.business === undefined ? BUSINESS : options.business),
+    },
+    businessCategory: {
+      findMany: jest
+        .fn()
+        .mockResolvedValue(
+          (options.businessCategories ?? [{ categoryId: 'cat-own', parentId: null }]).map(
+            ({ categoryId, parentId }) => ({ categoryId, category: { parentId } }),
+          ),
+        ),
     },
     need: {
       findMany: jest.fn().mockResolvedValue([]),
@@ -286,6 +298,59 @@ describe('NeedMatchingService.rematchBusiness', () => {
   });
 });
 
+describe('NeedMatchingService.rematchBusiness — subcategories', () => {
+  // A plumber that also does roofing: both subcategories of Home Services.
+  const plumber = {
+    businessCategories: [
+      { categoryId: 'plumbing', parentId: 'home' },
+      { categoryId: 'roofing', parentId: 'home' },
+    ],
+  };
+
+  it('keeps the matches of a section-level need and of an additional subcategory', async () => {
+    const { service, prisma, calls } = makeHarness({
+      ...plumber,
+      candidates: [
+        candidate('section', 'home', { withinServiceArea: true, hasMatch: true }),
+        candidate('extra', 'roofing', { withinServiceArea: true, hasMatch: true }),
+        candidate('sibling', 'electrical', { withinServiceArea: true, hasMatch: true }),
+      ],
+      removed: [{ needId: 'sibling' }],
+    });
+
+    await service.rematchBusiness('biz-1', { notifyNewMatches: true });
+
+    expect(prisma.businessCategory.findMany).toHaveBeenCalledWith({
+      where: { businessId: 'biz-1' },
+      select: { categoryId: true, category: { select: { parentId: true } } },
+    });
+    // Only the need of a subcategory the business does not sit in loses its match.
+    const [deletion] = calls('DELETE FROM need_business_matches');
+    expect(flatValues(deletion.slice(1))).toEqual(['sibling', 'biz-1']);
+  });
+
+  it('adds them by category, without a push: they were not brought by a services change', async () => {
+    const { service, prisma } = makeHarness({
+      ...plumber,
+      candidates: [
+        candidate('section', 'home', { withinServiceArea: true, hasMatch: false }),
+        candidate('extra', 'roofing', { withinServiceArea: true, hasMatch: false }),
+      ],
+    });
+
+    const result = await service.rematchBusiness('biz-1', { notifyNewMatches: true });
+
+    expect(prisma.needBusinessMatch.createMany).toHaveBeenCalledWith({
+      data: [
+        { needId: 'section', businessId: 'biz-1' },
+        { needId: 'extra', businessId: 'biz-1' },
+      ],
+      skipDuplicates: true,
+    });
+    expect(result?.needIdsToNotify).toEqual([]);
+  });
+});
+
 describe('NeedMatchingService.rematchBusiness — pushes about new matches', () => {
   // Newest first, as the candidate query orders them. `cat-own` is the business's category.
   const newMatches = [
@@ -325,6 +390,40 @@ describe('NeedMatchingService.rematchBusiness — pushes about new matches', () 
       skipDuplicates: true,
       select: { needId: true },
     });
+  });
+
+  it('also reserves needs of its own categories after a category change', async () => {
+    const { service, prisma } = makeHarness({ candidates: newMatches, ...offeredAll });
+
+    const result = await service.rematchBusiness('biz-1', {
+      notifyNewMatches: true,
+      notifyCategoryMatches: true,
+    });
+
+    // own-1 is news now: the change of category is what brought it in. related-kept was
+    // matched already, so it still is not.
+    expect(result?.needIdsToNotify).toEqual(['related-1', 'own-1', 'related-2']);
+    expect(prisma.needNotificationDelivery.createManyAndReturn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: ['related-1', 'own-1', 'related-2'].map((needId) => ({
+          needId,
+          businessId: 'biz-1',
+          source: NeedNotificationSource.SERVICE_MATCH,
+        })),
+      }),
+    );
+  });
+
+  it('pushes nothing about category needs without notifyNewMatches, whatever the other flag says', async () => {
+    const { service, prisma } = makeHarness({ candidates: newMatches, ...offeredAll });
+
+    const result = await service.rematchBusiness('biz-1', {
+      notifyNewMatches: false,
+      notifyCategoryMatches: true,
+    });
+
+    expect(result?.needIdsToNotify).toEqual([]);
+    expect(prisma.needNotificationDelivery.createManyAndReturn).not.toHaveBeenCalled();
   });
 
   it('skips a need the business was already pushed about, whatever pushed it', async () => {

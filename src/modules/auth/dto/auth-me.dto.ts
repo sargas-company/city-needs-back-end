@@ -138,6 +138,12 @@ export class BusinessDto {
   @ApiProperty()
   categoryId!: string;
 
+  @ApiProperty({
+    type: [String],
+    description: 'Other subcategories of the same category the business also offers',
+  })
+  additionalCategoryIds!: string[];
+
   @ApiProperty({ type: CategoryPublicDto, nullable: true })
   category!: CategoryPublicDto | null;
 

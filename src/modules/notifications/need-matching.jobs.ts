@@ -7,14 +7,24 @@ export const NEED_REMATCH_BUSINESS_JOB = 'need-rematch-business';
 /** Re-evaluates which businesses every active need matches, after the matching rules changed. */
 export const NEED_REMATCH_ACTIVE_NEEDS_JOB = 'need-rematch-active-needs';
 
-export interface NeedRematchBusinessJobPayload {
-  businessId: string;
+/** What a rematch of one business pushes about. */
+export interface BusinessRematchOptions {
   /**
    * Push about needs the business newly matches (within the shared budget). True for changes to
-   * its services or name, false when it just became ACTIVE. Absent on jobs queued before the
-   * field existed, which is read as false.
+   * its services, name or categories, false when it just became ACTIVE.
    */
-  notifyNewMatches?: boolean;
+  notifyNewMatches: boolean;
+  /**
+   * Also push about newly matched needs its own categories cover. Only a category change brings
+   * those in; after a change to services or name they were in the feed all along. Ignored
+   * without `notifyNewMatches`.
+   */
+  notifyCategoryMatches?: boolean;
+}
+
+export interface NeedRematchBusinessJobPayload extends Partial<BusinessRematchOptions> {
+  businessId: string;
+  // Both flags are absent on jobs queued before they existed, which is read as false.
 }
 
 /**
@@ -66,13 +76,17 @@ const REMATCH_JOB_OPTIONS: JobsOptions = {
 export async function queueBusinessRematch(
   queue: Queue,
   businessId: string,
-  { notifyNewMatches }: { notifyNewMatches: boolean },
+  { notifyNewMatches, notifyCategoryMatches = false }: BusinessRematchOptions,
   logger: Logger,
 ): Promise<void> {
   try {
     await queue.add(
       NEED_REMATCH_BUSINESS_JOB,
-      { businessId, notifyNewMatches } satisfies NeedRematchBusinessJobPayload,
+      {
+        businessId,
+        notifyNewMatches,
+        notifyCategoryMatches,
+      } satisfies NeedRematchBusinessJobPayload,
       REMATCH_JOB_OPTIONS,
     );
   } catch (error: unknown) {

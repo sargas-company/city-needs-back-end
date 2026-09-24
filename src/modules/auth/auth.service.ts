@@ -38,6 +38,7 @@ type MeLoadedUser = Prisma.UserGetPayload<{
         category: true;
         location: true;
         businessVideo: true;
+        businessCategories: { select: { categoryId: true } };
       };
     };
   };
@@ -72,6 +73,7 @@ export class AuthService {
             category: true,
             location: true,
             businessVideo: true,
+            businessCategories: { select: { categoryId: true } },
           },
         },
       },
@@ -116,6 +118,9 @@ export class AuthService {
           price: user.business.price,
           status: user.business.status,
           categoryId: user.business.categoryId,
+          additionalCategoryIds: user.business.businessCategories
+            .map((row) => row.categoryId)
+            .filter((id) => id !== user.business?.categoryId),
           verificationGraceDeadlineAt: user.business.verificationGraceDeadlineAt,
           addressId: user.business.address?.id ?? null,
           address: user.business.address

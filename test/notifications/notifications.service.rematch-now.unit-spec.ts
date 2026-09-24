@@ -113,7 +113,26 @@ describe('NotificationsService.rematchBusinessNow', () => {
     expect(jobs()).toEqual([
       {
         name: NEED_REMATCH_BUSINESS_JOB,
-        data: { businessId: 'business-1', notifyNewMatches: true },
+        data: { businessId: 'business-1', notifyNewMatches: true, notifyCategoryMatches: false },
+      },
+    ]);
+  });
+
+  it('keeps the category-change flag on the queued fallback', async () => {
+    const { service, needMatching, jobs } = makeHarness();
+    needMatching.matchBusiness.mockRejectedValue(
+      new Error('Unable to start a transaction in the given time'),
+    );
+
+    await service.rematchBusinessNow('business-1', {
+      notifyNewMatches: true,
+      notifyCategoryMatches: true,
+    });
+
+    expect(jobs()).toEqual([
+      {
+        name: NEED_REMATCH_BUSINESS_JOB,
+        data: { businessId: 'business-1', notifyNewMatches: true, notifyCategoryMatches: true },
       },
     ]);
   });
