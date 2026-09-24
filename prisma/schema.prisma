@@ -133,6 +133,7 @@ model Business {
   needExposures               NeedBusinessExposure[]
   serviceAreaHistory          BusinessServiceAreaHistory[]
   needResponses               BusinessNeedResponse[]
+  businessCategories          BusinessCategory[]
 
   @@index([categoryId])
   @@index([status, categoryId])
@@ -331,23 +332,48 @@ model Address {
 }
 
 model Category {
-  id                   String         @id @default(uuid())
-  title                String         @unique
-  slug                 String         @unique
+  id                   String             @id @default(uuid())
+  title                String             @unique
+  slug                 String             @unique
   description          String?
   imageUrl             String?
   bgColor              String?
-  requiresVerification Boolean        @default(false)
+  requiresVerification Boolean            @default(false)
   gracePeriodHours     Int?
   /// Noun phrase shown after "need" in the Home search placeholder, article included
   /// ("a Realtor", "Cleaning"). NULL keeps the category out of the rotation.
   placeholderLabel     String?
-  businesses           Business[]     @relation("BusinessCategory")
+  /// NULL for a top-level category. The tree is two levels deep: a subcategory never has children.
+  parentId             String?
+  /// The category stays in search and filters but is hidden from selection at signup.
+  /// Retires duplicates such as Cleaning without touching the businesses on them.
+  isSelectable         Boolean            @default(true)
+  parent               Category?          @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children             Category[]         @relation("CategoryTree")
+  businesses           Business[]         @relation("BusinessCategory")
+  businessCategories   BusinessCategory[]
   userCategories       UserCategory[]
-  needs                Need[]         @relation("NeedCategory")
+  needs                Need[]             @relation("NeedCategory")
 
+  @@index([parentId])
   @@index([title(ops: raw("gin_trgm_ops"))], map: "categories_title_trgm_idx", type: Gin)
   @@map("categories")
+}
+
+/// Every category a business is found under. Always includes a row duplicating
+/// Business.categoryId (the primary one), so search only has to look here.
+/// No constraint on the parent here on purpose: "additional categories from the same section"
+/// is enforced by service validation only.
+model BusinessCategory {
+  businessId String
+  categoryId String
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  category   Category @relation(fields: [categoryId], references: [id])
+
+  @@id([businessId, categoryId])
+  // Leading column serves the "who is in this category" search.
+  @@index([categoryId, businessId])
+  @@map("business_categories")
 }
 
 model UserCategory {
