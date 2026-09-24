@@ -6,7 +6,7 @@ export function buildBaseBusinessFiltersSql(
   query: NormalizedBusinessesQuery,
   alias = 'b',
 ): Prisma.Sql {
-  const { categoryId, city, userId } = query;
+  const { categoryIds, city, userId } = query;
 
   return Prisma.sql`
     ${
@@ -15,7 +15,21 @@ export function buildBaseBusinessFiltersSql(
       // needs to find and book themselves. Every list and the count share this fragment.
       userId ? Prisma.sql`AND ${Prisma.raw(alias)}."ownerUserId" <> ${userId}` : Prisma.empty
     }
-    ${categoryId ? Prisma.sql`AND ${Prisma.raw(alias)}."categoryId" = ${categoryId}` : Prisma.empty}
+    ${
+      // By any of the business's categories, not just the primary one, and by the category's
+      // subcategories too. EXISTS rather than JOIN: a business sitting in two matching
+      // subcategories must still come back once.
+      categoryIds?.length
+        ? Prisma.sql`
+      AND EXISTS (
+        SELECT 1
+        FROM business_categories bc
+        WHERE bc."businessId" = ${Prisma.raw(alias)}."id"
+          AND bc."categoryId" IN (${Prisma.join(categoryIds)})
+      )
+    `
+        : Prisma.empty
+    }
     ${
       city
         ? Prisma.sql`

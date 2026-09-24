@@ -5,6 +5,7 @@ import { BusinessVerificationStatus, Prisma } from '@prisma/client';
 
 import { GetReelsQueryDto } from './dto/get-reels-query.dto';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { CategoriesService } from '../../categories/categories.service';
 
 type ReelCursor = {
   createdAt: string;
@@ -13,7 +14,10 @@ type ReelCursor = {
 
 @Injectable()
 export class ReelsPublicService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly categories: CategoriesService,
+  ) {}
 
   async getReelById(reelId: string, currentUserId: string | null) {
     // if reelId null, just skip fetching likes, saves, and followers and return false
@@ -122,13 +126,20 @@ export class ReelsPublicService {
   async getReels(query: GetReelsQueryDto, currentUserId: string | null) {
     const limit = query.limit ?? 10;
     const cursor = query.cursor ? this.decodeCursor(query.cursor) : null;
+    const categoryIds = query.categoryId
+      ? await this.categories.getCategoryIdsWithDescendants(query.categoryId)
+      : null;
 
     const where: Prisma.ReelWhereInput = {
       status: 'ACTIVE',
       business: {
         status: 'ACTIVE',
         ...this.excludeOwnBusiness(currentUserId),
-        ...(query.categoryId && { categoryId: query.categoryId }),
+        // Any of the business's categories, and a section chip covers its subcategories.
+        // `some` is a semi-join, so a business in two matching subcategories is not duplicated.
+        ...(categoryIds && {
+          businessCategories: { some: { categoryId: { in: categoryIds } } },
+        }),
         ...(query.search && {
           name: { contains: query.search, mode: 'insensitive' },
         }),

@@ -25,6 +25,11 @@ export type NormalizedBusinessesQuery = {
    */
   relatedSearch?: RelatedSearchInput;
   categoryId?: string;
+  /**
+   * `categoryId` plus its subcategories, resolved by the caller like `genericSearchTerms`.
+   * Set whenever `categoryId` is. The SQL filters by these; the cursor hash keeps `categoryId`.
+   */
+  categoryIds?: string[];
   city?: string;
   onlyGoogleBusinesses?: boolean;
 
@@ -60,6 +65,7 @@ export function normalizeBusinessesQuery(
   query: GetBusinessesQueryDto,
   userId?: string,
   genericSearchTerms: string[] = [],
+  categoryIds?: string[],
 ): NormalizedBusinessesQuery {
   const hasExplicitSort = !!query.sort;
   const hasBestPrice = query.bestPrice === true;
@@ -176,6 +182,8 @@ export function normalizeBusinessesQuery(
     searchTokens,
     genericSearchTerms,
     categoryId: query.categoryId,
+    // Without a resolved list the filter degrades to the exact category.
+    categoryIds: query.categoryId ? (categoryIds ?? [query.categoryId]) : undefined,
     city: query.city,
     onlyGoogleBusinesses,
 

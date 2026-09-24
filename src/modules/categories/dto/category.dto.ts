@@ -25,6 +25,18 @@ export class CategoryDto {
   @ApiProperty({ nullable: true })
   gracePeriodHours!: number | null;
 
+  @ApiProperty({
+    nullable: true,
+    description: 'null for a top-level category. The tree is two levels deep.',
+  })
+  parentId!: string | null;
+
+  @ApiProperty({
+    description:
+      'false hides the category from selection at signup; it stays in search and filters.',
+  })
+  isSelectable!: boolean;
+
   @ApiPropertyOptional({
     nullable: true,
     description:

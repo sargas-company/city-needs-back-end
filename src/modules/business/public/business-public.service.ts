@@ -11,6 +11,7 @@ import { validateBusinessesQuery } from './query/validate-businesses-query';
 import { buildBusinessesCountSql } from './sql/count/count-businesses.sql';
 import { executeBusinessesQuery } from './sql/execute-businesses-query';
 import { City } from '../../../common/config/cities.config';
+import { CategoriesService } from '../../categories/categories.service';
 import { BusinessSource, ExternalBusinessDto } from '../../google-places/dto/external-business.dto';
 import { GooglePlacesDto } from '../../google-places/dto/google-places.dto';
 import { GooglePlacesService } from '../../google-places/google-places.service';
@@ -42,6 +43,7 @@ export class BusinessPublicService {
     private readonly searchTerms: SearchTermsService,
     private readonly urlReachability: UrlReachabilityService,
     private readonly serviceRelations: ServiceRelationsService,
+    private readonly categories: CategoriesService,
   ) {}
 
   async getGoogleBusinessDetails(placeId: string): Promise<GooglePlacesDto | null> {
@@ -70,9 +72,14 @@ export class BusinessPublicService {
     // ---------------------------------------
     // Resolved here rather than inside the SQL layer: this is the last async
     // step before query building, so the builders stay synchronous.
-    const genericSearchTerms = await this.searchTerms.getActiveTerms();
+    const [genericSearchTerms, categoryIds] = await Promise.all([
+      this.searchTerms.getActiveTerms(),
+      rawQuery.categoryId
+        ? this.categories.getCategoryIdsWithDescendants(rawQuery.categoryId)
+        : undefined,
+    ]);
 
-    const query = normalizeBusinessesQuery(rawQuery, userId, genericSearchTerms);
+    const query = normalizeBusinessesQuery(rawQuery, userId, genericSearchTerms, categoryIds);
     validateBusinessesQuery(query);
     // ---------------------------------------
     // 2. totalCount

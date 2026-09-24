@@ -81,6 +81,7 @@ describe('BusinessPublicService.getBusinesses with relatedSearch', () => {
       { getActiveTerms: jest.fn().mockResolvedValue(['services']) } as never,
       {} as never,
       { getRelatedTerms } as never,
+      { getCategoryIdsWithDescendants: jest.fn() } as never,
     );
 
     return { service, queryRaw, getRelatedTerms };

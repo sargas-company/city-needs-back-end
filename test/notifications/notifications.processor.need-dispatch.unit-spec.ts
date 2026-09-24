@@ -146,7 +146,7 @@ describe('NotificationsProcessor need-created dispatch', () => {
       expect(serviceRelations.getRelatedTerms).toHaveBeenCalledWith(DESCRIPTION);
 
       const query = recipientQuery();
-      expect(query.text).toContain('b."categoryId" =');
+      expect(query.text).toContain('FROM business_categories bc');
       expect(query.text).not.toContain('business_services');
       expect(query.values).toContain(CATEGORY_ID);
       // Nothing to match under generic terms, so they are not even read.
@@ -162,7 +162,7 @@ describe('NotificationsProcessor need-created dispatch', () => {
       const text = query.text.replace(/\s+/g, ' ');
 
       // Category OR the terms, with status, author and service area still applied to both.
-      expect(text).toMatch(/WHERE \(b\."categoryId" = \$\d+ OR \(/);
+      expect(text).toMatch(/WHERE \(EXISTS \( SELECT 1 FROM business_categories bc .*?\) OR \(/);
       expect(text).toContain("AND b.status = 'ACTIVE'");
       expect(text).toContain('b."ownerUserId" <>');
       expect(query.values).toEqual(

@@ -2,6 +2,7 @@ import { ForbiddenException } from '@nestjs/common';
 
 import { NormalizedBusinessesQuery } from '../../src/modules/business/public/query/normalize-businesses-query';
 import { buildBaseBusinessFiltersSql } from '../../src/modules/business/public/sql/fragments/base-business-filters.sql';
+import { CategoriesService } from '../../src/modules/categories/categories.service';
 import { LikesService } from '../../src/modules/reels/likes/likes.service';
 import { ReelsPublicService } from '../../src/modules/reels/public/reels-public.service';
 import { SavesService } from '../../src/modules/reels/saves/saves.service';
@@ -36,9 +37,10 @@ describe('Own business is excluded', () => {
     const build = () => {
       const findMany = jest.fn().mockResolvedValue([]);
       const findUnique = jest.fn().mockResolvedValue(null);
-      const service = new ReelsPublicService({
-        reel: { findMany, findUnique },
-      } as unknown as PrismaService);
+      const service = new ReelsPublicService(
+        { reel: { findMany, findUnique } } as unknown as PrismaService,
+        { getCategoryIdsWithDescendants: jest.fn() } as unknown as CategoriesService,
+      );
       return { service, findMany, findUnique };
     };
 
