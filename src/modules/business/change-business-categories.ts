@@ -9,6 +9,8 @@ import {
 } from 'src/modules/categories/business-category-selection';
 import { REALTORS_CATEGORY_SLUG } from 'src/modules/categories/categories.constants';
 
+import { hasVerificationClearance } from './verification-clearance';
+
 import type { NeedsReceivedBusinessSql } from 'src/modules/admin/sql/needs-received-in-category.sql';
 
 /**
@@ -31,16 +33,19 @@ export interface BusinessCategoryChange {
   categoryIds: string[];
   /** False when the request repeated the current selection and nothing was written. */
   changed: boolean;
+  /** True when this move was an admin's that waived verification for the business. */
+  verificationWaived: boolean;
 }
 
 export interface ChangeBusinessCategoriesOptions {
   /**
-   * Let the business into a category that requires verification without an approved one. Only
-   * the admin may do that. Everyone else gets 409 CATEGORY_REQUIRES_VERIFICATION and asks for
-   * the move through a verification request (`requestedCategoryId`), which applies it on
-   * approval.
+   * The admin making the move. An admin may move a business without verification clearance into
+   * a category that requires verification: the move counts in place of that verification
+   * (`Business.verificationWaivedAt`), with no grace deadline and nothing left for the owner to
+   * do. Everyone else gets 409 CATEGORY_REQUIRES_VERIFICATION and asks for the move through a
+   * verification request (`requestedCategoryId`), which applies it on approval.
    */
-  allowUnverified?: boolean;
+  adminUserId?: string;
 }
 
 /**
@@ -48,18 +53,18 @@ export interface ChangeBusinessCategoriesOptions {
  * the admin and the approval of a verification that carries a requested category, so all of
  * them end in the same state.
  *
- * A new primary category that requires verification needs an approved one (see
- * `ChangeBusinessCategoriesOptions.allowUnverified`). Otherwise the business would sit in a
- * category whose documents nobody checked, while billing refuses it for the same reason.
+ * A new primary category that requires verification needs verification clearance -- an
+ * approved verification or an earlier admin waiver (`hasVerificationClearance`) -- unless an
+ * admin makes the move, which waives it (see `ChangeBusinessCategoriesOptions.adminUserId`).
+ * Otherwise the business would sit in a category whose documents nobody checked, while billing
+ * refuses it for the same reason.
  *
- * Verification is never reset: an approved one stays approved whatever the new category, and
- * `BusinessVerification` rows are not touched. Only the grace deadline follows the primary
- * category:
- * - into a category that requires verification from one that did not: a deadline from the new
- *   category's grace period, unless the business already holds an approved verification (so
- *   in practice only when the admin moves an unverified business);
- * - into a category that does not require it: no deadline;
- * - between two categories that both require it: the running deadline is kept.
+ * Verification is never reset: an approved one stays approved, a waiver stays waived, whatever
+ * the new category, and `BusinessVerification` rows are not touched. The grace deadline:
+ * - into a category that does not require verification: no deadline;
+ * - into one that does, waived by this move: no deadline either -- the admin's move is the
+ *   verification;
+ * - into one that does, with clearance already held: left as it is, nothing reads it then.
  *
  * `business_categories` is rewritten whole, so no row of the previous selection survives, and
  * `categoriesChangedAt` is stamped: needs the business was told about under its old categories
@@ -72,7 +77,7 @@ export interface ChangeBusinessCategoriesOptions {
  */
 export async function changeBusinessCategories(
   tx: Prisma.TransactionClient,
-  business: { id: string; categoryId: string; verificationGraceDeadlineAt: Date | null },
+  business: { id: string; categoryId: string },
   primaryCategoryId: string,
   additionalCategoryIds: readonly string[] = [],
   options: ChangeBusinessCategoriesOptions = {},
@@ -94,14 +99,25 @@ export async function changeBusinessCategories(
     currentIds.size !== categoryIds.length ||
     categoryIds.some((id) => !currentIds.has(id));
 
-  if (!changed) return { primary, categoryIds, changed };
-
-  if (primaryChanged && primary.requiresVerification && !options.allowUnverified) {
-    await assertApprovedVerification(tx, business.id, primary.id);
-  }
+  if (!changed) return { primary, categoryIds, changed, verificationWaived: false };
 
   const now = new Date();
   const data: Prisma.BusinessUncheckedUpdateInput = { categoriesChangedAt: now };
+  let verificationWaived = false;
+
+  if (
+    primaryChanged &&
+    primary.requiresVerification &&
+    !(await hasVerificationClearance(tx, business.id))
+  ) {
+    if (options.adminUserId === undefined) {
+      await throwVerificationRequired(tx, business.id, primary.id);
+    }
+
+    data.verificationWaivedAt = now;
+    data.verificationWaivedByAdminId = options.adminUserId;
+    verificationWaived = true;
+  }
 
   if (primaryChanged) {
     // Before the update: the copy reads the old primary and its start off the business row.
@@ -109,7 +125,10 @@ export async function changeBusinessCategories(
 
     data.categoryId = primary.id;
     data.primaryCategorySince = now;
-    data.verificationGraceDeadlineAt = await resolveGraceDeadlineAfterMove(tx, business, primary);
+
+    if (!primary.requiresVerification || verificationWaived) {
+      data.verificationGraceDeadlineAt = null;
+    }
   }
 
   await tx.business.update({ where: { id: business.id }, data });
@@ -119,7 +138,7 @@ export async function changeBusinessCategories(
     data: categoryIds.map((categoryId) => ({ businessId: business.id, categoryId })),
   });
 
-  return { primary, categoryIds, changed };
+  return { primary, categoryIds, changed, verificationWaived };
 }
 
 /**
@@ -189,44 +208,16 @@ async function preserveNeedsReceivedInPrimary(
   `;
 }
 
-async function resolveGraceDeadlineAfterMove(
-  tx: Prisma.TransactionClient,
-  business: { id: string; categoryId: string; verificationGraceDeadlineAt: Date | null },
-  next: PrimaryBusinessCategory,
-): Promise<Date | null> {
-  if (!next.requiresVerification) return null;
-
-  const previous = await tx.category.findUnique({
-    where: { id: business.categoryId },
-    select: { requiresVerification: true },
-  });
-  if (previous?.requiresVerification) return business.verificationGraceDeadlineAt;
-
-  // Documents already approved elsewhere count here too: moving sections must not cost the
-  // business its verified standing.
-  const approved = await tx.businessVerification.count({
-    where: { businessId: business.id, status: BusinessVerificationStatus.APPROVED },
-  });
-  if (approved > 0) return business.verificationGraceDeadlineAt;
-
-  return verificationGraceDeadlineFor(next);
-}
-
 /**
- * Throws 409 CATEGORY_REQUIRES_VERIFICATION unless the business holds an approved verification.
+ * Throws 409 CATEGORY_REQUIRES_VERIFICATION for a business without verification clearance.
  * `nextAction` follows its latest request, so the app can tell "send documents" from "wait for
  * the review" without a second call -- a pending request cannot be sent again.
  */
-async function assertApprovedVerification(
+async function throwVerificationRequired(
   tx: Prisma.TransactionClient,
   businessId: string,
   categoryId: string,
-): Promise<void> {
-  const approved = await tx.businessVerification.count({
-    where: { businessId, status: BusinessVerificationStatus.APPROVED },
-  });
-  if (approved > 0) return;
-
+): Promise<never> {
   const latest = await tx.businessVerification.findFirst({
     where: { businessId },
     orderBy: { createdAt: 'desc' },

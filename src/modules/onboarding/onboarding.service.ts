@@ -47,6 +47,7 @@ type LoadedUser = Prisma.UserGetPayload<{
         logoId: true;
         status: true;
         verificationGraceDeadlineAt: true;
+        verificationWaivedAt: true;
         category: { select: { id: true; requiresVerification: true } };
       };
     };
@@ -294,7 +295,10 @@ export class OnboardingService {
           };
         }
 
-        const requiresVerification = user.business?.category?.requiresVerification === true;
+        // An admin's waiver lifts the requirement, as it does everywhere else.
+        const requiresVerification =
+          user.business?.category?.requiresVerification === true &&
+          !user.business.verificationWaivedAt;
         const deadline = user.business?.verificationGraceDeadlineAt ?? null;
         const graceExpired = !deadline || deadline.getTime() <= Date.now();
 
@@ -572,12 +576,15 @@ export class OnboardingService {
       select: {
         id: true,
         verificationGraceDeadlineAt: true,
+        verificationWaivedAt: true,
         category: { select: { requiresVerification: true, gracePeriodHours: true } },
       },
     });
     if (!business) throw new ConflictException('Business is required');
 
-    const requiresVerification = business.category?.requiresVerification === true;
+    // An admin's waiver lifts the requirement: skipping activates the business.
+    const requiresVerification =
+      business.category?.requiresVerification === true && !business.verificationWaivedAt;
     const gracePeriodHours = business.category?.gracePeriodHours ?? null;
     const deadline = business.verificationGraceDeadlineAt ?? null;
     const graceExpired = !deadline || deadline.getTime() <= Date.now();
@@ -617,13 +624,16 @@ export class OnboardingService {
       select: {
         id: true,
         status: true,
+        verificationWaivedAt: true,
         category: { select: { requiresVerification: true, gracePeriodHours: true } },
       },
     });
 
     if (!business) throw new ConflictException('Business is required before verification submit');
 
-    const requiresVerification = business.category?.requiresVerification === true;
+    // Documents sent after an admin's waiver are for the badge; the business does not wait on them.
+    const requiresVerification =
+      business.category?.requiresVerification === true && !business.verificationWaivedAt;
     const gracePeriodHours = business.category?.gracePeriodHours ?? null;
 
     const file = await tx.file.findUnique({
@@ -695,6 +705,7 @@ export class OnboardingService {
             logoId: true,
             status: true,
             verificationGraceDeadlineAt: true,
+            verificationWaivedAt: true,
             category: { select: { id: true, requiresVerification: true } },
           },
         },

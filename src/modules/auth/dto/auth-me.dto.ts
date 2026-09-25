@@ -230,7 +230,8 @@ export class BusinessVerificationGateDto {
 
   @ApiProperty({
     description:
-      'Whether any verification was ever approved. Such a business can move into a category ' +
+      'Whether any verification was ever approved, or an admin waived verification by moving the ' +
+      'business into a category that requires it. Such a business can move into a category ' +
       'that requires verification directly; without one the move goes through a verification ' +
       'request with `requestedCategoryId`.',
   })

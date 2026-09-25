@@ -105,6 +105,36 @@ export function SwaggerAdminUpdateContactDetails() {
   );
 }
 
+export function SwaggerAdminChangeBusinessCategories() {
+  return applyDecorators(
+    ApiTags('Admin'),
+    ApiBearerAuth(),
+    ApiOperation({
+      summary: 'Change the main category and subcategories of a business (admin only)',
+      description:
+        'Same rules as the owner’s change: the main category has no subcategories and is ' +
+        'available for selection, additional ones come from the same category. Unlike the ' +
+        'owner, the admin may move a business into a category that requires verification ' +
+        'without an approved one. The move then counts in place of that verification ' +
+        '(`verificationWaivedAt`): no grace period, the business is activated the way an ' +
+        'approval activates it, and the owner has nothing left to do. The "Verified" badge ' +
+        'still needs approved documents. An approved verification is kept.',
+    }),
+    ApiResponse({
+      status: 200,
+      description: 'Updated business details',
+      type: AdminBusinessDetailDto,
+    }),
+    ApiResponse({
+      status: 400,
+      description:
+        'Category missing, has subcategories or is hidden; additional categories from another ' +
+        'category; or the business has no price and the new category is not Realtor',
+    }),
+    ApiResponse({ status: 404, description: 'Business not found' }),
+  );
+}
+
 export function SwaggerAdminGetNeeds() {
   return applyDecorators(
     ApiTags('Admin'),

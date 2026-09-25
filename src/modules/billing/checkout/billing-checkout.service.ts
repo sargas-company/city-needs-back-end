@@ -30,7 +30,10 @@ export class BillingCheckoutService {
     }
 
     if (business.category?.requiresVerification) {
-      const isVerified = business.verifications.some((v) => v.status === 'APPROVED');
+      // An admin's waiver counts as an approved verification.
+      const isVerified =
+        business.verificationWaivedAt !== null ||
+        business.verifications.some((v) => v.status === 'APPROVED');
 
       if (!isVerified) {
         throw new BadRequestException('Business is not verified');

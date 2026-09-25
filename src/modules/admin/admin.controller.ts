@@ -15,6 +15,7 @@ import {
   SwaggerAdminArchiveNeed,
   SwaggerAdminUnarchiveNeed,
   SwaggerAdminCancelNeed,
+  SwaggerAdminChangeBusinessCategories,
   SwaggerAdminCloseNeed,
   SwaggerAdminCorrectNeedCategory,
   SwaggerAdminDeactivateBusiness,
@@ -40,6 +41,7 @@ import { AdminNeedActionResponseDto } from './dto/admin-need-action-response.dto
 import { AdminNeedAuditLogResponseDto } from './dto/admin-need-audit-log.dto';
 import { AdminNeedWithReasonDto } from './dto/admin-need-with-reason.dto';
 import { AdminVerificationActionResponseDto } from './dto/admin-verification-action-response.dto';
+import { ChangeBusinessCategoriesDto } from './dto/change-business-categories.dto';
 import { CorrectNeedCategoryDto } from './dto/correct-need-category.dto';
 import { GetAdminBusinessActivityQueryDto } from './dto/get-admin-business-activity-query.dto';
 import { GetAdminBusinessesQueryDto } from './dto/get-admin-businesses-query.dto';
@@ -121,6 +123,17 @@ export class AdminController {
     @Body() dto: UpdateBusinessContactDetailsDto,
   ) {
     const result = await this.adminService.updateBusinessContactDetails(id, dto);
+    return successResponse(result);
+  }
+
+  @Patch('businesses/:id/categories')
+  @SwaggerAdminChangeBusinessCategories()
+  async changeBusinessCategories(
+    @Param('id') id: string,
+    @Body() dto: ChangeBusinessCategoriesDto,
+    @CurrentUser() user: User,
+  ) {
+    const result = await this.adminService.changeBusinessCategories(id, dto, user.id);
     return successResponse(result);
   }
 

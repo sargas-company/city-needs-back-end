@@ -20,6 +20,16 @@ export class AdminBusinessDetailDto {
   @ApiProperty({ enum: BusinessStatus })
   status!: BusinessStatus;
 
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'When an admin moved the business into a category that requires verification without an ' +
+      'approved one, which counts in place of that verification. NULL otherwise. Does not earn ' +
+      'the "Verified" badge.',
+  })
+  verificationWaivedAt!: string | null;
+
   @ApiProperty()
   createdAt!: string;
 

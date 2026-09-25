@@ -62,6 +62,7 @@ describe('findUser', () => {
         businessStatus: null,
         verificationGraceDeadlineAt: null,
         requiresVerification: null,
+        verificationWaived: false,
       },
     });
   });

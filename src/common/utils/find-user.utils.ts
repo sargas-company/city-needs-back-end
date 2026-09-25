@@ -22,6 +22,7 @@ export async function findUser(
           id: true,
           status: true,
           verificationGraceDeadlineAt: true,
+          verificationWaivedAt: true,
           category: { select: { requiresVerification: true } },
         },
       },
@@ -77,6 +78,7 @@ export async function findUser(
       businessStatus: dbUser.business?.status ?? null,
       verificationGraceDeadlineAt: dbUser.business?.verificationGraceDeadlineAt ?? null,
       requiresVerification: dbUser.business?.category?.requiresVerification ?? null,
+      verificationWaived: (dbUser.business?.verificationWaivedAt ?? null) !== null,
     },
   };
 }

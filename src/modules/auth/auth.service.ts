@@ -299,9 +299,12 @@ export class AuthService {
     // Independent of the category, so the app can show "under review" or skip the lock on a
     // category that requires verification before trying a move the backend would refuse.
     const { verifications } = user.business;
+    const waived = user.business.verificationWaivedAt !== null;
     const history = {
       latestStatus: verifications[0]?.status ?? null,
-      hasApproved: verifications.some((v) => v.status === BusinessVerificationStatus.APPROVED),
+      // An admin's waiver opens the same doors as an approval, the direct category move included.
+      hasApproved:
+        waived || verifications.some((v) => v.status === BusinessVerificationStatus.APPROVED),
     };
 
     const category = user.business.category;
@@ -332,8 +335,9 @@ export class AuthService {
       };
     }
 
-    // If approved/active => always can use
-    if (user.business.status === BusinessStatus.ACTIVE) {
+    // Active, or verification waived by an admin's move => always can use. A waived business
+    // has no grace deadline to show.
+    if (user.business.status === BusinessStatus.ACTIVE || waived) {
       return {
         requiresVerification: true,
         graceDeadlineAt: user.business.verificationGraceDeadlineAt ?? null,

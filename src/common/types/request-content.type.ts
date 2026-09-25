@@ -7,6 +7,8 @@ export type BusinessGateContext = {
   businessStatus: BusinessStatus | null;
   verificationGraceDeadlineAt: Date | null;
   requiresVerification: boolean | null;
+  /** An admin's move counted in place of verification — see `Business.verificationWaivedAt`. */
+  verificationWaived: boolean;
 };
 
 export type AuthedRequestGate = {

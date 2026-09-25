@@ -80,18 +80,28 @@ describe('AuthService', () => {
   // ── getMe: verification gate ──────────────────────────────
 
   describe('getMe (verification history)', () => {
-    type Gate = { latestStatus: BusinessVerificationStatus | null; hasApproved: boolean };
+    type Gate = {
+      latestStatus: BusinessVerificationStatus | null;
+      hasApproved: boolean;
+      canUseApp: boolean;
+      nextAction: string;
+    };
 
     // The gate is pure over the loaded user; getMe's billing half needs far more mocking than
     // these two fields are worth.
-    const gate = (verifications: BusinessVerificationStatus[], requiresVerification = true): Gate =>
+    const gate = (
+      verifications: BusinessVerificationStatus[],
+      requiresVerification = true,
+      overrides: { status?: BusinessStatus; verificationWaivedAt?: Date | null } = {},
+    ): Gate =>
       (
         service as unknown as { computeBusinessVerificationGate: (user: unknown) => Gate }
       ).computeBusinessVerificationGate({
         role: UserRole.BUSINESS_OWNER,
         business: {
-          status: BusinessStatus.ACTIVE,
+          status: overrides.status ?? BusinessStatus.ACTIVE,
           verificationGraceDeadlineAt: null,
+          verificationWaivedAt: overrides.verificationWaivedAt ?? null,
           category: { requiresVerification },
           // Loaded newest first.
           verifications: verifications.map((status) => ({ status })),
@@ -112,6 +122,21 @@ describe('AuthService', () => {
       expect(gate([BusinessVerificationStatus.REJECTED], false)).toMatchObject({
         latestStatus: BusinessVerificationStatus.REJECTED,
         hasApproved: false,
+      });
+    });
+
+    // An admin's move into the category counted in place of verification: nothing to do, even
+    // for a business that is not ACTIVE and has no grace deadline.
+    it('lets a business whose verification an admin waived use the app', () => {
+      expect(
+        gate([], true, { status: BusinessStatus.PENDING, verificationWaivedAt: new Date() }),
+      ).toMatchObject({ canUseApp: true, nextAction: 'NONE', hasApproved: true });
+    });
+
+    it('sends a PENDING business without a waiver or deadline to verification', () => {
+      expect(gate([], true, { status: BusinessStatus.PENDING })).toMatchObject({
+        canUseApp: false,
+        nextAction: 'GO_TO_VERIFICATION',
       });
     });
   });

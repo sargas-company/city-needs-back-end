@@ -40,6 +40,9 @@ export class BusinessVerificationGuard implements CanActivate {
     // Category rules say verification is not required
     if (biz.requiresVerification !== true) return true;
 
+    // An admin's move counted in place of verification
+    if (biz.verificationWaived) return true;
+
     // Approved/active => allow
     if (biz.businessStatus === BusinessStatus.ACTIVE) return true;
 

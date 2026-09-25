@@ -96,6 +96,13 @@ model Business {
   acceptedOffersCount         Int                          @default(0)
   categoryId                  String
   verificationGraceDeadlineAt DateTime?
+  /// Set when an admin moved the business into a category that requires verification without an
+  /// approved one: the admin's move counts in place of that verification -- no grace deadline,
+  /// nothing for the owner to do. Unlike an approved verification it does not earn the
+  /// "Verified" badge: nobody checked documents. See `hasVerificationClearance`.
+  verificationWaivedAt        DateTime?
+  /// The admin who made that move. Not a relation, like `BusinessVerification.reviewedByAdminId`.
+  verificationWaivedByAdminId String?
   /// When the business last changed its categories after onboarding; null if it never has.
   /// Need availability reads it to tell a category change from a dropped service.
   categoriesChangedAt         DateTime?

@@ -107,8 +107,8 @@ export class UpdateBusinessProfileDto {
     description:
       'New main category. Must have no subcategories: a subcategory, or a top-level category without any. ' +
       'Omitted while additionalCategoryIds is sent — the current main category is kept. ' +
-      'An approved verification survives the change; moving into a category that requires verification ' +
-      'without one starts that category’s grace period.',
+      'An approved verification or an admin waiver survives the change. Moving into a category that ' +
+      'requires verification without either answers 409 CATEGORY_REQUIRES_VERIFICATION.',
   })
   @IsOptional()
   @IsString()

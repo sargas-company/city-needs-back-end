@@ -33,6 +33,7 @@ const categoryChange = (primaryId: string, slug: string, extras: string[], chang
   primary: { id: primaryId, slug } as never,
   categoryIds: [primaryId, ...extras],
   changed,
+  verificationWaived: false,
 });
 
 const makeService = (business: Business, links: string[] = [business.categoryId]) => {

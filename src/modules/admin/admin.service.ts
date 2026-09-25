@@ -48,6 +48,7 @@ import {
 } from './dto/admin-statistics-summary.dto';
 import { AdminVerificationDetailDto } from './dto/admin-verification-detail.dto';
 import { AdminVerificationsResponseDto } from './dto/admin-verifications-response.dto';
+import { ChangeBusinessCategoriesDto } from './dto/change-business-categories.dto';
 import { DeactivateBusinessResponseDto } from './dto/deactivate-business-response.dto';
 import {
   GetAdminBusinessActivityQueryDto,
@@ -68,6 +69,7 @@ import {
   changeBusinessCategories,
   resolveRequestedCategories,
 } from '../business/change-business-categories';
+import { REALTORS_CATEGORY_SLUG } from '../categories/categories.constants';
 import { LaunchProgramService } from '../launch-program/launch-program.service';
 import { NotificationsService } from '../notifications/notifications.service';
 
@@ -951,6 +953,7 @@ export class AdminService {
       phone: business.phone,
       preferredContactMethod: business.preferredContactMethod ?? 'CALL',
       status: business.status,
+      verificationWaivedAt: business.verificationWaivedAt?.toISOString() ?? null,
       createdAt: business.createdAt.toISOString(),
       updatedAt: business.updatedAt.toISOString(),
       logo: business.logo
@@ -1072,6 +1075,104 @@ export class AdminService {
     });
 
     return this.getBusiness(businessId);
+  }
+
+  /**
+   * Moves a business to other categories from the admin panel. The same move as the owner's
+   * profile edit and an approved verification request (`changeBusinessCategories`), except that
+   * the admin may place a business into a category that requires verification without an
+   * approved one: the move then counts in place of that verification. The business gets no
+   * grace deadline and is activated the way an approval activates it, so the owner has nothing
+   * left to do.
+   */
+  async changeBusinessCategories(
+    businessId: string,
+    dto: ChangeBusinessCategoriesDto,
+    adminUserId: string,
+  ): Promise<AdminBusinessDetailDto> {
+    const change = await this.prisma.$transaction(async (tx) => {
+      const business = await tx.business.findUnique({
+        where: { id: businessId },
+        select: {
+          id: true,
+          categoryId: true,
+          price: true,
+          status: true,
+          owner: { select: { id: true, onboardingStep: true } },
+        },
+      });
+
+      if (!business) {
+        throw new NotFoundException('Business not found');
+      }
+
+      const change = await changeBusinessCategories(
+        tx,
+        business,
+        dto.categoryId,
+        dto.additionalCategoryIds,
+        { adminUserId },
+      );
+
+      // The admin cannot set a price, so a priceless business (a realtor) stays where it is
+      // until its owner sets one. Throwing rolls the move back.
+      if (
+        change.changed &&
+        business.price === null &&
+        change.primary.slug !== REALTORS_CATEGORY_SLUG
+      ) {
+        throw new BadRequestException(
+          'The business has no price. The owner has to set one before it can move to this category',
+        );
+      }
+
+      if (change.verificationWaived) {
+        await this.activateAfterVerificationWaiver(tx, business);
+      }
+
+      return change;
+    });
+
+    // After the commit, like every dispatch. A move brings in the needs of the new categories,
+    // as the owner's own change does.
+    if (change.changed) {
+      await this.notificationsService.queueBusinessRematch(businessId, {
+        notifyNewMatches: true,
+        notifyCategoryMatches: true,
+      });
+    }
+
+    return this.getBusiness(businessId);
+  }
+
+  /**
+   * What `approveVerification` does to the business, for a waiver: a business held back by the
+   * missing verification becomes ACTIVE, and an owner stopped on the verification step of
+   * onboarding finishes it. A business still on an earlier step is left alone -- its onboarding
+   * lets it through the verification step once it gets there. A SUSPENDED one stays suspended.
+   */
+  private async activateAfterVerificationWaiver(
+    tx: Prisma.TransactionClient,
+    business: {
+      id: string;
+      status: BusinessStatus;
+      owner: { id: string; onboardingStep: number | null };
+    },
+  ): Promise<void> {
+    const { onboardingStep } = business.owner;
+    if (onboardingStep !== null && onboardingStep !== 4) return;
+
+    if (business.status === BusinessStatus.PENDING || business.status === BusinessStatus.REJECTED) {
+      await tx.business.update({
+        where: { id: business.id },
+        data: { status: BusinessStatus.ACTIVE },
+      });
+    }
+
+    if (onboardingStep === 4) {
+      await this.launchProgramService.activateBusinessIfNeeded(tx, business.id);
+      await tx.user.update({ where: { id: business.owner.id }, data: { onboardingStep: null } });
+    }
   }
 
   async getStatisticsSummary(
@@ -1482,6 +1583,9 @@ export class AdminService {
     }
 
     // 3. Category Breakdown
+    // One row per top-level category: a subcategory counts toward its section, otherwise the
+    // breakdown grows from 15 rows to ~60. Businesses count by their primary category only, so
+    // the rows still sum up to the business total — additional categories are left out on purpose.
     const catRows = await this.prisma.$queryRaw<
       Array<{
         categoryId: string;
@@ -1498,8 +1602,10 @@ export class AdminService {
         COUNT(DISTINCT b.id) as businesses_count,
         COUNT(DISTINCT CASE WHEN n.status = 'COMPLETED' THEN n.id END) as completed_count
       FROM categories c
-      LEFT JOIN needs n 
-        ON n."categoryId" = c.id
+      LEFT JOIN categories member
+        ON COALESCE(member."parentId", member.id) = c.id
+      LEFT JOIN needs n
+        ON n."categoryId" = member.id
         AND (
           (${city}::text IS NOT NULL AND EXISTS (
             SELECT 1 FROM users nu
@@ -1513,8 +1619,8 @@ export class AdminService {
           ))
         )
         AND n."createdAt" >= ${startDate} AND n."createdAt" <= ${endDate}
-      LEFT JOIN businesses b 
-        ON b."categoryId" = c.id
+      LEFT JOIN businesses b
+        ON b."categoryId" = member.id
         AND b.status IN ('ACTIVE', 'PENDING')
         AND (
           (${city}::text IS NOT NULL AND EXISTS (
@@ -1524,6 +1630,7 @@ export class AdminService {
             SELECT 1 FROM addresses ba WHERE ba."businessId" = b.id AND ba.city = ANY(${supportedCities}::text[])
           ))
         )
+      WHERE c."parentId" IS NULL
       GROUP BY c.id, c.title
       ORDER BY needs_count DESC, businesses_count DESC, c.title ASC;
     `;
@@ -2052,10 +2159,10 @@ export class AdminService {
     let newStatus: BusinessStatus;
 
     if (business.category.requiresVerification) {
-      // Category requires verification
-      const hasApproved = business.verifications.some(
-        (v) => v.status === BusinessVerificationStatus.APPROVED,
-      );
+      // Category requires verification. An admin's waiver counts as an approved one.
+      const hasApproved =
+        business.verificationWaivedAt !== null ||
+        business.verifications.some((v) => v.status === BusinessVerificationStatus.APPROVED);
       const hasPending = business.verifications.some(
         (v) => v.status === BusinessVerificationStatus.PENDING,
       );
@@ -2315,8 +2422,9 @@ export class AdminService {
 
       let finalBusinessStatus = business.status;
 
-      // 2. business status logic
-      if (category.requiresVerification) {
+      // 2. business status logic. A business whose verification an admin waived keeps its
+      // status: rejecting documents it did not need takes nothing away from it.
+      if (category.requiresVerification && business.verificationWaivedAt === null) {
         const hasGracePeriod =
           typeof category.gracePeriodHours === 'number' && category.gracePeriodHours > 0;
 

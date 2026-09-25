@@ -12,6 +12,7 @@ describe('BusinessVerificationGuard', () => {
     // Grace ran out yesterday, so an owner acting as an owner must be blocked.
     verificationGraceDeadlineAt: new Date(Date.now() - 86_400_000),
     requiresVerification: true,
+    verificationWaived: false,
   };
 
   const build = (gate: Partial<AuthedRequestGate> | undefined, skip = false) => {
@@ -62,6 +63,18 @@ describe('BusinessVerificationGuard', () => {
         business: blockingBusiness,
       }),
     ).toThrow(ForbiddenException);
+  });
+
+  // An admin's move into the category counted in place of verification.
+  it('should let a business whose verification an admin waived through', () => {
+    expect(
+      build({
+        role: UserRole.BUSINESS_OWNER,
+        accountMode: 'business',
+        effectiveRole: UserRole.BUSINESS_OWNER,
+        business: { ...blockingBusiness, verificationWaived: true },
+      })(),
+    ).toBe(true);
   });
 
   it('should ignore requests without a gate and routes that opt out', () => {

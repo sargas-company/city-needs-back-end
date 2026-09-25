@@ -65,9 +65,10 @@ const toCategory = (row: Row) => ({
 const NOW = new Date('2026-09-24T12:00:00Z');
 const RUNNING_DEADLINE = new Date('2026-09-25T00:00:00Z');
 
+/** `cleared`: 1 when the business holds an approved verification or an admin waiver. */
 const makeTx = (
   currentLinks: string[],
-  approvedVerifications = 0,
+  cleared = 0,
   latestVerification: BusinessVerificationStatus | null = null,
 ) => {
   const tx = {
@@ -85,10 +86,12 @@ const makeTx = (
       deleteMany: jest.fn().mockResolvedValue({ count: currentLinks.length }),
       createMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
-    business: { update: jest.fn().mockResolvedValue({}) },
+    business: {
+      update: jest.fn().mockResolvedValue({}),
+      count: jest.fn().mockResolvedValue(cleared),
+    },
     $executeRaw: jest.fn().mockResolvedValue(0),
     businessVerification: {
-      count: jest.fn().mockResolvedValue(approvedVerifications),
       findFirst: jest
         .fn()
         .mockResolvedValue(latestVerification === null ? null : { status: latestVerification }),
@@ -118,12 +121,14 @@ const change = (
     options,
   );
 
-/** The admin path: lets a business into verification without an approved one. */
-const ADMIN = { allowUnverified: true };
+/** The admin path: lets a business into verification without clearance, waiving it. */
+const ADMIN = { adminUserId: 'admin-1' };
+
+const writtenData = (tx: ReturnType<typeof makeTx>) =>
+  (tx.business.update.mock.calls[0][0] as { data: Record<string, unknown> }).data;
 
 const writtenDeadline = (tx: ReturnType<typeof makeTx>) =>
-  (tx.business.update.mock.calls[0][0] as { data: { verificationGraceDeadlineAt: Date | null } })
-    .data.verificationGraceDeadlineAt;
+  writtenData(tx).verificationGraceDeadlineAt;
 
 describe('changeBusinessCategories', () => {
   beforeEach(() => {
@@ -277,12 +282,28 @@ describe('changeBusinessCategories', () => {
       expect(tx.businessVerification.findFirst).not.toHaveBeenCalled();
     });
 
+    it('lets a business in on an earlier admin waiver, asking for either', async () => {
+      const tx = makeTx([PHOTOGRAPHY], 1);
+
+      await change(tx, business(PHOTOGRAPHY), PLUMBING);
+
+      expect(tx.business.count).toHaveBeenCalledWith({
+        where: {
+          id: 'business-1',
+          OR: [
+            { verificationWaivedAt: { not: null } },
+            { verifications: { some: { status: BusinessVerificationStatus.APPROVED } } },
+          ],
+        },
+      });
+    });
+
     it('lets the admin move an unverified business in', async () => {
       const tx = makeTx([PHOTOGRAPHY], 0);
 
       const result = await change(tx, business(PHOTOGRAPHY), PLUMBING, [], ADMIN);
 
-      expect(result.changed).toBe(true);
+      expect(result).toMatchObject({ changed: true, verificationWaived: true });
     });
 
     it('checks nothing when the primary stays and only additional categories change', async () => {
@@ -290,7 +311,7 @@ describe('changeBusinessCategories', () => {
 
       await change(tx, business(PLUMBING), PLUMBING, [ROOFING]);
 
-      expect(tx.businessVerification.count).not.toHaveBeenCalled();
+      expect(tx.business.count).not.toHaveBeenCalled();
       expect(tx.business.update).toHaveBeenCalled();
     });
 
@@ -299,36 +320,69 @@ describe('changeBusinessCategories', () => {
 
       await change(tx, business(PLUMBING), PHOTOGRAPHY);
 
-      expect(tx.businessVerification.count).not.toHaveBeenCalled();
+      expect(tx.business.count).not.toHaveBeenCalled();
     });
   });
 
-  describe('verification grace deadline', () => {
-    it('starts the new grace period when the admin moves in a business without an approved one', async () => {
+  describe('admin waiver', () => {
+    it('counts the admin move as verification: waiver stamped, no grace deadline', async () => {
       const tx = makeTx([PHOTOGRAPHY], 0);
 
       await change(tx, business(PHOTOGRAPHY), PLUMBING, [], ADMIN);
 
-      expect(writtenDeadline(tx)).toEqual(new Date(NOW.getTime() + 48 * 60 * 60 * 1000));
+      expect(writtenData(tx)).toMatchObject({
+        verificationWaivedAt: NOW,
+        verificationWaivedByAdminId: 'admin-1',
+        verificationGraceDeadlineAt: null,
+      });
     });
 
-    it('gives no grace when the new category has no grace period', async () => {
-      const tx = makeTx([PHOTOGRAPHY], 0);
+    it('drops a running grace deadline when waiving between two such categories', async () => {
+      const tx = makeTx([PLUMBING], 0);
 
-      await change(tx, business(PHOTOGRAPHY), REALTOR, [], ADMIN);
+      await change(tx, business(PLUMBING, RUNNING_DEADLINE), REALTOR, [], ADMIN);
 
-      expect(writtenDeadline(tx)).toEqual(NOW);
+      expect(writtenData(tx)).toMatchObject({
+        verificationWaivedAt: NOW,
+        verificationGraceDeadlineAt: null,
+      });
     });
 
-    it('sets no deadline when entering verification with an approved one', async () => {
+    it('waives nothing for a business that already has clearance', async () => {
+      const tx = makeTx([PHOTOGRAPHY], 1);
+
+      const result = await change(tx, business(PHOTOGRAPHY), PLUMBING, [], ADMIN);
+
+      expect(result.verificationWaived).toBe(false);
+      expect(writtenData(tx)).not.toHaveProperty('verificationWaivedAt');
+    });
+
+    it('waives nothing when the new category does not require verification', async () => {
+      const tx = makeTx([PLUMBING], 0);
+
+      const result = await change(tx, business(PLUMBING), PHOTOGRAPHY, [], ADMIN);
+
+      expect(result.verificationWaived).toBe(false);
+      expect(writtenData(tx)).not.toHaveProperty('verificationWaivedAt');
+    });
+
+    it('waives nothing when only additional categories change', async () => {
+      const tx = makeTx([PLUMBING], 0);
+
+      const result = await change(tx, business(PLUMBING), PLUMBING, [ROOFING], ADMIN);
+
+      expect(result.verificationWaived).toBe(false);
+      expect(tx.business.count).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('verification grace deadline', () => {
+    it('leaves the deadline alone when entering verification with clearance', async () => {
       const tx = makeTx([PHOTOGRAPHY], 1);
 
       await change(tx, business(PHOTOGRAPHY), PLUMBING);
 
-      expect(tx.businessVerification.count).toHaveBeenCalledWith({
-        where: { businessId: 'business-1', status: BusinessVerificationStatus.APPROVED },
-      });
-      expect(writtenDeadline(tx)).toBeNull();
+      expect(writtenData(tx)).not.toHaveProperty('verificationGraceDeadlineAt');
     });
 
     it('clears the deadline when leaving verification', async () => {
@@ -337,16 +391,7 @@ describe('changeBusinessCategories', () => {
       await change(tx, business(PLUMBING, RUNNING_DEADLINE), PHOTOGRAPHY);
 
       expect(writtenDeadline(tx)).toBeNull();
-      expect(tx.businessVerification.count).not.toHaveBeenCalled();
-    });
-
-    it('keeps the running deadline between two categories that both require verification', async () => {
-      const tx = makeTx([PLUMBING]);
-
-      await change(tx, business(PLUMBING, RUNNING_DEADLINE), REALTOR, [], ADMIN);
-
-      expect(writtenDeadline(tx)).toBe(RUNNING_DEADLINE);
-      expect(tx.businessVerification.count).not.toHaveBeenCalled();
+      expect(tx.business.count).not.toHaveBeenCalled();
     });
 
     it('never touches the verification rows themselves', async () => {
@@ -355,7 +400,7 @@ describe('changeBusinessCategories', () => {
       await change(tx, business(PHOTOGRAPHY), PLUMBING);
 
       // The mock carries read methods only; a write would fail on a missing one.
-      expect(Object.keys(tx.businessVerification)).toEqual(['count', 'findFirst']);
+      expect(Object.keys(tx.businessVerification)).toEqual(['findFirst']);
     });
   });
 
