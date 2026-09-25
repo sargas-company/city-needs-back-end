@@ -1,8 +1,12 @@
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { BusinessVerificationStatus, Prisma } from '@prisma/client';
+import { BusinessVerificationNextAction } from 'src/modules/auth/dto/auth-me.dto';
 import {
+  BusinessCategorySelection,
   PrimaryBusinessCategory,
   resolveBusinessCategorySelection,
 } from 'src/modules/categories/business-category-selection';
+import { REALTORS_CATEGORY_SLUG } from 'src/modules/categories/categories.constants';
 
 /**
  * When a business in a category that requires verification loses the right to use the app
@@ -26,15 +30,31 @@ export interface BusinessCategoryChange {
   changed: boolean;
 }
 
+export interface ChangeBusinessCategoriesOptions {
+  /**
+   * Let the business into a category that requires verification without an approved one. Only
+   * the admin may do that. Everyone else gets 409 CATEGORY_REQUIRES_VERIFICATION and asks for
+   * the move through a verification request (`requestedCategoryId`), which applies it on
+   * approval.
+   */
+  allowUnverified?: boolean;
+}
+
 /**
- * Moves an existing business to another set of categories. Shared by the owner's profile edit
- * and the admin, so both end in the same state.
+ * Moves an existing business to another set of categories. Shared by the owner's profile edit,
+ * the admin and the approval of a verification that carries a requested category, so all of
+ * them end in the same state.
+ *
+ * A new primary category that requires verification needs an approved one (see
+ * `ChangeBusinessCategoriesOptions.allowUnverified`). Otherwise the business would sit in a
+ * category whose documents nobody checked, while billing refuses it for the same reason.
  *
  * Verification is never reset: an approved one stays approved whatever the new category, and
  * `BusinessVerification` rows are not touched. Only the grace deadline follows the primary
  * category:
  * - into a category that requires verification from one that did not: a deadline from the new
- *   category's grace period, unless the business already holds an approved verification;
+ *   category's grace period, unless the business already holds an approved verification (so
+ *   in practice only when the admin moves an unverified business);
  * - into a category that does not require it: no deadline;
  * - between two categories that both require it: the running deadline is kept.
  *
@@ -47,6 +67,7 @@ export async function changeBusinessCategories(
   business: { id: string; categoryId: string; verificationGraceDeadlineAt: Date | null },
   primaryCategoryId: string,
   additionalCategoryIds: readonly string[] = [],
+  options: ChangeBusinessCategoriesOptions = {},
 ): Promise<BusinessCategoryChange> {
   const { primary, categoryIds } = await resolveBusinessCategorySelection(
     tx,
@@ -67,6 +88,10 @@ export async function changeBusinessCategories(
 
   if (!changed) return { primary, categoryIds, changed };
 
+  if (primaryChanged && primary.requiresVerification && !options.allowUnverified) {
+    await assertApprovedVerification(tx, business.id, primary.id);
+  }
+
   const data: Prisma.BusinessUncheckedUpdateInput = { categoriesChangedAt: new Date() };
 
   if (primaryChanged) {
@@ -82,6 +107,32 @@ export async function changeBusinessCategories(
   });
 
   return { primary, categoryIds, changed };
+}
+
+/**
+ * Checks the categories carried by a verification request against the rules the move itself
+ * will face on approval, so an approved request can actually be applied. Throws 400.
+ *
+ * Only the price needs a check of its own: the profile edit enforces it outside
+ * `changeBusinessCategories`, and on approval there is no request to take a price from.
+ */
+export async function resolveRequestedCategories(
+  tx: Prisma.TransactionClient,
+  business: { price: number | null },
+  primaryCategoryId: string,
+  additionalCategoryIds: readonly string[] = [],
+): Promise<BusinessCategorySelection> {
+  const selection = await resolveBusinessCategorySelection(
+    tx,
+    primaryCategoryId,
+    additionalCategoryIds,
+  );
+
+  if (business.price === null && selection.primary.slug !== REALTORS_CATEGORY_SLUG) {
+    throw new BadRequestException('Set a price before requesting this category');
+  }
+
+  return selection;
 }
 
 async function resolveGraceDeadlineAfterMove(
@@ -105,4 +156,48 @@ async function resolveGraceDeadlineAfterMove(
   if (approved > 0) return business.verificationGraceDeadlineAt;
 
   return verificationGraceDeadlineFor(next);
+}
+
+/**
+ * Throws 409 CATEGORY_REQUIRES_VERIFICATION unless the business holds an approved verification.
+ * `nextAction` follows its latest request, so the app can tell "send documents" from "wait for
+ * the review" without a second call -- a pending request cannot be sent again.
+ */
+async function assertApprovedVerification(
+  tx: Prisma.TransactionClient,
+  businessId: string,
+  categoryId: string,
+): Promise<void> {
+  const approved = await tx.businessVerification.count({
+    where: { businessId, status: BusinessVerificationStatus.APPROVED },
+  });
+  if (approved > 0) return;
+
+  const latest = await tx.businessVerification.findFirst({
+    where: { businessId },
+    orderBy: { createdAt: 'desc' },
+    select: { status: true },
+  });
+
+  throw new ConflictException({
+    errorCode: 'CATEGORY_REQUIRES_VERIFICATION',
+    message: 'This category requires an approved business verification',
+    nextAction: nextVerificationAction(latest?.status ?? null),
+    verificationStatus: latest?.status ?? null,
+    categoryId,
+  });
+}
+
+function nextVerificationAction(
+  latest: BusinessVerificationStatus | null,
+): BusinessVerificationNextAction {
+  switch (latest) {
+    case BusinessVerificationStatus.PENDING:
+      return BusinessVerificationNextAction.WAIT_REVIEW;
+    case BusinessVerificationStatus.REJECTED:
+    case BusinessVerificationStatus.RESUBMISSION:
+      return BusinessVerificationNextAction.RESUBMIT;
+    default:
+      return BusinessVerificationNextAction.GO_TO_VERIFICATION;
+  }
 }

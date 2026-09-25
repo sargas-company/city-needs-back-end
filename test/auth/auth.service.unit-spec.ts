@@ -1,6 +1,12 @@
 import { ConflictException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
-import { Prisma, UserRole, UserStatus } from '@prisma/client';
+import {
+  BusinessStatus,
+  BusinessVerificationStatus,
+  Prisma,
+  UserRole,
+  UserStatus,
+} from '@prisma/client';
 
 import { FirebaseService } from '../../src/firebase/firebase.service';
 import { AuthService } from '../../src/modules/auth/auth.service';
@@ -69,6 +75,45 @@ describe('AuthService', () => {
     }).compile();
 
     service = module.get<AuthService>(AuthService);
+  });
+
+  // ── getMe: verification gate ──────────────────────────────
+
+  describe('getMe (verification history)', () => {
+    type Gate = { latestStatus: BusinessVerificationStatus | null; hasApproved: boolean };
+
+    // The gate is pure over the loaded user; getMe's billing half needs far more mocking than
+    // these two fields are worth.
+    const gate = (verifications: BusinessVerificationStatus[], requiresVerification = true): Gate =>
+      (
+        service as unknown as { computeBusinessVerificationGate: (user: unknown) => Gate }
+      ).computeBusinessVerificationGate({
+        role: UserRole.BUSINESS_OWNER,
+        business: {
+          status: BusinessStatus.ACTIVE,
+          verificationGraceDeadlineAt: null,
+          category: { requiresVerification },
+          // Loaded newest first.
+          verifications: verifications.map((status) => ({ status })),
+        },
+      });
+
+    it('reports no history for a business that never sent a request', () => {
+      expect(gate([])).toMatchObject({ latestStatus: null, hasApproved: false });
+    });
+
+    it('reports the latest request and an earlier approval', () => {
+      expect(
+        gate([BusinessVerificationStatus.PENDING, BusinessVerificationStatus.APPROVED]),
+      ).toMatchObject({ latestStatus: BusinessVerificationStatus.PENDING, hasApproved: true });
+    });
+
+    it('reports the history in a category without verification too', () => {
+      expect(gate([BusinessVerificationStatus.REJECTED], false)).toMatchObject({
+        latestStatus: BusinessVerificationStatus.REJECTED,
+        hasApproved: false,
+      });
+    });
   });
 
   // ── getMe: lastActiveAt telemetry ─────────────────────────

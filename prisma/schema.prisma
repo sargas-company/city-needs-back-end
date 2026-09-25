@@ -299,19 +299,26 @@ model BookingService {
 }
 
 model BusinessVerification {
-  id                 String                     @id @default(uuid())
-  businessId         String
-  status             BusinessVerificationStatus @default(PENDING)
-  verificationFileId String                     @unique
-  submittedAt        DateTime?
-  reviewedAt         DateTime?
-  reviewedByAdminId  String?
-  rejectionReason    String?
-  resubmissionReason String?
-  createdAt          DateTime                   @default(now())
-  updatedAt          DateTime                   @updatedAt
-  business           Business                   @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  verificationFile   File                       @relation("VerificationFile", fields: [verificationFileId], references: [id], onDelete: Cascade)
+  id                             String                     @id @default(uuid())
+  businessId                     String
+  status                         BusinessVerificationStatus @default(PENDING)
+  verificationFileId             String                     @unique
+  submittedAt                    DateTime?
+  reviewedAt                     DateTime?
+  reviewedByAdminId              String?
+  rejectionReason                String?
+  resubmissionReason             String?
+  /// The category the owner asked to move to with these documents. An owner cannot move into a
+  /// category that requires verification without an approved one, so the move rides on the
+  /// request and is applied when an admin approves it. NULL for a plain verification.
+  requestedCategoryId            String?
+  /// Additional categories that go with `requestedCategoryId`, the primary excluded.
+  requestedAdditionalCategoryIds String[]                   @default([])
+  createdAt                      DateTime                   @default(now())
+  updatedAt                      DateTime                   @updatedAt
+  business                       Business                   @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  verificationFile               File                       @relation("VerificationFile", fields: [verificationFileId], references: [id], onDelete: Cascade)
+  requestedCategory              Category?                  @relation("VerificationRequestedCategory", fields: [requestedCategoryId], references: [id], onDelete: SetNull)
 
   @@index([businessId, status])
   @@map("business_verifications")
@@ -335,13 +342,13 @@ model Address {
 }
 
 model Category {
-  id                   String             @id @default(uuid())
-  title                String             @unique
-  slug                 String             @unique
+  id                   String                 @id @default(uuid())
+  title                String                 @unique
+  slug                 String                 @unique
   description          String?
   imageUrl             String?
   bgColor              String?
-  requiresVerification Boolean            @default(false)
+  requiresVerification Boolean                @default(false)
   gracePeriodHours     Int?
   /// Noun phrase shown after "need" in the Home search placeholder, article included
   /// ("a Realtor", "Cleaning"). NULL keeps the category out of the rotation.
@@ -350,13 +357,14 @@ model Category {
   parentId             String?
   /// The category stays in search and filters but is hidden from selection at signup.
   /// Retires duplicates such as Cleaning without touching the businesses on them.
-  isSelectable         Boolean            @default(true)
-  parent               Category?          @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
-  children             Category[]         @relation("CategoryTree")
-  businesses           Business[]         @relation("BusinessCategory")
+  isSelectable         Boolean                @default(true)
+  parent               Category?              @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children             Category[]             @relation("CategoryTree")
+  businesses           Business[]             @relation("BusinessCategory")
   businessCategories   BusinessCategory[]
   userCategories       UserCategory[]
-  needs                Need[]             @relation("NeedCategory")
+  needs                Need[]                 @relation("NeedCategory")
+  verificationRequests BusinessVerification[] @relation("VerificationRequestedCategory")
 
   @@index([parentId])
   @@index([title(ops: raw("gin_trgm_ops"))], map: "categories_title_trgm_idx", type: Gin)
@@ -727,16 +735,16 @@ model AnalyticsEvent {
 }
 
 model Device {
-  id        String         @id @default(uuid())
-  userId    String
-  token     String         @unique
-  platform  DevicePlatform
-  deviceId  String?
+  id          String         @id @default(uuid())
+  userId      String
+  token       String         @unique
+  platform    DevicePlatform
+  deviceId    String?
   /// The notifications switch in the app. Off keeps the row, so the choice survives token
   /// rotation and the re-registration the app runs on every launch; only logout removes it.
-  pushEnabled Boolean      @default(true)
-  createdAt DateTime       @default(now())
-  updatedAt DateTime       @updatedAt
+  pushEnabled Boolean        @default(true)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -998,6 +1006,7 @@ enum NotificationType {
   OFFER_ACCEPTED
   CHAT_MESSAGE
   BUSINESS_TRIAL_EXPIRED
+  BUSINESS_VERIFICATION_APPROVED
 }
 
 enum ReelStatus {

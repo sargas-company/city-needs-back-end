@@ -65,4 +65,8 @@ export const NOTIFICATION_TEMPLATES: Record<NotificationType, { title: string; b
     title: 'Business trial expired',
     body: 'Your business trial has expired.',
   },
+  BUSINESS_VERIFICATION_APPROVED: {
+    title: 'Business verified',
+    body: 'Your business verification has been approved.',
+  },
 };

@@ -203,7 +203,7 @@ export class BusinessController {
   @Post('verification/submit')
   @SwaggerSubmitVerification()
   async submitVerification(@CurrentUser() user: User, @Body() dto: SubmitVerificationDto) {
-    const result = await this.businessService.submitVerification(user, dto.verificationFileId);
+    const result = await this.businessService.submitVerification(user, dto);
     return successResponse<SubmitVerificationResponseDto>(result);
   }
 

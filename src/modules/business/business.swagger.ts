@@ -339,7 +339,10 @@ export function SwaggerSubmitVerification() {
         '- First-time verification for businesses with optional verification categories\n' +
         '- Businesses that skipped verification during onboarding (grace period)\n' +
         '- Resubmission after admin requested changes (RESUBMISSION status)\n' +
-        '- Resubmission after rejection (REJECTED status)\n\n' +
+        '- Resubmission after rejection (REJECTED status)\n' +
+        '- Moving to a category that requires verification: send `requestedCategoryId` ' +
+        '(and `requestedAdditionalCategoryIds`); the business moves there when the ' +
+        'verification is approved\n\n' +
         'Creates a new verification record with PENDING status. ' +
         'Cannot submit if there is an active verification (PENDING or APPROVED).',
     }),
@@ -348,7 +351,10 @@ export function SwaggerSubmitVerification() {
       type: SubmitVerificationResponseDto,
     }),
     ApiBadRequestResponse({
-      description: 'Invalid verification file or file type',
+      description:
+        'Invalid verification file or file type; or a requested category that cannot be used: ' +
+        'invalid selection, the current category, one that does not require verification, or ' +
+        'a priced category while the business has no price',
     }),
     ApiForbiddenResponse({
       description: 'Business not found or verification file does not belong to your business',

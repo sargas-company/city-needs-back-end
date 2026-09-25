@@ -26,6 +26,7 @@ import {
 import convert from 'heic-convert';
 import sharp from 'sharp';
 import { BusinessHoursService } from 'src/modules/business-hours/business-hours.service';
+import { BusinessCategorySelection } from 'src/modules/categories/business-category-selection';
 import { REALTORS_CATEGORY_SLUG } from 'src/modules/categories/categories.constants';
 import { NotificationsService } from 'src/modules/notifications/notifications.service';
 import { MAX_BUSINESS_VIDEO_DURATION_SECONDS } from 'src/modules/video-processing/ffmpeg.utils';
@@ -36,9 +37,14 @@ import { StorageService } from 'src/storage/storage.service';
 const execFileAsync = promisify(execFile);
 
 import { LONG_DISTANCE_THRESHOLD_KM } from './business.constants';
-import { BusinessCategoryChange, changeBusinessCategories } from './change-business-categories';
+import {
+  BusinessCategoryChange,
+  changeBusinessCategories,
+  resolveRequestedCategories,
+} from './change-business-categories';
 import { BusinessProfileDto } from './dto/business-profile.dto';
 import { BusinessPublicResponseDto } from './dto/business-public-response.dto';
+import { SubmitVerificationDto } from './dto/submit-verification.dto';
 import { UpdateBusinessProfileDto } from './dto/update-business-profile.dto';
 import { appendServiceAreaSnapshot } from './service-area-history';
 
@@ -869,12 +875,19 @@ export class BusinessService {
     };
   }
 
-  async submitVerification(user: User, verificationFileId: string) {
+  /**
+   * Sends documents for review. With `requestedCategoryId` it is also the owner's way into a
+   * category that requires verification: the profile edit refuses that move without an approved
+   * verification, so the move is stored on the request and applied when an admin approves it.
+   */
+  async submitVerification(user: User, dto: SubmitVerificationDto) {
+    const { verificationFileId, requestedCategoryId, requestedAdditionalCategoryIds } = dto;
+
     return this.prisma.$transaction(async (tx) => {
       // 1. Get business for current user
       const business = await tx.business.findUnique({
         where: { ownerUserId: user.id },
-        select: { id: true },
+        select: { id: true, categoryId: true, price: true },
       });
 
       if (!business) {
@@ -937,19 +950,41 @@ export class BusinessService {
         throw new BadRequestException('File is not a BUSINESS_VERIFICATION_DOCUMENT');
       }
 
-      // 5. Create NEW verification record with PENDING status
+      // 5. Validate the category the owner wants these documents to open
+      let requested: BusinessCategorySelection | null = null;
+      if (requestedCategoryId !== undefined) {
+        requested = await resolveRequestedCategories(
+          tx,
+          business,
+          requestedCategoryId,
+          requestedAdditionalCategoryIds,
+        );
+        if (requested.primary.id === business.categoryId) {
+          throw new BadRequestException('The business is already in this category');
+        }
+        // Such a move needs no documents: the profile edit makes it directly.
+        if (!requested.primary.requiresVerification) {
+          throw new BadRequestException('This category does not require verification');
+        }
+      }
+
+      // 6. Create NEW verification record with PENDING status
       const newVerification = await tx.businessVerification.create({
         data: {
           businessId: business.id,
           status: BusinessVerificationStatus.PENDING,
           verificationFileId: file.id,
           submittedAt: new Date(),
+          requestedCategoryId: requested?.primary.id ?? null,
+          requestedAdditionalCategoryIds: requested?.categoryIds.slice(1) ?? [],
         },
       });
 
       return {
         verificationId: newVerification.id,
         status: BusinessVerificationStatus.PENDING,
+        requestedCategoryId: newVerification.requestedCategoryId,
+        requestedAdditionalCategoryIds: newVerification.requestedAdditionalCategoryIds,
         message: 'Verification has been submitted successfully',
       };
     });

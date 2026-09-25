@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import {
   BusinessStatus,
+  BusinessVerificationStatus,
   Prisma,
   User,
   UserRole,
@@ -39,6 +40,7 @@ type MeLoadedUser = Prisma.UserGetPayload<{
         location: true;
         businessVideo: true;
         businessCategories: { select: { categoryId: true } };
+        verifications: { select: { status: true }; orderBy: { createdAt: 'desc' } };
       };
     };
   };
@@ -74,6 +76,8 @@ export class AuthService {
             location: true,
             businessVideo: true,
             businessCategories: { select: { categoryId: true } },
+            // Newest first: the gate reports the latest request. A business has a handful.
+            verifications: { select: { status: true }, orderBy: { createdAt: 'desc' } },
           },
         },
       },
@@ -292,6 +296,14 @@ export class AuthService {
     if (user.role !== UserRole.BUSINESS_OWNER) return null;
     if (!user.business) return null;
 
+    // Independent of the category, so the app can show "under review" or skip the lock on a
+    // category that requires verification before trying a move the backend would refuse.
+    const { verifications } = user.business;
+    const history = {
+      latestStatus: verifications[0]?.status ?? null,
+      hasApproved: verifications.some((v) => v.status === BusinessVerificationStatus.APPROVED),
+    };
+
     const category = user.business.category;
     if (!category) {
       // should not happen if onboarding is correct
@@ -302,6 +314,7 @@ export class AuthService {
         status: user.business.status,
         canUseApp: true,
         nextAction: BusinessVerificationNextAction.NONE,
+        ...history,
       };
     }
 
@@ -315,6 +328,7 @@ export class AuthService {
         status: user.business.status,
         canUseApp: true,
         nextAction: BusinessVerificationNextAction.NONE,
+        ...history,
       };
     }
 
@@ -327,6 +341,7 @@ export class AuthService {
         status: user.business.status,
         canUseApp: true,
         nextAction: BusinessVerificationNextAction.NONE,
+        ...history,
       };
     }
 
@@ -346,6 +361,7 @@ export class AuthService {
       nextAction: canUseApp
         ? BusinessVerificationNextAction.NONE
         : BusinessVerificationNextAction.GO_TO_VERIFICATION,
+      ...history,
     };
   }
 

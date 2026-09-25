@@ -1,6 +1,8 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { BusinessVerificationStatus } from '@prisma/client';
 
+import { AdminVerificationRequestedCategoryDto } from './admin-verification-list-item.dto';
+
 export class AdminBusinessVerificationDto {
   @ApiProperty()
   id!: string;
@@ -43,4 +45,14 @@ export class AdminBusinessVerificationDto {
     mimeType: string | null;
     originalName: string | null;
   } | null;
+
+  @ApiProperty({
+    type: AdminVerificationRequestedCategoryDto,
+    nullable: true,
+    description:
+      'Main category the owner asked to move to with these documents; the business moves there ' +
+      'on approval. Review the documents against it, not the current category. null for a ' +
+      'plain verification.',
+  })
+  requestedCategory!: AdminVerificationRequestedCategoryDto | null;
 }

@@ -57,6 +57,17 @@ export class AdminVerificationBusinessCategoryDto {
   gracePeriodHours!: number | null;
 }
 
+export class AdminVerificationRequestedCategoryDto {
+  @ApiProperty()
+  id!: string;
+
+  @ApiProperty()
+  title!: string;
+
+  @ApiProperty()
+  slug!: string;
+}
+
 export class AdminVerificationBusinessAddressDto {
   @ApiProperty()
   id!: string;
@@ -155,6 +166,16 @@ export class AdminVerificationListItemDto {
 
   @ApiProperty({ type: AdminVerificationFileDto, nullable: true })
   verificationFile!: AdminVerificationFileDto | null;
+
+  @ApiProperty({
+    type: AdminVerificationRequestedCategoryDto,
+    nullable: true,
+    description:
+      'Main category the owner asked to move to with these documents; the business moves there ' +
+      'on approval. Review the documents against it, not the current category. null for a ' +
+      'plain verification.',
+  })
+  requestedCategory!: AdminVerificationRequestedCategoryDto | null;
 
   @ApiProperty()
   business!: AdminVerificationBusinessDto;

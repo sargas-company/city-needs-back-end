@@ -1,10 +1,14 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { BusinessVerificationStatus, Prisma } from '@prisma/client';
 
+import { BusinessVerificationNextAction } from '../../src/modules/auth/dto/auth-me.dto';
 import {
+  ChangeBusinessCategoriesOptions,
   changeBusinessCategories,
+  resolveRequestedCategories,
   verificationGraceDeadlineFor,
 } from '../../src/modules/business/change-business-categories';
+import { REALTORS_CATEGORY_SLUG } from '../../src/modules/categories/categories.constants';
 
 // Home Services requires verification with a 48 h grace period, Marketing requires none,
 // Real Estate requires it with no grace at all.
@@ -42,6 +46,12 @@ const ROWS: Row[] = [
   },
   { id: REAL_ESTATE, parentId: null, requiresVerification: true, gracePeriodHours: null },
   { id: REALTOR, parentId: REAL_ESTATE, requiresVerification: true, gracePeriodHours: null },
+  {
+    id: REALTORS_CATEGORY_SLUG,
+    parentId: REAL_ESTATE,
+    requiresVerification: true,
+    gracePeriodHours: null,
+  },
 ];
 
 const toCategory = (row: Row) => ({
@@ -54,7 +64,11 @@ const toCategory = (row: Row) => ({
 const NOW = new Date('2026-09-24T12:00:00Z');
 const RUNNING_DEADLINE = new Date('2026-09-25T00:00:00Z');
 
-const makeTx = (currentLinks: string[], approvedVerifications = 0) => {
+const makeTx = (
+  currentLinks: string[],
+  approvedVerifications = 0,
+  latestVerification: BusinessVerificationStatus | null = null,
+) => {
   const tx = {
     category: {
       findUnique: jest.fn(({ where }: { where: { id: string } }) => {
@@ -71,7 +85,12 @@ const makeTx = (currentLinks: string[], approvedVerifications = 0) => {
       createMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
     business: { update: jest.fn().mockResolvedValue({}) },
-    businessVerification: { count: jest.fn().mockResolvedValue(approvedVerifications) },
+    businessVerification: {
+      count: jest.fn().mockResolvedValue(approvedVerifications),
+      findFirst: jest
+        .fn()
+        .mockResolvedValue(latestVerification === null ? null : { status: latestVerification }),
+    },
   };
   return tx;
 };
@@ -87,8 +106,18 @@ const change = (
   current: ReturnType<typeof business>,
   primary: string,
   additional?: string[],
+  options?: ChangeBusinessCategoriesOptions,
 ) =>
-  changeBusinessCategories(tx as unknown as Prisma.TransactionClient, current, primary, additional);
+  changeBusinessCategories(
+    tx as unknown as Prisma.TransactionClient,
+    current,
+    primary,
+    additional,
+    options,
+  );
+
+/** The admin path: lets a business into verification without an approved one. */
+const ADMIN = { allowUnverified: true };
 
 const writtenDeadline = (tx: ReturnType<typeof makeTx>) =>
   (tx.business.update.mock.calls[0][0] as { data: { verificationGraceDeadlineAt: Date | null } })
@@ -105,7 +134,7 @@ describe('changeBusinessCategories', () => {
 
   describe('business_categories', () => {
     it('rewrites the links whole when moving to another section', async () => {
-      const tx = makeTx([PHOTOGRAPHY, VIDEOGRAPHY]);
+      const tx = makeTx([PHOTOGRAPHY, VIDEOGRAPHY], 1);
 
       const result = await change(tx, business(PHOTOGRAPHY), PLUMBING, [ROOFING]);
 
@@ -141,7 +170,7 @@ describe('changeBusinessCategories', () => {
     });
 
     it('stamps the change, so needs lost with it read as CATEGORY_MISMATCH', async () => {
-      const tx = makeTx([PHOTOGRAPHY]);
+      const tx = makeTx([PHOTOGRAPHY], 1);
 
       await change(tx, business(PHOTOGRAPHY), PLUMBING);
 
@@ -164,7 +193,7 @@ describe('changeBusinessCategories', () => {
     });
 
     it('treats swapping the primary with an additional one as a change', async () => {
-      const tx = makeTx([PLUMBING, ROOFING]);
+      const tx = makeTx([PLUMBING, ROOFING], 1);
 
       const result = await change(tx, business(PLUMBING), ROOFING, [PLUMBING]);
 
@@ -197,11 +226,86 @@ describe('changeBusinessCategories', () => {
     });
   });
 
-  describe('verification grace deadline', () => {
-    it('starts the new grace period when entering verification without an approved one', async () => {
+  describe('entering a category that requires verification', () => {
+    it('refuses a business without an approved verification and writes nothing', async () => {
       const tx = makeTx([PHOTOGRAPHY], 0);
 
-      await change(tx, business(PHOTOGRAPHY), PLUMBING);
+      const error = await change(tx, business(PHOTOGRAPHY), PLUMBING).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).getResponse()).toEqual({
+        errorCode: 'CATEGORY_REQUIRES_VERIFICATION',
+        message: 'This category requires an approved business verification',
+        nextAction: BusinessVerificationNextAction.GO_TO_VERIFICATION,
+        verificationStatus: null,
+        categoryId: PLUMBING,
+      });
+      expect(tx.business.update).not.toHaveBeenCalled();
+      expect(tx.businessCategory.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [BusinessVerificationStatus.PENDING, BusinessVerificationNextAction.WAIT_REVIEW],
+      [BusinessVerificationStatus.REJECTED, BusinessVerificationNextAction.RESUBMIT],
+      [BusinessVerificationStatus.RESUBMISSION, BusinessVerificationNextAction.RESUBMIT],
+    ])('points a business whose latest request is %s to %s', async (latest, nextAction) => {
+      const tx = makeTx([PHOTOGRAPHY], 0, latest);
+
+      const error = (await change(tx, business(PHOTOGRAPHY), PLUMBING).catch(
+        (e: unknown) => e,
+      )) as ConflictException;
+
+      expect(error.getResponse()).toMatchObject({ nextAction, verificationStatus: latest });
+    });
+
+    it('refuses a move between two such categories just the same', async () => {
+      const tx = makeTx([PLUMBING], 0);
+
+      await expect(
+        change(tx, business(PLUMBING, RUNNING_DEADLINE), REALTOR),
+      ).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('lets a business with an approved verification in', async () => {
+      const tx = makeTx([PHOTOGRAPHY], 1);
+
+      const result = await change(tx, business(PHOTOGRAPHY), PLUMBING);
+
+      expect(result.changed).toBe(true);
+      expect(tx.businessVerification.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('lets the admin move an unverified business in', async () => {
+      const tx = makeTx([PHOTOGRAPHY], 0);
+
+      const result = await change(tx, business(PHOTOGRAPHY), PLUMBING, [], ADMIN);
+
+      expect(result.changed).toBe(true);
+    });
+
+    it('checks nothing when the primary stays and only additional categories change', async () => {
+      const tx = makeTx([PLUMBING], 0);
+
+      await change(tx, business(PLUMBING), PLUMBING, [ROOFING]);
+
+      expect(tx.businessVerification.count).not.toHaveBeenCalled();
+      expect(tx.business.update).toHaveBeenCalled();
+    });
+
+    it('checks nothing when leaving verification', async () => {
+      const tx = makeTx([PLUMBING], 0);
+
+      await change(tx, business(PLUMBING), PHOTOGRAPHY);
+
+      expect(tx.businessVerification.count).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('verification grace deadline', () => {
+    it('starts the new grace period when the admin moves in a business without an approved one', async () => {
+      const tx = makeTx([PHOTOGRAPHY], 0);
+
+      await change(tx, business(PHOTOGRAPHY), PLUMBING, [], ADMIN);
 
       expect(writtenDeadline(tx)).toEqual(new Date(NOW.getTime() + 48 * 60 * 60 * 1000));
     });
@@ -209,7 +313,7 @@ describe('changeBusinessCategories', () => {
     it('gives no grace when the new category has no grace period', async () => {
       const tx = makeTx([PHOTOGRAPHY], 0);
 
-      await change(tx, business(PHOTOGRAPHY), REALTOR);
+      await change(tx, business(PHOTOGRAPHY), REALTOR, [], ADMIN);
 
       expect(writtenDeadline(tx)).toEqual(NOW);
     });
@@ -237,7 +341,7 @@ describe('changeBusinessCategories', () => {
     it('keeps the running deadline between two categories that both require verification', async () => {
       const tx = makeTx([PLUMBING]);
 
-      await change(tx, business(PLUMBING, RUNNING_DEADLINE), REALTOR);
+      await change(tx, business(PLUMBING, RUNNING_DEADLINE), REALTOR, [], ADMIN);
 
       expect(writtenDeadline(tx)).toBe(RUNNING_DEADLINE);
       expect(tx.businessVerification.count).not.toHaveBeenCalled();
@@ -248,8 +352,42 @@ describe('changeBusinessCategories', () => {
 
       await change(tx, business(PHOTOGRAPHY), PLUMBING);
 
-      expect(Object.keys(tx.businessVerification)).toEqual(['count']);
+      // The mock carries read methods only; a write would fail on a missing one.
+      expect(Object.keys(tx.businessVerification)).toEqual(['count', 'findFirst']);
     });
+  });
+});
+
+describe('resolveRequestedCategories', () => {
+  const resolve = (price: number | null, primary: string, additional?: string[]) =>
+    resolveRequestedCategories(
+      makeTx([]) as unknown as Prisma.TransactionClient,
+      { price },
+      primary,
+      additional,
+    );
+
+  it('returns the validated selection', async () => {
+    const selection = await resolve(80, PLUMBING, [ROOFING, PLUMBING]);
+
+    expect(selection.primary.id).toBe(PLUMBING);
+    expect(selection.categoryIds).toEqual([PLUMBING, ROOFING]);
+  });
+
+  it('rejects the selections the move itself would reject', async () => {
+    await expect(resolve(80, HOME)).rejects.toThrow('Select a subcategory');
+  });
+
+  it('asks for a price before a priced category', async () => {
+    await expect(resolve(null, PLUMBING)).rejects.toThrow(
+      'Set a price before requesting this category',
+    );
+  });
+
+  it('lets a priceless business request Realtors', async () => {
+    const selection = await resolve(null, REALTORS_CATEGORY_SLUG);
+
+    expect(selection.primary.slug).toBe(REALTORS_CATEGORY_SLUG);
   });
 });
 

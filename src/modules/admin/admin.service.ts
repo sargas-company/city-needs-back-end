@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import {
   BillingSubscriptionStatus,
   BusinessStatus,
@@ -6,6 +6,7 @@ import {
   LaunchProgramStatus,
   BusinessVideoVerificationStatus,
   NeedAdminAction,
+  NotificationType,
   NeedOutcomeStatus,
   NeedNotificationStatus,
   NeedStatus,
@@ -63,6 +64,10 @@ import {
 import { GetAdminVerificationsQueryDto } from './dto/get-admin-verifications-query.dto';
 import { buildProfileCompletionSql } from './sql/business-profile-completion.sql';
 import { BILLING_GRACE_PERIOD_DAYS } from '../billing/config/billing-grace-period.config';
+import {
+  changeBusinessCategories,
+  resolveRequestedCategories,
+} from '../business/change-business-categories';
 import { LaunchProgramService } from '../launch-program/launch-program.service';
 import { NotificationsService } from '../notifications/notifications.service';
 
@@ -206,6 +211,8 @@ const ADMIN_REMATCHABLE_STATUSES: NeedStatus[] = [NeedStatus.OPEN, NeedStatus.MA
 
 @Injectable()
 export class AdminService {
+  private readonly logger = new Logger(AdminService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly launchProgramService: LaunchProgramService,
@@ -976,6 +983,7 @@ export class AdminService {
                 originalName: true,
               },
             },
+            requestedCategory: { select: { id: true, title: true, slug: true } },
           },
         },
         businessVideo: {
@@ -1063,6 +1071,7 @@ export class AdminService {
               originalName: v.verificationFile.originalName,
             }
           : null,
+        requestedCategory: v.requestedCategory,
       })),
       video: business.businessVideo ?? null,
     };
@@ -1764,6 +1773,7 @@ export class AdminService {
             originalName: true,
           },
         },
+        requestedCategory: { select: { id: true, title: true, slug: true } },
         business: {
           select: {
             id: true,
@@ -1826,6 +1836,7 @@ export class AdminService {
             originalName: true,
           },
         },
+        requestedCategory: { select: { id: true, title: true, slug: true } },
         business: {
           select: {
             id: true,
@@ -1904,6 +1915,7 @@ export class AdminService {
         mimeType: string | null;
         originalName: string | null;
       } | null;
+      requestedCategory: { id: string; title: string; slug: string } | null;
       business: {
         id: string;
         name: string;
@@ -1964,6 +1976,7 @@ export class AdminService {
             originalName: v.verificationFile.originalName,
           }
         : null,
+      requestedCategory: v.requestedCategory,
     };
 
     if (includeExtended && v.business.category) {
@@ -2197,6 +2210,9 @@ export class AdminService {
         });
       }
 
+      // 3. move the business to the category these documents were sent for
+      const categoryMove = await this.applyRequestedCategories(tx, verification);
+
       const owner = await tx.user.findFirst({
         where: { id: verification.business.ownerUserId },
       });
@@ -2209,24 +2225,116 @@ export class AdminService {
         });
       }
 
-      // 3. response
+      // 4. response
       return {
         verificationId: verification.id,
         verificationStatus: BusinessVerificationStatus.APPROVED,
         businessId: verification.businessId,
         businessStatus: finalBusinessStatus,
+        requestedCategoryApplied: categoryMove?.applied ?? null,
+        ownerUserId: verification.business.ownerUserId,
+        movedToCategoryId: categoryMove?.changed ? verification.requestedCategoryId : null,
       };
     });
 
+    const { ownerUserId, movedToCategoryId, ...response } = result;
+
     // Approval can be what activates the business. After the commit, like every dispatch.
-    if (result.businessStatus === BusinessStatus.ACTIVE) {
-      // No pushes, like onboarding: approval is how most businesses finish it.
-      await this.notificationsService.queueBusinessRematch(result.businessId, {
-        notifyNewMatches: false,
-      });
+    if (response.businessStatus === BusinessStatus.ACTIVE) {
+      await this.notificationsService.queueBusinessRematch(
+        response.businessId,
+        movedToCategoryId
+          ? // A move brings in the needs of the new categories, as the owner's own change does.
+            { notifyNewMatches: true, notifyCategoryMatches: true }
+          : // No pushes, like onboarding: approval is how most businesses finish it.
+            { notifyNewMatches: false },
+      );
     }
 
-    return result;
+    await this.notifyVerificationApproved(ownerUserId, response, movedToCategoryId);
+
+    return response;
+  }
+
+  /**
+   * Applies the category a verification request was sent for, inside the approval: the owner
+   * cannot move into a category that requires verification without an approved one, so the
+   * move waits here.
+   *
+   * The request is validated again, since the category may have been hidden or the price
+   * cleared since it was sent. One that no longer fits is skipped rather than failing the
+   * approval: the documents are fine either way, and once approved the owner can move directly.
+   */
+  private async applyRequestedCategories(
+    tx: Prisma.TransactionClient,
+    verification: {
+      id: string;
+      requestedCategoryId: string | null;
+      requestedAdditionalCategoryIds: string[];
+      business: {
+        id: string;
+        categoryId: string;
+        verificationGraceDeadlineAt: Date | null;
+        price: number | null;
+      };
+    },
+  ): Promise<{ applied: boolean; changed: boolean } | null> {
+    const { requestedCategoryId, requestedAdditionalCategoryIds, business } = verification;
+    if (requestedCategoryId === null) return null;
+
+    try {
+      await resolveRequestedCategories(
+        tx,
+        business,
+        requestedCategoryId,
+        requestedAdditionalCategoryIds,
+      );
+    } catch (error) {
+      if (!(error instanceof BadRequestException)) throw error;
+      this.logger.warn(
+        `Verification ${verification.id} approved without its requested category ` +
+          `${requestedCategoryId}: ${error.message}`,
+      );
+      return { applied: false, changed: false };
+    }
+
+    // The approval written above is what lets the business into the category.
+    const change = await changeBusinessCategories(
+      tx,
+      business,
+      requestedCategoryId,
+      requestedAdditionalCategoryIds,
+    );
+
+    return { applied: true, changed: change.changed };
+  }
+
+  /** Tells the owner their documents were approved, and where the business moved if it did. */
+  private async notifyVerificationApproved(
+    ownerUserId: string,
+    result: { verificationId: string; businessId: string },
+    movedToCategoryId: string | null,
+  ): Promise<void> {
+    const movedTo = movedToCategoryId
+      ? await this.prisma.category.findUnique({
+          where: { id: movedToCategoryId },
+          select: { title: true },
+        })
+      : null;
+
+    // sendToUser swallows its own failures: a lost push must not fail an approval already made.
+    await this.notificationsService.sendToUser({
+      userId: ownerUserId,
+      type: NotificationType.BUSINESS_VERIFICATION_APPROVED,
+      data: {
+        businessId: result.businessId,
+        verificationId: result.verificationId,
+        ...(movedToCategoryId && { categoryId: movedToCategoryId }),
+      },
+      ...(movedTo && {
+        body: `Your business verification has been approved. Your business is now listed in ${movedTo.title}.`,
+      }),
+    });
   }
 
   async rejectVerification(verificationId: string, rejectionReason: string, adminUserId: string) {

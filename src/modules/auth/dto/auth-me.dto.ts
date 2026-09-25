@@ -2,6 +2,7 @@ import { ApiProperty } from '@nestjs/swagger';
 import {
   BookingMode,
   BusinessStatus,
+  BusinessVerificationStatus,
   BusinessVideoVerificationStatus,
   FileType,
   ServiceAreaType,
@@ -16,8 +17,10 @@ import { UserDto } from './user.dto';
 export enum BusinessVerificationNextAction {
   NONE = 'NONE',
   GO_TO_VERIFICATION = 'GO_TO_VERIFICATION',
-  // WAIT_REVIEW = 'WAIT_REVIEW',
-  // RESUBMIT = 'RESUBMIT',
+  /** A request is under review; another cannot be sent until it is decided. */
+  WAIT_REVIEW = 'WAIT_REVIEW',
+  /** The last request was rejected or sent back; a new one can be sent. */
+  RESUBMIT = 'RESUBMIT',
 }
 
 export enum BillingSubscriptionStatus {
@@ -215,6 +218,23 @@ export class BusinessVerificationGateDto {
 
   @ApiProperty({ enum: BusinessVerificationNextAction })
   nextAction!: BusinessVerificationNextAction;
+
+  @ApiProperty({
+    enum: BusinessVerificationStatus,
+    nullable: true,
+    description:
+      'Status of the latest verification request, null when none was sent. PENDING means ' +
+      'another request cannot be sent until this one is decided.',
+  })
+  latestStatus!: BusinessVerificationStatus | null;
+
+  @ApiProperty({
+    description:
+      'Whether any verification was ever approved. Such a business can move into a category ' +
+      'that requires verification directly; without one the move goes through a verification ' +
+      'request with `requestedCategoryId`.',
+  })
+  hasApproved!: boolean;
 }
 
 export class BillingPricePublicDto {
