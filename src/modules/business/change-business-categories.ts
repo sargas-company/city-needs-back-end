@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { BusinessVerificationStatus, Prisma } from '@prisma/client';
+import { buildNeedReceivedInCategorySql } from 'src/modules/admin/sql/needs-received-in-category.sql';
 import { BusinessVerificationNextAction } from 'src/modules/auth/dto/auth-me.dto';
 import {
   BusinessCategorySelection,
@@ -7,6 +8,8 @@ import {
   resolveBusinessCategorySelection,
 } from 'src/modules/categories/business-category-selection';
 import { REALTORS_CATEGORY_SLUG } from 'src/modules/categories/categories.constants';
+
+import type { NeedsReceivedBusinessSql } from 'src/modules/admin/sql/needs-received-in-category.sql';
 
 /**
  * When a business in a category that requires verification loses the right to use the app
@@ -61,6 +64,11 @@ export interface ChangeBusinessCategoriesOptions {
  * `business_categories` is rewritten whole, so no row of the previous selection survives, and
  * `categoriesChangedAt` is stamped: needs the business was told about under its old categories
  * then read as CATEGORY_MISMATCH rather than SERVICE_MISMATCH (see `resolveNeedAvailability`).
+ *
+ * A new primary category also restarts `primaryCategorySince`, after the needs the business
+ * received through the old one are copied to `need_business_exposures` (see
+ * `preserveNeedsReceivedInPrimary`). Additional categories need no copy: their needs are
+ * recorded there as they are matched.
  */
 export async function changeBusinessCategories(
   tx: Prisma.TransactionClient,
@@ -92,10 +100,15 @@ export async function changeBusinessCategories(
     await assertApprovedVerification(tx, business.id, primary.id);
   }
 
-  const data: Prisma.BusinessUncheckedUpdateInput = { categoriesChangedAt: new Date() };
+  const now = new Date();
+  const data: Prisma.BusinessUncheckedUpdateInput = { categoriesChangedAt: now };
 
   if (primaryChanged) {
+    // Before the update: the copy reads the old primary and its start off the business row.
+    await preserveNeedsReceivedInPrimary(tx, business.id);
+
     data.categoryId = primary.id;
+    data.primaryCategorySince = now;
     data.verificationGraceDeadlineAt = await resolveGraceDeadlineAfterMove(tx, business, primary);
   }
 
@@ -133,6 +146,47 @@ export async function resolveRequestedCategories(
   }
 
   return selection;
+}
+
+/** The business row in `preserveNeedsReceivedInPrimary`, still holding the old primary. */
+const LEAVING_BUSINESS: NeedsReceivedBusinessSql = {
+  id: Prisma.raw('b.id'),
+  createdAt: Prisma.raw('b."createdAt"'),
+  categoryId: Prisma.raw('b."categoryId"'),
+  primaryCategorySince: Prisma.raw('b."primaryCategorySince"'),
+  point: { lat: Prisma.raw('l.lat'), lng: Prisma.raw('l.lng') },
+  serviceArea: {
+    type: Prisma.raw('b."serviceAreaType"'),
+    radiusKm: Prisma.raw('b."serviceRadiusKm"'),
+  },
+};
+
+/**
+ * Copies every need the admin activity report counts for the business through its current
+ * primary category into `need_business_exposures`, so leaving the category does not erase them
+ * from `needsReceived`: the report counts the category half against the primary alone, and only
+ * from `primaryCategorySince`.
+ *
+ * The same predicate the report runs (`buildNeedReceivedInCategorySql`), author guard included,
+ * so the copy is exactly what it counted -- no more, no less. `createdAt` is the first moment the
+ * business could have seen the need; nothing reads it, it only keeps the column's meaning.
+ * Pairs already there keep their row.
+ */
+async function preserveNeedsReceivedInPrimary(
+  tx: Prisma.TransactionClient,
+  businessId: string,
+): Promise<void> {
+  await tx.$executeRaw`
+    INSERT INTO need_business_exposures ("needId", "businessId", "createdAt")
+    SELECT n.id, b.id, GREATEST(n."createdAt", b."createdAt", b."primaryCategorySince")
+      FROM businesses b
+      LEFT JOIN locations l ON l."businessId" = b.id
+      JOIN needs n ON n."categoryId" = b."categoryId"
+     WHERE b.id = ${businessId}
+       AND n."userId" <> b."ownerUserId"
+       AND ${buildNeedReceivedInCategorySql(LEAVING_BUSINESS)}
+    ON CONFLICT DO NOTHING
+  `;
 }
 
 async function resolveGraceDeadlineAfterMove(

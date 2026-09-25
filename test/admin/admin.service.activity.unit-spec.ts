@@ -278,6 +278,19 @@ describe('AdminService.getBusinessActivity', () => {
     expect(sql).toContain('<= area."serviceRadiusKm"');
   });
 
+  it('should count the primary category only from the moment it became primary', async () => {
+    await service.getBusinessActivity({});
+
+    const sql = sqlOf(queryRaw).replace(/\s+/g, ' ');
+    expect(sql).toContain('b."primaryCategorySince" FROM businesses b');
+    // Needs of an earlier primary are in need_business_exposures; without the bound the
+    // business would also collect the past needs of its new category. NULL -- the category it
+    // registered with -- leaves the registration bound alone.
+    expect(sql).toContain(
+      'p."primaryCategorySince" IS NULL OR LEAST(n."inProgressAt", n."closedAt", n."expiresAt") > p."primaryCategorySince"',
+    );
+  });
+
   it('should fall back to the current service area for a business with no history', async () => {
     await service.getBusinessActivity({});
 

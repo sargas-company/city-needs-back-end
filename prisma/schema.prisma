@@ -99,6 +99,11 @@ model Business {
   /// When the business last changed its categories after onboarding; null if it never has.
   /// Need availability reads it to tell a category change from a dropped service.
   categoriesChangedAt         DateTime?
+  /// When `categoryId` became the primary category; null while it is the one the business
+  /// registered with. The admin activity report counts needs of the primary category only from
+  /// this moment on: the needs of the previous one are copied to `NeedBusinessExposure` when it
+  /// is replaced (`changeBusinessCategories`).
+  primaryCategorySince        DateTime?
   timeZone                    String                       @default("America/Regina")
   bookingMode                 BookingMode                  @default(APPROVAL_REQUIRED)
   serviceAreaType             ServiceAreaType              @default(RADIUS)
@@ -1607,8 +1612,9 @@ model NeedBusinessMatch {
   @@map("need_business_matches")
 }
 
-/// Every business a need from another category was ever matched to, through a related service —
-/// the history `need_business_matches` does not keep.
+/// Every business a need was ever matched to outside the business's primary category — through a
+/// related service, an additional subcategory or a need posted on its whole section — the history
+/// `need_business_matches` does not keep.
 ///
 /// Written alongside each such match row and never updated or deleted: a match can be removed
 /// when the business drops a service, and all matches of a need are deleted once it closes, but
@@ -1616,13 +1622,16 @@ model NeedBusinessMatch {
 /// must not change after the fact. One row per pair, so a need matched, removed and matched
 /// again still counts once.
 ///
-/// Matches within the business's own category are deliberately not stored: the report counts
+/// Matches within the business's primary category are deliberately not stored: the report counts
 /// them from the category and the service-area history, and keeping copies would grow this
-/// never-trimmed table by a row for nearly every match.
+/// never-trimmed table by a row for nearly every match. They are copied here only when the
+/// business leaves that primary category (`changeBusinessCategories`), because the report stops
+/// counting them from the category at that moment.
 model NeedBusinessExposure {
   needId     String
   businessId String
-  /// When the pair first matched; later matches of the same pair leave it untouched.
+  /// When the pair first matched; later matches of the same pair leave it untouched. For a need
+  /// copied from a primary category the business left, the first moment it could have seen it.
   createdAt  DateTime @default(now())
 
   need     Need     @relation(fields: [needId], references: [id], onDelete: Cascade)

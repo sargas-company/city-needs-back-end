@@ -9,6 +9,7 @@ import {
   verificationGraceDeadlineFor,
 } from '../../src/modules/business/change-business-categories';
 import { REALTORS_CATEGORY_SLUG } from '../../src/modules/categories/categories.constants';
+import { paramsOf, sqlOf } from '../utils/raw-sql';
 
 // Home Services requires verification with a 48 h grace period, Marketing requires none,
 // Real Estate requires it with no grace at all.
@@ -85,6 +86,7 @@ const makeTx = (
       createMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
     business: { update: jest.fn().mockResolvedValue({}) },
+    $executeRaw: jest.fn().mockResolvedValue(0),
     businessVerification: {
       count: jest.fn().mockResolvedValue(approvedVerifications),
       findFirst: jest
@@ -354,6 +356,68 @@ describe('changeBusinessCategories', () => {
 
       // The mock carries read methods only; a write would fail on a missing one.
       expect(Object.keys(tx.businessVerification)).toEqual(['count', 'findFirst']);
+    });
+  });
+
+  describe('needs received through the old primary', () => {
+    it('copies them to the exposure history before replacing the primary', async () => {
+      const tx = makeTx([PHOTOGRAPHY], 1);
+
+      await change(tx, business(PHOTOGRAPHY), PLUMBING);
+
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+      const sql = sqlOf(tx.$executeRaw).replace(/\s+/g, ' ');
+      expect(sql).toContain('INSERT INTO need_business_exposures');
+      expect(sql).toContain('ON CONFLICT DO NOTHING');
+      // The old primary, read off the row before the update below replaces it.
+      expect(sql).toContain('JOIN needs n ON n."categoryId" = b."categoryId"');
+      // The report's own guard and predicate, bounded by when the old primary started.
+      expect(sql).toContain('n."userId" <> b."ownerUserId"');
+      expect(sql).toContain('b."primaryCategorySince" IS NULL');
+      expect(sql).toContain('FROM business_service_area_history h');
+      expect(paramsOf(tx.$executeRaw)).toEqual(['business-1']);
+      expect(tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        tx.business.update.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('starts the new primary now, so its past needs do not count', async () => {
+      const tx = makeTx([PHOTOGRAPHY], 1);
+
+      await change(tx, business(PHOTOGRAPHY), PLUMBING);
+
+      expect(tx.business.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ categoryId: PLUMBING, primaryCategorySince: NOW }),
+        }),
+      );
+    });
+
+    it('copies them when the old primary stays on as an additional category', async () => {
+      const tx = makeTx([PLUMBING, ROOFING], 1);
+
+      await change(tx, business(PLUMBING), ROOFING, [PLUMBING]);
+
+      // The report counts the category half against the primary alone.
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    });
+
+    it('copies nothing when only additional categories change', async () => {
+      const tx = makeTx([PLUMBING, ROOFING]);
+
+      await change(tx, business(PLUMBING), PLUMBING);
+
+      expect(tx.$executeRaw).not.toHaveBeenCalled();
+    });
+
+    it('copies nothing when the move is refused', async () => {
+      const tx = makeTx([PHOTOGRAPHY], 0);
+
+      await expect(change(tx, business(PHOTOGRAPHY), PLUMBING)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+
+      expect(tx.$executeRaw).not.toHaveBeenCalled();
     });
   });
 });

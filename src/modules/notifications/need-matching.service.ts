@@ -235,15 +235,16 @@ export class NeedMatchingService {
   }
 
   /**
-   * Stores matches, and records the cross-category ones in the exposure history that outlives
-   * them. Pairs already stored are left as they are, in both tables — so a pair's first exposure
-   * keeps its time.
+   * Stores matches, and records the ones outside the business's primary category in the exposure
+   * history that outlives them. Pairs already stored are left as they are, in both tables — so a
+   * pair's first exposure keeps its time.
    *
-   * Only pairs where the need is from another category than the business go into the history:
-   * a match inside the business's own category is already counted by the category-and-service-
-   * area half of the admin report, and a copy of it would only grow a table that is never
-   * trimmed, with rows nothing reads. Categories are compared as stored at the moment of the
-   * match.
+   * Only pairs where the need is from another category than the business's primary go into the
+   * history — a related service, an additional subcategory, a need posted on its whole section:
+   * a match inside the primary category is already counted by the category-and-service-area
+   * half of the admin report, and a copy of it would only grow a table that is never trimmed,
+   * with rows nothing reads. Categories are compared as stored at the moment of the match; when
+   * the primary is later replaced, `changeBusinessCategories` copies its needs over.
    */
   async recordMatches(client: DbClient, pairs: NeedMatchPair[]): Promise<void> {
     if (pairs.length === 0) {
