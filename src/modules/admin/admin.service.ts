@@ -887,6 +887,9 @@ export class AdminService {
             gracePeriodHours: true,
           },
         },
+        businessCategories: {
+          select: { category: { select: { id: true, title: true, slug: true } } },
+        },
         address: {
           select: {
             id: true,
@@ -977,6 +980,11 @@ export class AdminService {
         requiresVerification: business.category.requiresVerification,
         gracePeriodHours: business.category.gracePeriodHours,
       },
+      // Same shape as on the public profile: the main category is not repeated, the rest go by title.
+      additionalCategories: business.businessCategories
+        .map((link) => link.category)
+        .filter((category) => category.id !== business.category.id)
+        .sort((a, b) => a.title.localeCompare(b.title)),
       address: business.address
         ? {
             id: business.address.id,

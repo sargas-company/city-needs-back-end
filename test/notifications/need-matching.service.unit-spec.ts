@@ -243,8 +243,14 @@ describe('NeedMatchingService.rematchBusiness', () => {
 
     // Counters of the needs whose rows actually changed: both additions, and the one removal
     // the claim rule let through.
-    const [refresh] = prisma.need.findMany.mock.calls[0] as [{ where: { id: { in: string[] } } }];
-    expect(refresh.where.id.in).toEqual(['own-new', 'related-new', 'related-lost']);
+    const [refresh] = (prisma.$executeRaw.mock.calls as RawCall[]).filter(([strings]) =>
+      strings.join('?').includes('"matchedBusinessCount"'),
+    );
+    expect([...new Set(flatValues(refresh.slice(1)))]).toEqual([
+      'own-new',
+      'related-new',
+      'related-lost',
+    ]);
   });
 
   it('keeps a lost match only where the business has offered on the need', async () => {
@@ -273,7 +279,7 @@ describe('NeedMatchingService.rematchBusiness', () => {
     await service.rematchBusiness('biz-1', { notifyNewMatches: false });
 
     const inserts = (prisma.$executeRaw.mock.calls as RawCall[]).filter(([strings]) =>
-      strings.join('?').includes('need_business_exposures'),
+      strings.join('?').includes('INSERT INTO need_business_exposures'),
     );
     expect(inserts).toHaveLength(1);
     expect(textOf(inserts[0])).toContain('INSERT INTO need_business_exposures');
@@ -642,32 +648,59 @@ describe('NeedMatchingService.rematchActiveNeeds', () => {
 });
 
 describe('NeedMatchingService.refreshMatchCounters', () => {
-  it("leaves the need's author out of the count, as the dispatch does", async () => {
+  const counterText = (prisma: Harness['prisma']) =>
+    textOf(prisma.$executeRaw.mock.calls[0] as RawCall).replace(/\s+/g, ' ');
+
+  it('counts the businesses the need reached, the way needsReceived does', async () => {
     const { service, prisma } = makeHarness();
-    prisma.need.findMany.mockResolvedValue([{ id: 'need-1', description: 'x' }]);
 
-    await service.refreshMatchCounters(['need-1'], { strict: false });
+    await service.refreshMatchCounters(['need-1']);
 
-    const text = textOf(prisma.$executeRaw.mock.calls[0] as RawCall).replace(/\s+/g, ' ');
-    expect(text).toContain('AND b."ownerUserId" <> n2."userId"');
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+    const text = counterText(prisma);
+    // Histories that outlive a category, service or radius change...
+    expect(text).toContain('FROM need_business_exposures e');
+    expect(text).toContain('FROM need_notification_deliveries d');
+    expect(text).toContain('FROM business_service_area_history h');
+    expect(text).toContain('b."primaryCategorySince"');
+    // ...not the businesses matching the need right now.
+    expect(text).not.toContain('business_services');
+  });
+
+  it("counts only ACTIVE businesses, and never the need's author", async () => {
+    const { service, prisma } = makeHarness();
+
+    await service.refreshMatchCounters(['need-1']);
+
+    const text = counterText(prisma);
+    expect(text).toContain("AND b.status = 'ACTIVE'");
+    expect(text).toContain('AND b."ownerUserId" <> n."userId"');
+  });
+
+  it('refreshes every need in one statement, without reading their descriptions', async () => {
+    const { service, prisma } = makeHarness();
+
+    await service.refreshMatchCounters(['need-1', 'need-2']);
+
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(prisma.need.findMany).not.toHaveBeenCalled();
   });
 
   it('reports whether the refresh went through, without throwing', async () => {
     const { service, prisma } = makeHarness();
-    prisma.need.findMany.mockResolvedValue([{ id: 'need-1', description: 'x' }]);
 
-    await expect(service.refreshMatchCounters(['need-1'], { strict: false })).resolves.toBe(true);
+    await expect(service.refreshMatchCounters(['need-1'])).resolves.toBe(true);
 
     prisma.$executeRaw.mockRejectedValue(new Error('db down'));
 
-    await expect(service.refreshMatchCounters(['need-1'], { strict: false })).resolves.toBe(false);
+    await expect(service.refreshMatchCounters(['need-1'])).resolves.toBe(false);
   });
 
   it('counts nothing to refresh as done', async () => {
     const { service, prisma } = makeHarness();
 
-    await expect(service.refreshMatchCounters([], { strict: true })).resolves.toBe(true);
-    expect(prisma.need.findMany).not.toHaveBeenCalled();
+    await expect(service.refreshMatchCounters([])).resolves.toBe(true);
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
   });
 });
 

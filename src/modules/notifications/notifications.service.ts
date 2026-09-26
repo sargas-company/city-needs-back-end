@@ -533,9 +533,7 @@ export class NotificationsService {
       );
     }
 
-    const refreshed = await this.needMatching.refreshMatchCounters(result.changedNeedIds, {
-      strict: true,
-    });
+    const refreshed = await this.needMatching.refreshMatchCounters(result.changedNeedIds);
 
     if (!refreshed) {
       await queueMatchCountersRefresh(this.notificationQueue, result.changedNeedIds, this.logger);

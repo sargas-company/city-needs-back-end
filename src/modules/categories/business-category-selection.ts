@@ -11,6 +11,9 @@ const PRIMARY_CATEGORY_SELECT = {
   _count: { select: { children: true } },
 } satisfies Prisma.CategorySelect;
 
+/** How many other subcategories a business may offer on top of its main one. */
+export const MAX_ADDITIONAL_CATEGORIES = 10;
+
 export type PrimaryBusinessCategory = Prisma.CategoryGetPayload<{
   select: typeof PRIMARY_CATEGORY_SELECT;
 }>;
@@ -59,6 +62,13 @@ export async function resolveBusinessCategorySelection(
 
   if (extraIds.length === 0) {
     return { primary, categoryIds: [primary.id] };
+  }
+
+  // Counted after folding, so a repeated id or the primary itself never pushes a valid pick over.
+  if (extraIds.length > MAX_ADDITIONAL_CATEGORIES) {
+    throw new BadRequestException(
+      `At most ${MAX_ADDITIONAL_CATEGORIES} additional categories are allowed`,
+    );
   }
 
   // A top-level primary has no section to share, so it takes no additional categories.

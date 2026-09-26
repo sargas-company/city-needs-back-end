@@ -48,9 +48,7 @@ describe('NotificationsService.rematchBusinessNow', () => {
       { notifyNewMatches: true },
       { maxWait: 2_000 },
     );
-    expect(needMatching.refreshMatchCounters).toHaveBeenCalledWith(MATCH_RESULT.changedNeedIds, {
-      strict: true,
-    });
+    expect(needMatching.refreshMatchCounters).toHaveBeenCalledWith(MATCH_RESULT.changedNeedIds);
     expect(jobs()).toEqual([
       {
         name: NEED_SERVICE_MATCH_PUSH_JOB,

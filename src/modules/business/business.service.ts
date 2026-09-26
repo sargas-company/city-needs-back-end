@@ -750,6 +750,10 @@ export class BusinessService {
           },
         },
 
+        businessCategories: {
+          select: { category: { select: { id: true, title: true, slug: true } } },
+        },
+
         logo: {
           select: {
             id: true,
@@ -834,6 +838,12 @@ export class BusinessService {
         title: business.category.title,
         slug: business.category.slug,
       },
+
+      // Same shape as on the business card: the main category is not repeated, the rest go by title.
+      additionalCategories: business.businessCategories
+        .map((link) => link.category)
+        .filter((category) => category.id !== business.category.id)
+        .sort((a, b) => a.title.localeCompare(b.title)),
 
       logo: business.logo
         ? {

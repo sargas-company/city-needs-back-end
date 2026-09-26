@@ -281,6 +281,9 @@ export class BusinessPublicService {
       include: {
         logo: { select: { url: true } },
         category: { select: { id: true, title: true, slug: true } },
+        businessCategories: {
+          select: { category: { select: { id: true, title: true, slug: true } } },
+        },
         address: { select: { city: true } },
         location: { select: { lat: true, lng: true } },
       },

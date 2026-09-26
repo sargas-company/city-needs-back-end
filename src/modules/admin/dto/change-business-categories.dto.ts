@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ArrayUnique, IsArray, IsOptional, IsUUID } from 'class-validator';
+import { MAX_ADDITIONAL_CATEGORIES } from 'src/modules/categories/business-category-selection';
 
 export class ChangeBusinessCategoriesDto {
   @ApiProperty({
@@ -17,7 +18,8 @@ export class ChangeBusinessCategoriesDto {
     description:
       'Full replacement of the other subcategories the business also offers, from the same ' +
       'category as the main one. Omitted or empty — the business keeps no additional ' +
-      'categories. The main category is ignored here.',
+      'categories. The main category is ignored here. ' +
+      `At most ${MAX_ADDITIONAL_CATEGORIES}.`,
   })
   @IsOptional()
   @IsArray()

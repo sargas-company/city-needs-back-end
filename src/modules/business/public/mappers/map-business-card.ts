@@ -14,6 +14,8 @@ export function mapBusinessCard(
     address: { city: string } | null;
     location: { lat: number; lng: number } | null;
     category: { id: string; title: string; slug: string };
+    /** Every category the business is linked to, the main one included — it is filtered out here. */
+    businessCategories?: { category: { id: string; title: string; slug: string } }[];
   },
   extra?: {
     distance?: number;
@@ -33,6 +35,10 @@ export function mapBusinessCard(
     lat: business.location?.lat ?? null,
     lng: business.location?.lng ?? null,
     category: business.category,
+    additionalCategories: (business.businessCategories ?? [])
+      .map((link) => link.category)
+      .filter((category) => category.id !== business.category.id)
+      .sort((a, b) => a.title.localeCompare(b.title)),
     ratingAvg: business.ratingAvg,
     ratingCount: business.ratingCount,
     serviceOnSite: business.serviceOnSite,

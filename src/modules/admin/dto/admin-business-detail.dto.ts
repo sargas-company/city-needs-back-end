@@ -91,6 +91,26 @@ export class AdminBusinessDetailDto {
   };
 
   @ApiProperty({
+    type: 'array',
+    items: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        id: { type: 'string' },
+        title: { type: 'string' },
+        slug: { type: 'string' },
+      },
+    },
+    description:
+      'Other categories the business is found under, sorted by title. The main category is not repeated.',
+  })
+  additionalCategories!: Array<{
+    id: string;
+    title: string;
+    slug: string;
+  }>;
+
+  @ApiProperty({
     type: 'object',
     nullable: true,
     additionalProperties: false,

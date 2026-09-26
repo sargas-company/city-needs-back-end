@@ -23,6 +23,7 @@ import {
   MAX_SERVICE_RADIUS_KM,
 } from 'src/modules/business/business.constants';
 import { UpdateBusinessHoursDto } from 'src/modules/business-hours/dto/update-business-hours.dto';
+import { MAX_ADDITIONAL_CATEGORIES } from 'src/modules/categories/business-category-selection';
 
 export class UpdateBusinessProfileDto {
   @ApiPropertyOptional()
@@ -120,7 +121,8 @@ export class UpdateBusinessProfileDto {
     description:
       'Full replacement of the other subcategories of the same category the business also offers. ' +
       'Omitted while categoryId is sent — the business keeps no additional categories. ' +
-      'Duplicates and the main category are ignored.',
+      'Duplicates and the main category are ignored. ' +
+      `At most ${MAX_ADDITIONAL_CATEGORIES}.`,
   })
   @IsOptional()
   @IsArray()

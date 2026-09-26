@@ -44,6 +44,23 @@ export class BusinessCardDto {
     slug: string;
   };
 
+  @ApiProperty({
+    description:
+      'Categories the business is also found under, besides the main `category`. Sorted by title.',
+    example: [
+      {
+        id: '8f2a1c6e-3b1d-4d0a-9d54-1c2e7a9b0f11',
+        title: 'Drywall & Painting',
+        slug: 'drywall-painting',
+      },
+    ],
+  })
+  additionalCategories!: {
+    id: string;
+    title: string;
+    slug: string;
+  }[];
+
   @ApiProperty({ example: 4.8 })
   ratingAvg!: number;
 

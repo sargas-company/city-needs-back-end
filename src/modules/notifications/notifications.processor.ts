@@ -612,7 +612,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
   ): Promise<void> {
     const { needIds } = job.data;
 
-    const refreshed = await this.needMatching.refreshMatchCounters(needIds, { strict: true });
+    const refreshed = await this.needMatching.refreshMatchCounters(needIds);
 
     if (!refreshed) {
       throw new Error(`Match counter refresh failed for ${needIds.length} need(s)`);
@@ -963,7 +963,7 @@ export class NotificationsProcessor extends WorkerHost implements OnModuleDestro
       );
     }
 
-    await this.needMatching.refreshMatchCounters(needIds, { strict: true });
+    await this.needMatching.refreshMatchCounters(needIds);
 
     if (needs.length > SERVICE_AREA_PUSH_CAP) {
       this.logger.warn(

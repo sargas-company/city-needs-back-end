@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { BusinessStatus, NeedNotificationSource, Prisma } from '@prisma/client';
 import { withinServiceAreaSql } from 'src/common/sql/geo-distance.sql';
+import { buildNeedReceivedInCategorySql } from 'src/modules/admin/sql/needs-received-in-category.sql';
 import { buildAnyTermMatchSql } from 'src/modules/business/public/sql/fragments/related-search.sql';
 import { NEED_ACTIVE_STATUSES } from 'src/modules/needs/need-status.constants';
 import { SearchTermsService } from 'src/modules/search-terms/search-terms.service';
@@ -11,7 +12,7 @@ import { buildNeedBusinessMatchSql } from './need-business-match.sql';
 
 import type { NeedRelatedTerms } from './need-business-match.sql';
 import type { BusinessRematchOptions } from './need-matching.jobs';
-import type { GeoPointSql } from 'src/common/sql/geo-distance.sql';
+import type { NeedsReceivedBusinessSql } from 'src/modules/admin/sql/needs-received-in-category.sql';
 
 type DbClient = PrismaService | Prisma.TransactionClient;
 
@@ -93,6 +94,19 @@ interface RematchChunkResult {
 async function lockRematches(tx: Prisma.TransactionClient): Promise<void> {
   await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext('need_business_matches'))`;
 }
+
+/** The business row in `refreshMatchCounters`, aliased `b`, its location `l`. */
+const COUNTED_BUSINESS: NeedsReceivedBusinessSql = {
+  id: Prisma.raw('b.id'),
+  createdAt: Prisma.raw('b."createdAt"'),
+  categoryId: Prisma.raw('b."categoryId"'),
+  primaryCategorySince: Prisma.raw('b."primaryCategorySince"'),
+  point: { lat: Prisma.raw('l.lat'), lng: Prisma.raw('l.lng') },
+  serviceArea: {
+    type: Prisma.raw('b."serviceAreaType"'),
+    radiusKm: Prisma.raw('b."serviceRadiusKm"'),
+  },
+};
 
 const pairKey = ({ needId, businessId }: NeedMatchPair) => `${needId}\n${businessId}`;
 
@@ -293,7 +307,7 @@ export class NeedMatchingService {
       return null;
     }
 
-    await this.refreshMatchCounters(result.changedNeedIds, { strict: true });
+    await this.refreshMatchCounters(result.changedNeedIds);
 
     return {
       businessId: result.businessId,
@@ -547,7 +561,7 @@ export class NeedMatchingService {
         break;
       }
 
-      await this.refreshMatchCounters(chunk.changedNeedIds, { strict: true });
+      await this.refreshMatchCounters(chunk.changedNeedIds);
 
       evaluated += chunk.evaluated;
       added += chunk.added;
@@ -630,13 +644,20 @@ export class NeedMatchingService {
   }
 
   /**
-   * Recomputes the match counters of the given needs from the businesses table.
+   * Recomputes the match counters of the given needs: how many businesses each need has reached.
    *
-   * Recomputed, never incremented: a need past the push cap gets no delivery row, so an
-   * increment would count the same business again the next time its owner widens the area.
-   * Counting from scratch is idempotent, and it counts the same way `processNeedCreatedDispatch`
-   * does at creation — same match, same author exclusion — so the paths cannot end up
-   * disagreeing about one need.
+   * "Reached" is the admin activity report's `needsReceived`, read from the need's side, so the
+   * two cannot disagree about a pair: an exposure row (a match outside the business's primary
+   * category, or a need of a primary category it has since left), a delivery row, or the need
+   * falling inside the business's service area, per its history, while it was alive in its
+   * current primary category (`buildNeedReceivedInCategorySql`). All three are histories, so a
+   * business that changes its categories, services or radius afterwards keeps counting — a count
+   * of the businesses matching right now dropped every one of them. Only a business that is not
+   * ACTIVE any more drops out, as does the need's author, as in the dispatch.
+   *
+   * Recomputed, never incremented: counting from scratch is idempotent, however many times a
+   * pair is matched again. The callers record their matches first, so the exposure rows are
+   * there by the time this reads them.
    *
    * `noMatchReason` is cleared only where a business was actually found, and `status` only ever
    * moves `OPEN` -> `MATCHED`: a need someone has already responded to or that has been taken
@@ -646,78 +667,63 @@ export class NeedMatchingService {
    * business is waiting for. Returns whether the refresh went through, for a caller that queues
    * a retry of its own.
    */
-  async refreshMatchCounters(needIds: string[], { strict }: { strict: boolean }): Promise<boolean> {
+  async refreshMatchCounters(needIds: string[]): Promise<boolean> {
     if (needIds.length === 0) {
       return true;
     }
 
-    const businessPoint: GeoPointSql = { lat: Prisma.raw('l.lat'), lng: Prisma.raw('l.lng') };
-    const needPoint: GeoPointSql = { lat: Prisma.raw('n2.lat'), lng: Prisma.raw('n2.lng') };
+    const ids = Prisma.join(needIds);
 
     try {
-      const needs = await this.prisma.need.findMany({
-        where: { id: { in: needIds } },
-        select: { id: true, description: true },
-      });
-      const relatedByNeed = await this.resolveRelatedTerms(
-        needs.map((need) => need.description),
-        { strict },
-      );
-
-      // The match condition depends on each need's related terms, so needs are grouped by them
-      // and every group gets its own statement. Needs the dictionary does not cover — usually
-      // most, and all of them while it is empty — share a single one. A need deleted since the
-      // caller picked it is simply absent here, as it would be from the UPDATE.
-      const groups = new Map<string, { related: NeedRelatedTerms; needIds: string[] }>();
-
-      needs.forEach((need, i) => {
-        const related = relatedByNeed[i];
-        const key = related.terms.join('\n');
-        const group = groups.get(key) ?? { related, needIds: [] };
-        group.needIds.push(need.id);
-        groups.set(key, group);
-      });
-
-      for (const { related, needIds: groupNeedIds } of groups.values()) {
-        await this.prisma.$executeRaw`
-          UPDATE needs n
-             SET "matchedBusinessCount" = m.match_count,
-                 "matchRadiusKm"        = m.max_radius,
-                 "matchedAt"            = now(),
-                 "noMatchReason"        = CASE
-                                            WHEN m.match_count > 0 THEN NULL
-                                            ELSE n."noMatchReason"
-                                          END,
-                 status                 = CASE
-                                            WHEN n.status = 'OPEN' AND m.match_count > 0
-                                              THEN 'MATCHED'::"NeedStatus"
-                                            ELSE n.status
-                                          END
-            FROM (
-              SELECT n2.id,
-                     COUNT(b.id)::int AS match_count,
-                     -- REMOTE businesses are left out of the width for the same reason as in the
-                     -- need-created dispatch: their stored radius plays no part in matching.
-                     MAX(b."serviceRadiusKm") FILTER (WHERE b."serviceAreaType" <> 'REMOTE')
-                       AS max_radius
-                FROM needs n2
-                LEFT JOIN (
-                       businesses b
-                       JOIN locations l ON l."businessId" = b.id
-                     )
-                  ON ${buildNeedBusinessMatchSql(Prisma.raw('n2."categoryId"'), related)}
-                 AND b.status = 'ACTIVE'
-                 AND b."ownerUserId" <> n2."userId"
-                 AND ${withinServiceAreaSql(businessPoint, needPoint, {
-                   type: Prisma.raw('b."serviceAreaType"'),
-                   radiusKm: Prisma.raw('b."serviceRadiusKm"'),
-                 })}
-               WHERE n2.id IN (${Prisma.join(groupNeedIds)})
-               GROUP BY n2.id
-            ) m
-           WHERE n.id = m.id
-        `;
-      }
+      // A need deleted since the caller picked it is simply absent from the UPDATE. UNION, not
+      // UNION ALL: a pair recorded more than one way is still one business.
+      await this.prisma.$executeRaw`
+        UPDATE needs t
+           SET "matchedBusinessCount" = m.match_count,
+               "matchRadiusKm"        = m.max_radius,
+               "matchedAt"            = now(),
+               "noMatchReason"        = CASE
+                                          WHEN m.match_count > 0 THEN NULL
+                                          ELSE t."noMatchReason"
+                                        END,
+               status                 = CASE
+                                          WHEN t.status = 'OPEN' AND m.match_count > 0
+                                            THEN 'MATCHED'::"NeedStatus"
+                                          ELSE t.status
+                                        END
+          FROM (
+            SELECT n.id,
+                   COUNT(b.id)::int AS match_count,
+                   -- REMOTE businesses are left out of the width for the same reason as in the
+                   -- need-created dispatch: their stored radius plays no part in matching.
+                   MAX(b."serviceRadiusKm") FILTER (WHERE b."serviceAreaType" <> 'REMOTE')
+                     AS max_radius
+              FROM needs n
+              LEFT JOIN (
+                     SELECT e."needId", e."businessId"
+                       FROM need_business_exposures e
+                      WHERE e."needId" IN (${ids})
+                     UNION
+                     SELECT d."needId", d."businessId"
+                       FROM need_notification_deliveries d
+                      WHERE d."needId" IN (${ids})
+                     UNION
+                     SELECT n.id, b.id
+                       FROM needs n
+                       JOIN businesses b ON b."categoryId" = n."categoryId"
+                       LEFT JOIN locations l ON l."businessId" = b.id
+                      WHERE n.id IN (${ids})
+                        AND ${buildNeedReceivedInCategorySql(COUNTED_BUSINESS)}
+                   ) r ON r."needId" = n.id
+              LEFT JOIN businesses b
+                ON b.id = r."businessId"
+               AND b.status = 'ACTIVE'
+               AND b."ownerUserId" <> n."userId"
+             WHERE n.id IN (${ids})
+             GROUP BY n.id
+          ) m
+         WHERE t.id = m.id
+      `;
 
       return true;
     } catch (error: unknown) {
@@ -730,7 +736,7 @@ export class NeedMatchingService {
 
   /**
    * Every business each need matches, as pairs. One statement per distinct term list, joined
-   * the same way `refreshMatchCounters` counts, so the rows and the counter agree.
+   * the same way the need-created dispatch matches.
    */
   private async findMatchingBusinesses(
     client: DbClient,

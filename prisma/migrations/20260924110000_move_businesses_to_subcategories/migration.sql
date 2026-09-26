@@ -12,6 +12,11 @@
 --
 -- needs and user_categories are not touched: their categories either stayed top-level or
 -- moved with the lowered row.
+--
+-- Every business that changes category keeps the needs it received through the old one: they
+-- are copied to need_business_exposures first (step 4), as changeBusinessCategories does for a
+-- move made in the app. That covers the businesses leaving one of the six sections and the ones
+-- leaving `other` alike.
 
 -- 1. The 25 businesses from the client's list, production ids.
 -- name_key is the production name lowercased with everything but letters and digits removed.
@@ -120,7 +125,75 @@ BEGIN
     END IF;
 END $$;
 
--- 4. The client's list.
+-- 4. Needs received through the category each moving business is about to leave. Without this
+-- the admin report's needsReceived and the need match counters stop counting them: both count
+-- the category half against the current primary category only, and after the move no need
+-- sits on the new one. Moving: a business from the list whose target differs from its current
+-- category (step 5), or one still on a section (step 6).
+--
+-- The predicate is the category half of the report (buildNeedReceivedInCategorySql) with the
+-- current category and no primaryCategorySince bound -- the column does not exist yet, and every
+-- business is still on the category it registered with. Author guard included. createdAt is the
+-- first moment the business could have seen the need, as in changeBusinessCategories.
+INSERT INTO "need_business_exposures" ("needId", "businessId", "createdAt")
+SELECT n."id", b."id", GREATEST(n."createdAt", b."createdAt")
+  FROM "businesses" b
+  LEFT JOIN "locations" l ON l."businessId" = b."id"
+  JOIN "needs" n ON n."categoryId" = b."categoryId"
+ WHERE (
+         EXISTS (
+           SELECT 1
+             FROM "_business_leaf_map" m
+             JOIN "categories" c ON c."slug" = m."primarySlug"
+            WHERE m."businessId" = b."id"
+              AND c."id" <> b."categoryId"
+         )
+         OR EXISTS (
+           SELECT 1
+             FROM "_parent_default_leaf" d
+             JOIN "categories" parent ON parent."slug" = d."parentSlug"
+            WHERE parent."id" = b."categoryId"
+         )
+       )
+   AND n."userId" <> b."ownerUserId"
+   AND n."expiresAt" > b."createdAt"
+   AND (
+     EXISTS (
+       SELECT 1
+         FROM (
+           SELECT h."serviceAreaType", h."serviceRadiusKm", h."lat", h."lng", h."validFrom",
+                  LEAD(h."validFrom") OVER (
+                    ORDER BY h."validFrom", h."createdAt", h."id"
+                  ) AS "validTo"
+             FROM "business_service_area_history" h
+            WHERE h."businessId" = b."id"
+         ) area
+        WHERE area."validFrom" < LEAST(n."inProgressAt", n."closedAt", n."expiresAt")
+          AND (area."validTo" IS NULL OR area."validTo" > n."createdAt")
+          AND (
+            area."serviceAreaType" = 'REMOTE'
+            OR 6371 * acos(LEAST(1.0, GREATEST(-1.0,
+                 cos(radians(area."lat")) * cos(radians(n."lat")) * cos(radians(n."lng") - radians(area."lng"))
+                 + sin(radians(area."lat")) * sin(radians(n."lat"))
+               ))) <= area."serviceRadiusKm"
+          )
+     )
+     OR (
+       NOT EXISTS (
+         SELECT 1 FROM "business_service_area_history" h WHERE h."businessId" = b."id"
+       )
+       AND (
+         b."serviceAreaType" = 'REMOTE'
+         OR 6371 * acos(LEAST(1.0, GREATEST(-1.0,
+              cos(radians(l."lat")) * cos(radians(n."lat")) * cos(radians(n."lng") - radians(l."lng"))
+              + sin(radians(l."lat")) * sin(radians(n."lat"))
+            ))) <= b."serviceRadiusKm"
+       )
+     )
+   )
+ON CONFLICT DO NOTHING;
+
+-- 5. The client's list.
 UPDATE "businesses" b
 SET "categoryId" = c."id"
 FROM "_business_leaf_map" m
@@ -128,7 +201,7 @@ JOIN "categories" c ON c."slug" = m."primarySlug"
 WHERE b."id" = m."businessId"
   AND b."categoryId" <> c."id";
 
--- 5. Everyone else still on a parent.
+-- 6. Everyone else still on a parent.
 UPDATE "businesses" b
 SET "categoryId" = leaf."id"
 FROM "_parent_default_leaf" d
@@ -136,12 +209,12 @@ JOIN "categories" parent ON parent."slug" = d."parentSlug"
 JOIN "categories" leaf ON leaf."slug" = d."leafSlug"
 WHERE b."categoryId" = parent."id";
 
--- 6. Link table: the primary category first, so every business has at least one row.
+-- 7. Link table: the primary category first, so every business has at least one row.
 INSERT INTO "business_categories" ("businessId", "categoryId")
 SELECT "id", "categoryId" FROM "businesses"
 ON CONFLICT DO NOTHING;
 
--- 7. Second subcategory for Sunnyside, CLIPNJOY, Burnaby, Snow and Dandy and Restezzzy.
+-- 8. Second subcategory for Sunnyside, CLIPNJOY, Burnaby, Snow and Dandy and Restezzzy.
 INSERT INTO "business_categories" ("businessId", "categoryId")
 SELECT b."id", c."id"
 FROM "_business_leaf_map" m
@@ -150,7 +223,7 @@ JOIN "categories" c ON c."slug" = m."extraSlug"
 WHERE m."extraSlug" IS NOT NULL
 ON CONFLICT DO NOTHING;
 
--- 8. Invariants: abort instead of leaving a business on a parent or without its primary row.
+-- 9. Invariants: abort instead of leaving a business on a parent or without its primary row.
 DO $$
 DECLARE
     on_parent       int;

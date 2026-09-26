@@ -50,6 +50,7 @@ export class TopPicksService {
     address: { select: { city: true } },
     location: { select: { lat: true, lng: true } },
     category: { select: { id: true, title: true, slug: true } },
+    businessCategories: { select: { category: { select: { id: true, title: true, slug: true } } } },
     verifications: {
       where: { status: BusinessVerificationStatus.APPROVED },
       take: 1,
@@ -94,6 +95,7 @@ export class TopPicksService {
       address: { city: string } | null;
       location: { lat: number; lng: number } | null;
       category: { id: string; title: string; slug: string };
+      businessCategories: { category: { id: string; title: string; slug: string } }[];
     },
     isSaved: boolean,
     isVerified: boolean,
@@ -144,6 +146,7 @@ export class TopPicksService {
       address: { city: string } | null;
       location: { lat: number; lng: number } | null;
       category: { id: string; title: string; slug: string };
+      businessCategories: { category: { id: string; title: string; slug: string } }[];
       isVerified: boolean;
     };
 
@@ -170,6 +173,7 @@ export class TopPicksService {
             address: item.business.address,
             location: item.business.location,
             category: item.business.category,
+            businessCategories: item.business.businessCategories,
             isVerified: item.business.verifications.length > 0,
           }))
       : [];
@@ -202,6 +206,9 @@ export class TopPicksService {
           address: { select: { city: true } },
           location: { select: { lat: true, lng: true } },
           category: { select: { id: true, title: true, slug: true } },
+          businessCategories: {
+            select: { category: { select: { id: true, title: true, slug: true } } },
+          },
         },
         orderBy: { createdAt: 'desc' },
         take: needed,

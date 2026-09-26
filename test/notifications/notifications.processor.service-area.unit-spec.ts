@@ -293,7 +293,7 @@ describe('NotificationsProcessor — service area backfill', () => {
     expect(searchTerms.loadActiveTerms).not.toHaveBeenCalled();
   });
 
-  it('counts needs with related terms the way the need-created dispatch matched them', async () => {
+  it('refreshes the counters of every reached need in one statement, terms or not', async () => {
     const { processor, prisma } = makeHarness(BUSINESS, makeNeeds(4), {
       relatedTerms: {
         'need-1': ['drywall'],
@@ -304,20 +304,12 @@ describe('NotificationsProcessor — service area backfill', () => {
 
     await run(processor);
 
-    // One statement per distinct term list: need-2 alone, need-1 with need-3, need-4 alone.
-    expect(counterUpdates(prisma.$executeRaw)).toHaveLength(3);
+    // The counter reads what was recorded, not the terms: one statement for all four.
+    expect(counterUpdates(prisma.$executeRaw)).toHaveLength(1);
 
-    const statements = counterUpdates(prisma.$executeRaw).map((call) => boundValues(call.slice(1)));
-    const statementFor = (needId: string) => statements.filter((params) => params.includes(needId));
-
-    expect(statementFor('need-2')).toHaveLength(1);
-    expect(statementFor('need-2')[0]).not.toContain('%drywall%');
-
-    expect(statementFor('need-1')).toEqual(statementFor('need-3'));
-    expect(statementFor('need-1')[0]).toContain('%drywall%');
-
-    expect(statementFor('need-4')[0]).toEqual(expect.arrayContaining(['%tile%', '%repair%']));
-    expect(statementFor('need-4')[0]).not.toContain('%drywall%');
+    const params = boundValues(counterUpdates(prisma.$executeRaw)[0].slice(1));
+    expect(params).toEqual(expect.arrayContaining(['need-1', 'need-2', 'need-3', 'need-4']));
+    expect(params).not.toContain('%drywall%');
   });
 
   it('sends no second push for a need the business was already told about', async () => {
@@ -643,9 +635,7 @@ describe('NotificationsProcessor — request-time rematch follow-ups', () => {
       data: { needIds: ['need-1', 'need-2'] },
     } as Job<NeedRefreshMatchCountersJobPayload>);
 
-    expect(needMatching.refreshMatchCounters).toHaveBeenCalledWith(['need-1', 'need-2'], {
-      strict: true,
-    });
+    expect(needMatching.refreshMatchCounters).toHaveBeenCalledWith(['need-1', 'need-2']);
   });
 
   it('throws when the refresh fails again, so the job is retried', async () => {

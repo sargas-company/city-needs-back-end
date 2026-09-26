@@ -153,6 +153,13 @@ export class BusinessPublicResponseDto {
   @ApiProperty({ type: BusinessPublicCategoryDto })
   category!: BusinessPublicCategoryDto;
 
+  @ApiProperty({
+    type: [BusinessPublicCategoryDto],
+    description:
+      'Other categories the business is found under, sorted by title. The main category is not repeated.',
+  })
+  additionalCategories!: BusinessPublicCategoryDto[];
+
   @ApiProperty({ type: BusinessPublicLogoDto, required: false, nullable: true })
   logo!: BusinessPublicLogoDto | null;
 

@@ -18,6 +18,7 @@ import {
 import { Trim } from 'src/common/decorators/trim.decorator';
 import { MAX_BUSINESS_PRICE } from 'src/modules/business/business.constants';
 import { UpdateBusinessHoursDto } from 'src/modules/business-hours/dto/update-business-hours.dto';
+import { MAX_ADDITIONAL_CATEGORIES } from 'src/modules/categories/business-category-selection';
 
 import { OnboardingAction } from '../types/onboarding.types';
 
@@ -111,7 +112,8 @@ export class BusinessProfilePayloadDto {
   @ApiPropertyOptional({
     type: [String],
     description:
-      'Other subcategories of the same category the business also offers. Duplicates and the main category are ignored',
+      'Other subcategories of the same category the business also offers. Duplicates and the main category are ignored. ' +
+      `At most ${MAX_ADDITIONAL_CATEGORIES}`,
   })
   @IsOptional()
   @IsArray()

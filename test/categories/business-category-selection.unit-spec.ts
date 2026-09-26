@@ -1,7 +1,10 @@
 import { BadRequestException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { resolveBusinessCategorySelection } from '../../src/modules/categories/business-category-selection';
+import {
+  MAX_ADDITIONAL_CATEGORIES,
+  resolveBusinessCategorySelection,
+} from '../../src/modules/categories/business-category-selection';
 
 const HOME = 'home';
 const PLUMBING = 'plumbing';
@@ -18,10 +21,14 @@ interface Row {
   isSelectable?: boolean;
 }
 
+// Enough home siblings to fill the additional-category limit exactly.
+const HOME_EXTRAS = Array.from({ length: MAX_ADDITIONAL_CATEGORIES }, (_, i) => `home-extra-${i}`);
+
 const ROWS: Row[] = [
   { id: HOME, parentId: null },
   { id: PLUMBING, parentId: HOME },
   { id: ROOFING, parentId: HOME },
+  ...HOME_EXTRAS.map((id) => ({ id, parentId: HOME })),
   { id: RETIRED, parentId: HOME, isSelectable: false },
   { id: REAL_ESTATE, parentId: null },
   { id: REALTOR, parentId: REAL_ESTATE },
@@ -118,6 +125,29 @@ describe('resolveBusinessCategorySelection', () => {
       const { db, result } = resolve(PLUMBING, [PLUMBING]);
 
       expect((await result).categoryIds).toEqual([PLUMBING]);
+      expect(db.category.findMany).not.toHaveBeenCalled();
+    });
+
+    it('accepts exactly the maximum number of additional categories', async () => {
+      const { result } = resolve(PLUMBING, HOME_EXTRAS);
+
+      expect((await result).categoryIds).toEqual([PLUMBING, ...HOME_EXTRAS]);
+    });
+
+    it('does not count duplicates and the main category towards the limit', async () => {
+      const { result } = resolve(PLUMBING, [PLUMBING, ...HOME_EXTRAS, HOME_EXTRAS[0]]);
+
+      expect((await result).categoryIds).toEqual([PLUMBING, ...HOME_EXTRAS]);
+    });
+
+    it('rejects more than the maximum number of additional categories', async () => {
+      const { db, result } = resolve(PLUMBING, [...HOME_EXTRAS, ROOFING]);
+      const error = await result.catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as Error).message).toBe(
+        `At most ${MAX_ADDITIONAL_CATEGORIES} additional categories are allowed`,
+      );
       expect(db.category.findMany).not.toHaveBeenCalled();
     });
 
