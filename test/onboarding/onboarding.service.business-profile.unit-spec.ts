@@ -87,7 +87,7 @@ const submitProfile = (
     payload: {
       name: 'Pipes & Co',
       description: 'We fix pipes',
-      phone: '+13065551234',
+      phone: '13065551234',
       email: 'hello@pipes.co',
       price: 50,
       ...categories,
@@ -163,5 +163,45 @@ describe('OnboardingService BUSINESS_PROFILE categories', () => {
 
     expect(error).toBeInstanceOf(BadRequestException);
     expect(prisma.category.findUnique).not.toHaveBeenCalled();
+  });
+});
+
+describe('OnboardingService BUSINESS_PROFILE phone', () => {
+  const submitWithPhone = (prisma: ReturnType<typeof makePrisma>, phone: string) =>
+    makeService(prisma).submit({ authExternalId: 'firebase-uid' } as User, {
+      action: OnboardingAction.BUSINESS_PROFILE,
+      payload: {
+        name: 'Pipes & Co',
+        description: 'We fix pipes',
+        phone,
+        email: 'hello@pipes.co',
+        price: 50,
+        categoryId: PLUMBING,
+      },
+    });
+
+  it.each([
+    ['blank', '     '],
+    ['empty', ''],
+    ['formatted', '+1 (306) 555-1234'],
+    ['too short', '306555123'],
+    ['too long', '1234567890123456'],
+  ])('rejects a %s phone without creating the business', async (_label, phone) => {
+    const prisma = makePrisma();
+
+    const error = await submitWithPhone(prisma, phone).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(BadRequestException);
+    expect(prisma.business.create).not.toHaveBeenCalled();
+  });
+
+  it('accepts 10-15 digits', async () => {
+    const prisma = makePrisma();
+
+    await submitWithPhone(prisma, '13065551234');
+
+    expect(prisma.business.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ phone: '13065551234' }),
+    });
   });
 });

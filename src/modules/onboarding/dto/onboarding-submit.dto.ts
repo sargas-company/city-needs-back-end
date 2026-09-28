@@ -11,6 +11,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  Matches,
   Max,
   Min,
   ValidateNested,
@@ -83,8 +84,14 @@ export class BusinessProfilePayloadDto {
   @IsNotEmpty()
   description!: string;
 
-  @ApiProperty()
+  @ApiProperty({
+    description: 'Phone number in digits only, without spaces. Example: 14375556666',
+    example: '14375556666',
+  })
   @IsString()
+  @Matches(/^\d{10,15}$/, {
+    message: 'phone must contain 10-15 digits (digits only, no spaces or symbols)',
+  })
   phone!: string;
 
   @ApiProperty()

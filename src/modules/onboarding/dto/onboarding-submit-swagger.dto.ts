@@ -48,7 +48,7 @@ export class BusinessProfilePayloadDto {
   @ApiProperty({ example: 'We sell the best coffee in town.' })
   description!: string;
 
-  @ApiProperty({ example: '+14165551234' })
+  @ApiProperty({ description: 'Phone number in digits only, 10-15 digits', example: '14165551234' })
   phone!: string;
 
   @ApiProperty({ example: 'hello@bestcoffee.com' })
