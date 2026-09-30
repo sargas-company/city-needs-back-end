@@ -265,17 +265,44 @@ describe('AdminService.getBusinessActivity', () => {
     expect(sql).toContain('h."businessId" = p.id');
     // Each snapshot runs until the next one starts.
     expect(sql).toContain('LEAD(h."validFrom")');
-    // Overlap of two half-open intervals: the snapshot's and the need's lifetime. This is what
-    // makes a later radius change unable to rewrite the count -- an expired need's window can
-    // no longer be overlapped by anything new.
+    // One moment shared by three half-open intervals: the snapshot, an ACTIVE period and the
+    // need's lifetime. This is what makes a later radius or status change unable to rewrite the
+    // count -- an expired need's window can no longer be overlapped by anything new.
     // The need's window ends at whichever came first: closed, taken into progress, or expired.
-    expect(sql).toContain(
-      'area."validFrom" < LEAST(n."inProgressAt", n."closedAt", n."expiresAt")',
+    expect(sql.replace(/\s+/g, ' ')).toContain(
+      'GREATEST(area."validFrom", active."validFrom", n."createdAt") < ' +
+        'LEAST(n."inProgressAt", n."closedAt", n."expiresAt", area."validTo", active."validTo")',
     );
-    expect(sql).toContain('area."validTo" IS NULL OR area."validTo" > n."createdAt"');
     // The predicate runs on the snapshot's own columns, not on the business's current ones.
     expect(sql).toContain('area."serviceAreaType" = \'REMOTE\'');
     expect(sql).toContain('<= area."serviceRadiusKm"');
+  });
+
+  it('should count a need only for the time the business was ACTIVE', async () => {
+    await service.getBusinessActivity({});
+
+    const sql = sqlOf(queryRaw).replace(/\s+/g, ' ');
+    // A business pending approval or suspended was not dispatched to, so the needs of its
+    // category in that time are not its own.
+    expect(sql).toContain('FROM business_status_history h WHERE h."businessId" = p.id');
+    expect(sql).toContain('LEAD(h."validFrom") OVER (ORDER BY h."validFrom", h.seq)');
+    expect(sql).toContain("WHERE s.status = 'ACTIVE'");
+    // The fallback branch, a business with no area history, is held to its ACTIVE periods too.
+    expect(sql).toContain(
+      'GREATEST(active."validFrom", n."createdAt") < ' +
+        'LEAST(n."inProgressAt", n."closedAt", n."expiresAt", active."validTo")',
+    );
+  });
+
+  it('should keep the old behaviour for a business with no status history', async () => {
+    await service.getBusinessActivity({});
+
+    // Chosen by the history being empty, never by one period happening not to cover the need.
+    const sql = sqlOf(queryRaw).replace(/\s+/g, ' ');
+    expect(sql).toContain(
+      "SELECT '-infinity'::timestamp, NULL::timestamp WHERE NOT EXISTS ( " +
+        'SELECT 1 FROM business_status_history h WHERE h."businessId" = p.id )',
+    );
   });
 
   it('should count the primary category only from the moment it became primary', async () => {

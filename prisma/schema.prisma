@@ -147,6 +147,7 @@ model Business {
   needMatches                 NeedBusinessMatch[]
   needExposures               NeedBusinessExposure[]
   serviceAreaHistory          BusinessServiceAreaHistory[]
+  statusHistory               BusinessStatusHistory[]
   needResponses               BusinessNeedResponse[]
   businessCategories          BusinessCategory[]
 
@@ -184,6 +185,30 @@ model BusinessServiceAreaHistory {
 
   @@index([businessId, validFrom(sort: Desc)])
   @@map("business_service_area_history")
+}
+
+/// Append-only log of one business's status — one row per change, never updated.
+///
+/// Written by the `businesses_record_status` trigger, not by the application, so every path that
+/// changes `Business.status` is covered. Read by the admin activity report and the need match
+/// counters (`buildNeedReceivedInCategorySql`): a need counts for a business only for the time it
+/// was ACTIVE. Rows from before the table existed are a seed: ACTIVE from registration.
+model BusinessStatusHistory {
+  /// Filled by the database: the rows are written by the trigger, not by the client.
+  id         String         @id @default(dbgenerated("gen_random_uuid()"))
+  /// Orders two rows with the same `validFrom` in the order they were written — a change
+  /// blocked behind a concurrent one shares its `validFrom`, and a uuid cannot order them.
+  seq        BigInt         @default(autoincrement())
+  businessId String
+  status     BusinessStatus
+  /// When this status took effect; it lasts until the next row's.
+  validFrom  DateTime
+  createdAt  DateTime       @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, validFrom])
+  @@map("business_status_history")
 }
 
 model BusinessService {
