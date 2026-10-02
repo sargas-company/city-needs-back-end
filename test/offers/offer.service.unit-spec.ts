@@ -39,6 +39,7 @@ const makeOfferRow = (overrides = {}) => ({
   businessId: BUSINESS_ID,
   price: 15000,
   message: 'I can come this weekend',
+  details: null,
   status: OfferStatus.ACTIVE,
   createdAt: CREATED_AT,
   updatedAt: UPDATED_AT,
@@ -62,6 +63,7 @@ describe('OfferService', () => {
       findMany: jest.Mock;
       update: jest.Mock;
       updateMany: jest.Mock;
+      count: jest.Mock;
     };
   };
   let notificationsService: { sendToUser: jest.Mock };
@@ -85,6 +87,7 @@ describe('OfferService', () => {
         findMany: jest.fn(),
         update: jest.fn(),
         updateMany: jest.fn(),
+        count: jest.fn().mockResolvedValue(0),
       },
     };
 
@@ -327,6 +330,31 @@ describe('OfferService', () => {
       );
     });
 
+    it('should trim details and store null when they are absent or blank', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.offer.create.mockResolvedValue(makeOfferRow());
+
+      for (const details of ['  Parts included  ', '   ', undefined]) {
+        prisma.$queryRaw.mockResolvedValueOnce([needLock]);
+        await service.createOffer(USER_ID, { ...dto, details });
+      }
+
+      const stored = prisma.offer.create.mock.calls.map(
+        ([args]: [{ data: { details: string | null } }]) => args.data.details,
+      );
+      expect(stored).toEqual(['Parts included', null, null]);
+    });
+
+    it('should return details in the response', async () => {
+      prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
+      prisma.$queryRaw.mockResolvedValueOnce([needLock]);
+      prisma.offer.create.mockResolvedValue(makeOfferRow({ details: 'Parts included' }));
+
+      const result = await service.createOffer(USER_ID, { ...dto, details: 'Parts included' });
+
+      expect(result.details).toBe('Parts included');
+    });
+
     it('should send OFFER_CREATED notification to need owner', async () => {
       prisma.business.findUnique.mockResolvedValue({ id: BUSINESS_ID });
       prisma.$queryRaw.mockResolvedValueOnce([needLock]);
@@ -392,6 +420,7 @@ describe('OfferService', () => {
       id: OFFER_ID,
       price: 15000,
       message: 'I can help',
+      details: null,
       status: OfferStatus.ACTIVE,
       createdAt: CREATED_AT,
       isPremium: false,
@@ -432,6 +461,33 @@ describe('OfferService', () => {
       expect(result.data[0].business.name).toBe('Best Plumbing');
       expect(result.data[0].distanceKm).toBe(8.4);
       expect(result.meta.hasNextPage).toBe(false);
+    });
+
+    it('should report the total count across pages, filtered like the list', async () => {
+      prisma.need.findUnique.mockResolvedValue(NEED);
+      prisma.$queryRaw.mockResolvedValue(
+        Array.from({ length: 3 }, (_, i) => makeForNeedRow({ id: `offer-${i}` })),
+      );
+      prisma.offer.count.mockResolvedValue(7);
+
+      const result = await service.getOffersForNeed(USER_ID, NEED_ID, {
+        limit: 2,
+        status: OfferStatus.ACTIVE,
+      });
+
+      expect(result.meta.totalCount).toBe(7);
+      expect(prisma.offer.count).toHaveBeenCalledWith({
+        where: { needId: NEED_ID, status: OfferStatus.ACTIVE },
+      });
+    });
+
+    it('should count every offer on the need when no status is given', async () => {
+      prisma.need.findUnique.mockResolvedValue(NEED);
+      prisma.$queryRaw.mockResolvedValue([]);
+
+      await service.getOffersForNeed(USER_ID, NEED_ID, {});
+
+      expect(prisma.offer.count).toHaveBeenCalledWith({ where: { needId: NEED_ID } });
     });
 
     it('should return a null distance for a business without a location', async () => {

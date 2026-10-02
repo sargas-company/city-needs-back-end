@@ -20,6 +20,13 @@ export class OfferResponseDto {
   })
   message!: string | null;
 
+  @ApiPropertyOptional({
+    nullable: true,
+    description: 'What is included/excluded, conditions, extra charges',
+    example: 'Includes parts and labour. Packing materials are charged separately.',
+  })
+  details!: string | null;
+
   @ApiProperty({ enum: OfferStatus, example: OfferStatus.ACTIVE })
   status!: OfferStatus;
 

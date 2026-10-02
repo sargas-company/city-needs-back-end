@@ -21,6 +21,11 @@ export class OfferWithNeedDto {
   @ApiProperty() id!: string;
   @ApiProperty({ description: 'Price in cents' }) price!: number;
   @ApiPropertyOptional({ nullable: true }) message!: string | null;
+  @ApiPropertyOptional({
+    nullable: true,
+    description: 'What is included/excluded, conditions, extra charges',
+  })
+  details!: string | null;
   @ApiProperty({ enum: OfferStatus }) status!: OfferStatus;
   @ApiProperty() createdAt!: string;
   @ApiProperty({ type: OfferNeedDto }) need!: OfferNeedDto;

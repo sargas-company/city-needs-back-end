@@ -19,6 +19,11 @@ export class OfferWithBusinessDto {
   @ApiProperty() id!: string;
   @ApiProperty({ description: 'Price in cents' }) price!: number;
   @ApiPropertyOptional({ nullable: true }) message!: string | null;
+  @ApiPropertyOptional({
+    nullable: true,
+    description: 'What is included/excluded, conditions, extra charges',
+  })
+  details!: string | null;
   @ApiProperty({ enum: OfferStatus }) status!: OfferStatus;
   @ApiProperty() createdAt!: string;
 
@@ -33,7 +38,17 @@ export class OfferWithBusinessDto {
   @ApiProperty({ type: OfferBusinessDto }) business!: OfferBusinessDto;
 }
 
+export class OfferWithBusinessListMetaDto {
+  @ApiProperty({ nullable: true, type: String }) nextCursor!: string | null;
+  @ApiProperty() hasNextPage!: boolean;
+  @ApiProperty({
+    description: 'All offers on the need matching the status filter, across every page',
+    example: 7,
+  })
+  totalCount!: number;
+}
+
 export class OfferWithBusinessListDto {
   @ApiProperty({ type: [OfferWithBusinessDto] }) data!: OfferWithBusinessDto[];
-  @ApiProperty() meta!: { nextCursor: string | null; hasNextPage: boolean };
+  @ApiProperty({ type: OfferWithBusinessListMetaDto }) meta!: OfferWithBusinessListMetaDto;
 }

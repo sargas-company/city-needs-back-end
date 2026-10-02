@@ -1512,6 +1512,8 @@ model Offer {
   businessId String
   price      Int
   message    String?
+  /// What is included/excluded, conditions, extra charges. Shown to the client under the offer.
+  details    String?     @db.VarChar(2000)
   status     OfferStatus @default(ACTIVE)
 
   need        Need     @relation("NeedOffers", fields: [needId], references: [id], onDelete: Cascade)

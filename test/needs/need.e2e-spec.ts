@@ -531,13 +531,14 @@ describe('NeedController (e2e)', () => {
     it('should return 200 with offers list', async () => {
       offerService.getOffersForNeed.mockResolvedValue({
         data: [{ id: OFFER_UUID, price: 15000, status: OfferStatus.ACTIVE }],
-        meta: { nextCursor: null, hasNextPage: false },
+        meta: { nextCursor: null, hasNextPage: false, totalCount: 1 },
       });
 
       const res = await request(app.getHttpServer()).get(`/needs/${NEED_UUID}/offers`);
 
       expect(res.status).toBe(200);
       expect(res.body.data).toHaveLength(1);
+      expect(res.body.meta.totalCount).toBe(1);
     });
 
     it('should return 403 when user does not own the need', async () => {

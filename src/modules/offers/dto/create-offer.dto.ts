@@ -30,4 +30,14 @@ export class CreateOfferDto {
   @IsString()
   @MaxLength(500)
   message?: string;
+
+  @ApiPropertyOptional({
+    description: 'What is included/excluded, conditions, extra charges',
+    example: 'Includes parts and labour. Packing materials are charged separately.',
+    maxLength: 2000,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  details?: string;
 }

@@ -45,6 +45,7 @@ const OFFER_SELECT = {
   businessId: true,
   price: true,
   message: true,
+  details: true,
   status: true,
   createdAt: true,
   updatedAt: true,
@@ -56,6 +57,7 @@ const OFFER_WITH_NEED_SELECT = {
   id: true,
   price: true,
   message: true,
+  details: true,
   status: true,
   createdAt: true,
   need: {
@@ -94,6 +96,7 @@ type OfferForNeedRow = {
   id: string;
   price: number;
   message: string | null;
+  details: string | null;
   status: OfferStatus;
   createdAt: Date;
   isPremium: boolean;
@@ -180,6 +183,7 @@ export class OfferService {
       businessId: offer.businessId,
       price: offer.price,
       message: offer.message,
+      details: offer.details,
       status: offer.status,
       createdAt: offer.createdAt.toISOString(),
       updatedAt: offer.updatedAt.toISOString(),
@@ -191,7 +195,7 @@ export class OfferService {
   // ---------------------------------------------------------------------------
 
   async createOffer(userId: string, dto: CreateOfferDto): Promise<OfferResponseDto> {
-    const { needId, price, message } = dto;
+    const { needId, price, message, details } = dto;
 
     const businessId = await this.getBusinessIdOrThrow(userId);
 
@@ -199,6 +203,7 @@ export class OfferService {
 
     try {
       const cleanMessage = message?.trim();
+      const cleanDetails = details?.trim();
 
       const offer = await this.prisma.$transaction(async (tx) => {
         const [need] = await tx.$queryRaw<NeedLock[]>`
@@ -253,6 +258,7 @@ export class OfferService {
             businessId,
             price,
             message: cleanMessage ? cleanMessage : null,
+            details: cleanDetails ? cleanDetails : null,
             status: OfferStatus.ACTIVE,
           },
           select: OFFER_SELECT,
@@ -353,11 +359,18 @@ export class OfferService {
         `
       : Prisma.empty;
 
-    const items = await this.prisma.$queryRaw<OfferForNeedRow[]>`
+    // Counted with the same filter as the list, so the client's "Offers Received (N)" matches
+    // the cards it can page through. Served by the [needId, status] index.
+    const countPromise = this.prisma.offer.count({
+      where: { needId, ...(query.status !== undefined && { status: query.status }) },
+    });
+
+    const itemsPromise = this.prisma.$queryRaw<OfferForNeedRow[]>`
       SELECT
         o.id,
         o.price,
         o.message,
+        o.details,
         o.status,
         o."createdAt",
         ${isPremiumExpr} AS "isPremium",
@@ -384,6 +397,8 @@ export class OfferService {
       LIMIT ${limit + 1}
     `;
 
+    const [items, totalCount] = await Promise.all([itemsPromise, countPromise]);
+
     const hasNextPage = items.length > limit;
     const data = hasNextPage ? items.slice(0, limit) : items;
     const last = data.at(-1);
@@ -403,6 +418,7 @@ export class OfferService {
           id: o.id,
           price: o.price,
           message: o.message,
+          details: o.details,
           status: o.status,
           createdAt: o.createdAt.toISOString(),
           distanceKm: o.distanceKm !== null ? Number(o.distanceKm) : null,
@@ -415,7 +431,7 @@ export class OfferService {
           },
         }),
       ),
-      meta: { nextCursor, hasNextPage },
+      meta: { nextCursor, hasNextPage, totalCount },
     };
   }
 
@@ -459,6 +475,7 @@ export class OfferService {
           id: o.id,
           price: o.price,
           message: o.message,
+          details: o.details,
           status: o.status,
           createdAt: o.createdAt.toISOString(),
           need: {
