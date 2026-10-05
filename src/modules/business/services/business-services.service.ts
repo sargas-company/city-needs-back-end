@@ -33,7 +33,7 @@ export class BusinessServicesService {
       throw new BadRequestException('Bad Request: service name is required');
     }
 
-    if (!Number.isInteger(price) || price <= 0) {
+    if (!Number.isInteger(price) || price < 0) {
       throw new BadRequestException('Bad Request: invalid price');
     }
 
@@ -109,7 +109,7 @@ export class BusinessServicesService {
     }
 
     if (data.price !== undefined) {
-      if (!Number.isInteger(data.price) || data.price <= 0) {
+      if (!Number.isInteger(data.price) || data.price < 0) {
         throw new BadRequestException('Bad Request: invalid price');
       }
       updateData.price = data.price;
