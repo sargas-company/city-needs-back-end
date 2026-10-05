@@ -15,12 +15,12 @@ export class CreateBusinessServiceDto {
 
   @ApiProperty({
     example: 3000,
-    description: 'Service price in smallest currency unit (e.g. cents)',
-    minimum: 1,
+    description: 'Service price in smallest currency unit (e.g. cents, 0 for free)',
+    minimum: 0,
     maximum: MAX_PRICE_CENTS,
   })
   @IsInt()
-  @Min(1)
+  @Min(0)
   @Max(MAX_PRICE_CENTS)
   price!: number;
 

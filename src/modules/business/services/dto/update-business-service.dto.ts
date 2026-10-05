@@ -15,13 +15,13 @@ export class UpdateBusinessServiceDto {
 
   @ApiPropertyOptional({
     example: 3500,
-    description: 'Service price in smallest currency unit',
-    minimum: 1,
+    description: 'Service price in smallest currency unit (0 for free)',
+    minimum: 0,
     maximum: MAX_PRICE_CENTS,
   })
   @IsOptional()
   @IsInt()
-  @Min(1)
+  @Min(0)
   @Max(MAX_PRICE_CENTS)
   price?: number;
 

@@ -174,7 +174,7 @@ export class ReelProcessingService {
       }
 
       if (originalProbe.duration > MAX_REEL_DURATION_SECONDS) {
-        throw new PermanentProcessingError('Reel exceeds max duration');
+        throw new PermanentProcessingError('Maximum Reel duration: 60 seconds.');
       }
 
       // 4️⃣ Transcode
