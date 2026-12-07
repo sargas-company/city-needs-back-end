@@ -63,3 +63,6 @@ yarn.lock
 bun.lock
 
 /generated/prisma
+
+# one-off cleanup manifests
+delete-accounts-manifest-*.json
